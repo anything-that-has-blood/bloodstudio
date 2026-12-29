@@ -78,7 +78,7 @@ await walk({
     if (image) {
       studio = await startImage()
       page = await visit()
-    } else ({ studio, page } = await bring({ mode: 'serve', env: settings }))
+    } else ({ studio, page } = await bring({ mode: 'serve', guest: true, env: settings }))
     listen(page)
     await page.goto(studio.home)
     await page.getByRole('heading', { name: NAME }).waitFor()
@@ -177,6 +177,21 @@ await walk({
           await page.getByRole('dialog').getByLabel('Name').waitFor()
           await nowhere('Correct')
           await shoot(page, 'name-part')
+        },
+        'a version, two of them beside each other, and one that is not there': async () => {
+          await page.goto(`${studio.at}/part/stairs/game`)
+          await page.getByRole('slider', { name: 'Pace' }).focus()
+          await page.keyboard.press('ArrowRight')
+          await page.getByRole('button', { name: 'Keep as a version' }).click()
+          await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 120_000 })
+          await nowhere('A version')
+          await page.getByRole('link', { name: 'Compare' }).click()
+          await page.getByRole('cell', { name: 'pace', exact: true }).waitFor({ timeout: 60_000 })
+          await nowhere('Two versions')
+          await shoot(page, 'name-compare')
+          await page.goto(`${studio.at}/part/stairs/nothing`)
+          await page.getByText('This version does not exist.').waitFor()
+          await nowhere('No version')
         },
       }),
   'the log and the new link do not have it': async () => {

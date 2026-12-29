@@ -58,8 +58,8 @@ const placed = async (game) => {
 /** Runs a helper of ours in the place of a real one. */
 const helperOf = (script) => (script ? { HELPER: `node ${join(import.meta.dirname, 'own-helper.mjs')} ${script}` } : {})
 
-/** A studio with the game in it. `script` is what its false helper does, and `brand` a folder with another logo and colours. */
-export const bring = async ({ script, env = {}, brand, args, mode = inImage ? 'serve' : 'local' } = {}) => {
+/** A studio with the game in it. `script` is what its false helper does, `brand` a folder with another logo and colours, and with `guest` nobody signed in. */
+export const bring = async ({ script, env = {}, brand, args, guest = false, mode = inImage ? 'serve' : 'local' } = {}) => {
   const at = inImage ? '/app/data/home/three-embers' : join(folder('game'), 'three-embers')
   const { from, data, id } = await placed(at)
   let studio
@@ -76,13 +76,13 @@ export const bring = async ({ script, env = {}, brand, args, mode = inImage ? 's
     studio = await start({ data, mode, args, env: { ENGINES: engines, WORK: work, ...helperOf(script), ...(brand ? { BRAND: brand } : {}), ...env } })
   }
   const page = await visit()
-  if (mode === 'serve') {
+  if (mode === 'serve' && !guest) {
     const { headers, cookies } = await signIn({ near: studio.home, said: studio.said })
     studio.headers = headers
     await page.context().addCookies(cookies)
   }
   const whole = () => ask(studio, 'GET', `/projects/${id}`)
-  await until(async () => (await ask(studio, 'GET', '/state')).known, 'the runner', 20_000)
+  if (!guest) await until(async () => (await ask(studio, 'GET', '/state')).known, 'the runner', 20_000)
   return { studio: { ...studio, id, whole, at: `${studio.home}/p/${id}` }, page, folder: at }
 }
 

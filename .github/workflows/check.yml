@@ -55,6 +55,7 @@ jobs:
           - compare
           - ask stop
           - fence put
+          - name
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -85,6 +86,7 @@ jobs:
           walks: image
       - run: sh tools/image.sh
       - run: node --no-warnings tools/try/image.mjs
+      - run: node --no-warnings tools/try/name.mjs --image
       # It gets the name `latest` only when all the walks are over.
       - name: Send it to the registry by the hash of its commit
         if: github.ref == 'refs/heads/main'
