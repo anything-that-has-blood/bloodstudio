@@ -1,0 +1,50 @@
+--- a/packages/bit/web.blood
++++ b/packages/bit/web.blood
+@@ -9,8 +9,8 @@
+ 
+ /// The package that is the page of one game: its `package.blood` and its code.
+ fn page_entry(game: Game) -> (str, str) {
+-    let name = "entry_${game.name}"
+-    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "bloodbit", game.name.clone()]], ", ")
++    let name = "entry_${game.name.replace(".", "_")}"
++    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "bloodbit", game.space.clone()]], ", ")
+     ("Package {\n    name: \"$name\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [\"start\", \"step\"] }\n}\n",
+         "namespace $name\n\n@export(\"start\") pub fn start() -> u64 {\n    provide { $SERVICES } { web.start<${game.kind}>() }\n}\n\n@export(\"step\") pub fn step(at: u64) -> u32 {\n    provide { $SERVICES } { web.step<${game.kind}>(at) }\n}\n")
+ }
+@@ -20,7 +20,7 @@
+     let deps = "Dep { name: \"bloodbit\", allow_ffi: true }"
+     let lines = ""
+     for game in games {
+-        deps.push(", Dep { name: \"${game.name}\", allow_ffi: true }")
++        deps.push(", Dep { name: \"${game.space}\", allow_ffi: true }")
+         lines.push("            \"${game.name}\" => bloodbit.web_shaders<${game.kind}>(words[1])\n")
+     }
+     ("Package {\n    name: \"entry_shaders\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [] }\n}\n",
+@@ -110,7 +110,7 @@
+     let to = "dist/${game.name}-web"
+     if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+     std.sys.Fs.make_dir_all(to)?
+-    me.call("blood", ["build", "entry_${game.name}", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
++    me.call("blood", ["build", "entry_${game.name.replace(".", "_")}", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
+     copy_data(me.bloodbit, game.name, to)?
+     warn_of_left(game.name)?
+     Workshop.find()?.copy_licences(game.name, to)?
+@@ -145,7 +145,7 @@
+     let bench = Bench { bloodbit: bloodbit.clone(), given: [] }
+     bench.given = environment(std.sys.Env.vars(), "BLOOD_WASM_LD", wasm_linker() ?? "")
+     defer { clear_entries(bloodbit) ?? {} }
+-    for game in games { keep_entry(bloodbit, game.name, page_entry(game))? }
++    for game in games { keep_entry(bloodbit, game.name.replace(".", "_"), page_entry(game))? }
+     keep_entry(bloodbit, "shaders", shaders_entry(games))?
+     let shaders = "dist/web-shaders${exe()}"
+     std.sys.Fs.make_dir_all("dist")?
+--- a/packages/sandbox/sandbox.blood
++++ b/packages/sandbox/sandbox.blood
+@@ -214,6 +214,7 @@
+     }
+ 
+     fn before(mut me: Sandbox, mut app: bloodbit.App) {
++        for line in app.messages() { app.post(bloodbit.Part.answer(mut me, mut app, line.split(" ")) ?? "error: unknown") }
+         me.settle(mut app)
+         if !app.scene.alive(me.mark) {
+             me.mark = app.scene.group()

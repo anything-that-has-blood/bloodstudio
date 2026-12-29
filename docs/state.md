@@ -1,0 +1,62 @@
+# State
+
+Each row is one thing that a person can do. **open** → **working** (who) → **built** → **proven**, or **stuck** (why).
+"Proven" needs the command green on the pushed commit, and a look at the picture that it leaves in `dist/try/`. Write the commit and the date.
+
+The commands do not exist yet: the first work in a row is its test, which must fail before the thing is built.
+
+| Row | What a person can do | Proof | State |
+| --- | --- | --- | --- |
+| 0.1 | Start the studio with one command and see the shell of the design | `sh tools/check.sh` | open |
+| 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | open |
+| 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | open |
+| 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | open |
+| 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | open |
+| 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | open |
+| 1.3 | Move its sliders, and keep the numbers as a version | `node tools/try/sliders.mjs` | open |
+| 1.4 | Ask for a change and watch a picture of each step | `node tools/try/ask.mjs` | open |
+| 1.5 | Stop a helper, or let its time end, and keep what works | `node tools/try/stop.mjs` | open |
+| 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | open |
+| 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | open |
+| 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | open |
+| 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | open |
+| 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
+| 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | open |
+| 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
+| 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | open |
+| 2.5 | Keep ideas for later | `node tools/try/later.mjs` | open |
+| 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | open |
+| 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
+| 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
+| 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | open |
+| 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | open |
+| 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs` | open |
+| 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs` | open |
+| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | open |
+| 3.6 | Open it at its address, with HTTPS | on the server, by the owner | open |
+| 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
+| 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
+| 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
+| 5.1 | Place, move, turn and take away things in a scene | `node tools/try/arrange.mjs` | open |
+| 5.2 | Mark an area and ask for something in it | `node tools/try/area.mjs` | open |
+| 6.1 | (agents) Know which program makes films, with the reason | `docs/films.md` and `node tools/try/film.mjs` | open |
+| 6.2 | Make a video that has nothing to do with a game | `node tools/try/video.mjs` | open |
+| 6.3 | Change one shot, sentence, drawing or sound | `node tools/try/shot.mjs` | open |
+| 6.4 | Remark in a film, and send guests a link | `node tools/try/remarks.mjs` | open |
+| 6.5 | Save it wide, square and for phones, with subtitles | `node tools/try/shapes.mjs` | open |
+| 6.6 | Take shots from a game, and film them again | `node tools/try/trailer.mjs` | open |
+| 7.1 | Publish a game as a page and as programs | `node tools/try/publish.mjs` | open |
+| 7.2 | Use each screen by keyboard, screen reader, light and dark | `node tools/try/everybody.mjs` | open |
+| 7.3 | Use it at the speed that the goal names | `node tools/try/speed.mjs` | open |
+| 7.4 | Let it run for a day | `node tools/try/day.mjs` | open |
+| 7.5 | Learn it from one page | `docs/start.md`, tried by somebody new | open |
+
+## Questions for the owner
+
+1. The server: system, processor, memory, disk, and is Docker there? (needed in 3.6)
+2. Under which address shall it run? (3.6)
+3. Which helper works on the server: a key of a model provider with a monthly limit, or only the runner on your own computer? (3.2)
+
+## What was learned
+
+One line for each thing that the next agent must know and cannot see in the code.

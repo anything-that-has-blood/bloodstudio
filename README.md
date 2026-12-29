@@ -1,0 +1,12 @@
+# bloodstudio
+
+A studio where people make games and videos together with AI agents, without losing sight of what the agents do.
+
+A project stands in the middle, and its parts stand around it: scenes, mechanics, models, materials, textures and sounds for a game;
+script, shots, drawings, voice and music for a video. Each part goes the same way: **say what you want, try versions, put one in.**
+
+Written in [Blood](https://github.com/anomalyco/blood), with [bloodline](https://github.com/anything-that-has-blood/bloodline) as its server,
+[bloodbit](https://github.com/anything-that-has-blood/bloodbit) for games and [bloodicons](https://github.com/anything-that-has-blood/bloodicons) for icons.
+
+**Nothing works yet.** [GOAL.md](GOAL.md) says when it is finished, [PLAN.md](PLAN.md) in which order it is built, and
+[docs/state.md](docs/state.md) how far it is.
