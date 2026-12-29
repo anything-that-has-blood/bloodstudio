@@ -18,7 +18,7 @@ const settled = async (id) =>
     return whole.work.length === 0 && !['making', 'going in'].includes(v.state) && v
   }, 'the version is there', 180_000)
 const jump = async (height) => {
-  const { id } = await ask(studio.home, 'POST', `/projects/${studio.id}/parts/jump/ask`, { from: '', words: `jump ${height}`, minutes: 5 })
+  const { id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/jump/ask`, { from: '', words: `jump ${height}`, minutes: 5 })
   const v = await settled(id)
   assert.equal(v.trouble, '')
   return id
@@ -73,7 +73,7 @@ await walk({
     await shoot(page, 'put-in')
   },
   'a file that the person changes just now is not written over': async () => {
-    const { id } = await ask(studio.home, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3' }], words: 'pace 3' })
+    const { id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3' }], words: 'pace 3' })
     await settled(id)
     appendFileSync(join(folder, 'game/game.blood'), '// Half a thought\n')
     await page.goto(`${studio.at}/part/stairs/${id}`)

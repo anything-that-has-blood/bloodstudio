@@ -12,7 +12,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | **proven** 2026-12-29, has no picture |
 | 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | **proven** 2026-12-29, has no picture |
 | 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | **working** (the session of 1.1) |
-| 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **built** 2026-12-29: the program holds it on all screens until 1.2. Not proven for the image: `name.mjs --image` needs Docker |
+| 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **proven** 2026-12-29, for the program and the image |
 | 0.7 | Install the released command, and start it without the sources | `sh tools/release.sh`, then `sh tools/try/one.sh dist/NAME` and `sh tools/try/install.sh dist`; for Linux the run of `release.yml` | **proven** 2026-12-29 |
 | 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | **proven** 2026-12-29 |
 | 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | **proven** 2026-12-29 |
@@ -32,10 +32,10 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
 | 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | **proven** 2026-12-29 |
-| 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | open |
+| 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **working** (the session of 1.1) |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs` | open |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs` | open |
-| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | open |
+| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | **working** (the session of 1.1) |
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | open |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |

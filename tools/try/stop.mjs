@@ -53,7 +53,7 @@ await walk({
   },
   'when the time ends it stops by itself': async () => {
     // One minute is the shortest time. The page offers five and more.
-    await ask(studio.home, 'POST', `/projects/${studio.id}/parts/jump/ask`, { from: '', words: 'Higher.', minutes: 1 })
+    await ask(studio, 'POST', `/projects/${studio.id}/parts/jump/ask`, { from: '', words: 'Higher.', minutes: 1 })
     const v = await until(async () => {
       const now = (await studio.whole()).versions[0]
       return now.state === 'new' && now

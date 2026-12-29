@@ -36,7 +36,7 @@ const at = async (seconds) => {
 await walk({
   'a version and the game stand side by side': async () => {
     ;({ studio, page } = await bring())
-    ;({ id } = await ask(studio.home, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '4.5' }], words: 'pace 4.5' }))
+    ;({ id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '4.5' }], words: 'pace 4.5' }))
     await until(async () => (await studio.whole()).work.length === 0, 'the version is built', 120_000)
     await page.goto(`${studio.at}/part/stairs/${id}`)
     await page.getByRole('link', { name: 'Compare', exact: true }).click()
@@ -74,7 +74,7 @@ await walk({
     assert.equal((await studio.whole()).versions.find((v) => v.id === id).state, 'new')
   },
   'a good one goes into the game from here': async () => {
-    const good = await ask(studio.home, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3' }], words: 'pace 3' })
+    const good = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3' }], words: 'pace 3' })
     const now = async () => (await studio.whole()).versions.find((v) => v.id === good.id)
     await until(async () => (await now()).state === 'new', 'the second version is there', 120_000)
     await page.goto(`${studio.at}/part/stairs/${good.id}/with/${id}`)

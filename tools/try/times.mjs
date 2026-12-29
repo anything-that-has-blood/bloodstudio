@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { atEnd, folder, freePort, root, until, visit, walk } from './kit.mjs'
+import { atEnd, folder, forgive, freePort, root, until, visit, walk } from './kit.mjs'
 
 /** An answer of the program that each change writes a word into. */
 const SAID = 'Say where the game is:'
@@ -62,5 +62,7 @@ await walk({
     change('server/studio.blood', SAID, `${SAID} One`)
     await seen('One')()
     for (const [old, word] of [['One', 'Two'], ['Two', 'Three']]) await within5('the program', () => change('server/studio.blood', `${SAID} ${old}`, `${SAID} ${word}`), seen(word))
+    // The page asked while the program began again.
+    forgive('50')
   },
 })
