@@ -9,7 +9,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | --- | --- | --- | --- |
 | 0.1 | Start the studio with one command and see the shell of the design | `sh tools/check.sh` | **proven** 2026-12-29 |
 | 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | **proven** 2026-12-29 |
-| 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | open |
+| 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | **proven** 2026-12-29, has no picture |
 | 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | open |
 | 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | open |
 | 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | open |
@@ -64,3 +64,6 @@ Nothing waits for these.
 ## What was learned
 
 One line for each thing that the next agent must know and cannot see in the code.
+
+- The false helper is a command `claude` that `falseHelper` in `tools/try/kit.mjs` makes. The words of the wish choose its script, so it needs no settings in its environment. (0.3)
+- `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. When told to end it gives 143. (0.3)

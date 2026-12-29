@@ -4,7 +4,7 @@
 //   CHROME_BIN=/path               names the browser
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, globSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -47,6 +47,18 @@ export const folder = (name) => {
   const made = mkdtempSync(join(tmpdir(), `studio-${name}-`))
   atEnd(() => rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
   return made
+}
+
+const STEPS = ['say', 'read', 'write', 'edit', 'remove', 'run', 'wait', 'hear', 'again', 'deaf', 'crash']
+/** A command that stands in for Claude Code and follows a script: { 'words of the wish': [steps] }. The steps are in false-helper.mjs. Gives its path. */
+export const falseHelper = (scripts) => {
+  for (const [words, steps] of Object.entries(scripts)) for (const step of steps) assert(STEPS.some((name) => name in step), `"${words}" has a step that is not known: ${JSON.stringify(step)}`)
+  const made = folder('helper')
+  copyFileSync(join(import.meta.dirname, 'false-helper.mjs'), join(made, 'false-helper.mjs'))
+  writeFileSync(join(made, 'script.json'), JSON.stringify(scripts))
+  const command = join(made, 'claude')
+  writeFileSync(command, `#!/bin/sh\nexec '${process.execPath}' '${made}/false-helper.mjs' "$@"\n`, { mode: 0o755 })
+  return command
 }
 
 /** Starts `bloodstudio local` or `serve` as people do. Gives its address and a way to end it. */
