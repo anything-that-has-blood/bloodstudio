@@ -122,7 +122,10 @@ priv fn mistakes(got: Ran) -> str {
     for line in "${got.err}\n${got.text()}".split("\n") {
         if (line.contains(" rejected ") || line.starts_with("error")) && !line.contains("definition(s) refused") && out.len() < 3 { out.push(line.trim().clone()) }
     }
-    if out.is_empty() { last_line("${got.text()}\n${got.err}") } else { std.text.join(out, "\n") }
+    if !out.is_empty() { return std.text.join(out, "\n") }
+    // No compiler says what is wrong here, so the end of the report has to.
+    let all = "${got.err}\n${got.text()}".split("\n").map({ line => line.trim().clone() }).filter({ line => line != "" })
+    std.text.join(all[all.len().saturating_sub(4)..].to_vec(), "\n")
 }
 
 priv fn keep_picture(bytes: Vec<u8>) -> str needs { Tools } fails { Trouble } {
@@ -267,18 +270,41 @@ priv fn quoted_after(text: str, word: str) -> str {
     if quoted(text, at) is .Some(q) { q.0.clone() } else { "" }
 }
 
+/// How long one check of a game may take, in seconds. Blood gives it 30, which is too little for a large game on a slow computer.
+const A_CHECK: u64 = 300
+
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
-    let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test \"$@\"", "sh"].to_vec()
+    let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test --timeout $A_CHECK \"$@\"", "sh"].to_vec()
     for t in tests { words.push(t.replace("/", ".")) }
-    let got = run_long(slot.user, slot.path, words, 600)?
+    let got = run_long(slot.user, slot.path, words, 1500)?
     if got.good { return }
-    let failed: Vec<str> = []
-    for line in "${got.text()}\n${got.err}".split("\n") {
+    let (failed, slow) = failed_in("${got.text()}\n${got.err}")
+    if failed.is_empty() && slow.is_empty() { fail Trouble { why: "The game with this version does not build. ${mistakes(got)}" } }
+    let out: Vec<str> = []
+    if !failed.is_empty() { out.push("The game has its own checks, and with this version ${if failed.len() == 1 { "one does" } else { "${failed.len()} do" }} not pass: ${std.text.join(failed, ", ")}.") }
+    if !slow.is_empty() { out.push("${if slow.len() == 1 { "One check" } else { "${slow.len()} checks" }} of the game took longer than ${A_CHECK / 60} minutes, so nobody knows whether this version is good: ${std.text.join(slow, ", ")}.") }
+    fail Trouble { why: std.text.join(out, " ") }
+}
+
+/// The names of the checks that did not pass, and of those that did not come to an end.
+priv fn failed_in(text: str) -> (Vec<str>, Vec<str>) {
+    let (failed, slow): (Vec<str>, Vec<str>) = ([], [])
+    let late = false
+    for line in text.split("\n") {
+        if line.contains("case timed out after") { late = true }
         let at = (line.find("rerun: blood test '") ?? continue) + "rerun: blood test '".len()
         let name = (line[at..].clone().split("'"))[0].clone()
-        failed.push("“${name[(name.find(".") ?? 0) + 1..]}”")
+        let shown = "“${name[(name.find(".") ?? 0) + 1..]}”"
+        if late { slow.push(shown) } else { failed.push(shown) }
+        late = false
     }
-    fail Trouble { why: if failed.is_empty() { "The game with this version does not build. ${mistakes(got)}" } else { "The game has its own checks, and with this version ${if failed.len() == 1 { "one does" } else { "${failed.len()} do" }} not pass: ${std.text.join(failed, ", ")}." } }
+    (failed, slow)
+}
+
+test "a check that took too long did not fail" {
+    let text = "  timeout cases=1: case timed out after 30000 ms\n  rerun: blood test 'game.a long one' --timeout='game.a long one=60'\n  assert 1 == 2\n  rerun: blood test 'game.a wrong one' --engine native"
+    let (failed, slow) = failed_in(text)
+    assert failed == ["“a wrong one”"] && slow == ["“a long one”"]
 }
 
 /// Writes down what a person said about the parts, in the project itself.

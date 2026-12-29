@@ -56,7 +56,8 @@ jobs:
           - mechanic sliders
           - compare
           - ask stop
-          - fence put
+          - fence
+          - put
           - name
     steps:
       - uses: actions/checkout@v7.0.1
@@ -98,8 +99,9 @@ jobs:
           docker tag bloodstudio "$image" && docker push -q "$image"
 
   # These take longer than the ten minutes from a push to the image, so the image does not wait for them. They are red on their own.
+  # They begin after the rest, or they would take its computers.
   long:
-    needs: build
+    needs: [build, walks, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:

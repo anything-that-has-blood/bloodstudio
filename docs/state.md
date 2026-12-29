@@ -82,5 +82,6 @@ One line for each thing that the next agent must know and cannot see in the code
 - `BLOODBIT_PICTURE` ends a game after 60 pictures. A page that stays open for several pictures must not have it. (1.10)
 - Loading a game takes most of the time of its picture, so pictures of parts are taken eight at a time from one page. `BLOODBIT_FRAMES` with an end waits for each picture on the way: a large game then needs a minute for each part. (1.10)
 - `ENGINE` in `runner/jobs.blood` is the bloodbit that the button of 1.12 brings, and `ENGINE` in `tools/try/game.mjs` the one of the walks. Keep both the same. (1.12)
+- Blood ends each check of a game after 30 seconds. A large game on a slow computer needs more, and a check that did not come to an end did not fail: say which of the two it is. (1.12)
 - A walk that starts the studio again at the same port may find it taken for a moment by a connection of somebody else. (3.3)
 - A walk that wants the finished image and not the program gets `--image`: `bring` of `tools/try/part.mjs` does the rest. (0.6)
