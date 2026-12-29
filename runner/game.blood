@@ -61,7 +61,7 @@ priv fn name_of(code: Vec<(str, str)>, folder: str) -> str {
 priv fn line_after(text: str, word: str) -> str { for line in text.split("\n") { if line.starts_with(word) { return line[word.len()..].trim().clone() } }; "" }
 
 priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    let files = repo.files(commit)?
+    let files = repo.files(repo.at(commit))?
     let code = code_in(repo, commit, files)?
     let cases = code.find({ c => c.0.ends_with("/cases.blood") && c.1.contains("bloodbit.Game for") })
     let main = code.find({ c => !c.0.ends_with("/cases.blood") && !is_test(c.0) && c.1.contains("bloodbit.Game for") }) ?? fail Trouble { why: "There is no game made with bloodbit in ${repo.folder}. A game has \"impl bloodbit.Game for\" in one of its files." }

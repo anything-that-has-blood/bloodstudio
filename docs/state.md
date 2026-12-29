@@ -23,6 +23,9 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **proven** 2026-12-29 |
 | 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **proven** 2026-12-29 |
 | 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | open |
+| 1.10 | Open a game that is one folder of a repository with more in it, by its path or by its address on GitHub | `node tools/try/inside.mjs` | **proven** 2026-12-29 |
+| 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
+| 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
 | 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | open |
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
@@ -75,4 +78,9 @@ One line for each thing that the next agent must know and cannot see in the code
 - `sandbox to N` goes to a moment with even turns and without pictures, and a case begins with the same time and chance. Two games then show the same picture to the last point, so `compare.mjs` allows no difference. (1.7)
 - A changed line in a function is in the studio of `sh tools/dev.sh` after 4.5 s, a changed constant after 6.8 s, a changed page after 0.1 s. (0.5)
 - The walks fight for the processor. Run one at a time, or the ones with a time in them fail. (all)
+- `sandbox go` takes a turn or two. A `sandbox to N` that comes with it goes to the second N of the case before: wait until `gone` is one more. (1.10)
+- `BLOODBIT_PICTURE` ends a game after 60 pictures. A page that stays open for several pictures must not have it. (1.10)
+- Loading a game takes most of the time of its picture, so pictures of parts are taken eight at a time from one page. `BLOODBIT_FRAMES` with an end waits for each picture on the way: a large game then needs a minute for each part. (1.10)
+- `ENGINE` in `runner/jobs.blood` is the bloodbit that the button of 1.12 brings, and `ENGINE` in `tools/try/game.mjs` the one of the walks. Keep both the same. (1.12)
+- A walk that starts the studio again at the same port may find it taken for a moment by a connection of somebody else. (3.3)
 - A walk that wants the finished image and not the program gets `--image`: `bring` of `tools/try/part.mjs` does the rest. (0.6)

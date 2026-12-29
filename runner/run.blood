@@ -73,7 +73,10 @@ priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran need
 // ── Git ──
 
 /// Where the history of a project is. The copies in which the studio works have no way to it.
-struct Repo { git: str, folder: str }
+///
+/// The game may lie in a folder of a repository that holds more: `inner` is that folder, and empty for the whole. Then the studio looks at `inner` alone. Its copies
+/// have only that, and what they give back goes into the same folder of the next commit.
+struct Repo { git: str, folder: str, top: str, inner: str }
 
 const NO_PROMPT: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0")]
 
@@ -84,9 +87,50 @@ priv fn git_in(folder: str, args: Vec<str>) -> Ran needs { std.sys.Process, std.
 }
 
 priv fn repo_of(folder: str) -> Repo needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    let got = git_in(folder, ["rev-parse", "--absolute-git-dir"])?
+    let got = git_in(folder, ["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"])?
     if !got.good { fail Trouble { why: "The folder $folder is no Git repository. The studio needs one, so that nothing gets lost: run \"git init\" and commit the game there first." } }
-    Repo { git: got.text().trim().clone(), folder: folder.clone() }
+    let lines = got.text().split("\n")
+    if lines.len() < 3 { fail Trouble { why: "The folder $folder has only a history and no files. Give a folder with the files of the game." } }
+    Repo { git: lines[0].clone(), folder: folder.clone(), top: lines[1].clone(), inner: without_end(lines[2]) }
+}
+
+priv fn without_end(path: str) -> str { if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() } }
+
+/// The files of the game in a commit, by the name that Git has for them.
+fn Repo.at(r: Repo, commit: str) -> str { "$commit:${r.inner}" }
+
+/// The engine of the game in a commit.
+fn Repo.engine_in(r: Repo, commit: str) -> str { "${r.at(commit)}${if r.inner == "" { "" } else { "/" }}bloodbit" }
+
+/// The folder of the game that somebody means: this one, one around it, or the only one in it. The folder of a game is the one with its engine.
+priv fn game_folder(folder: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let r = repo_of(folder)?
+    let all: Vec<str> = []
+    for line in r.git(["ls-tree", "-r", "-z", "HEAD"])?.text().split("\0") {
+        let path = last_of(line, "\t")
+        if line.starts_with("160000 ") && (path == "bloodbit" || path.ends_with("/bloodbit")) { all.push(folder_of(path)) }
+    }
+    match choose_game(all, r.inner) {
+        .This(inner) => if inner == r.inner { folder.clone() } else if inner == "" { r.top.clone() } else { "${r.top}/$inner" }
+        .Nobody => folder.clone()
+        .Many(names) => fail Trouble { why: "There are ${names.len()} games in this folder: ${std.text.join(names[0..names.len() - 1].to_vec(), ", ")} and ${names[names.len() - 1]}. Give the folder of one of them, such as ${r.top}/${names[0]}." }
+    }
+}
+priv enum Chosen { This(str), Nobody, Many(Vec<str>) }
+
+priv fn choose_game(all: Vec<str>, here: str) -> Chosen {
+    let around = all.filter({ g => g == "" || here == g || here.starts_with("$g/") })
+    let best = ""
+    for g in around { if g.len() > best.len() { best = g.clone() } }
+    if !around.is_empty() { return .This(best) }
+    let inside = all.filter({ g => here == "" || g.starts_with("$here/") })
+    if inside.is_empty() { .Nobody } else if inside.len() == 1 { .This(inside[0].clone()) } else { .Many(inside) }
+}
+
+test "which game of a repository somebody means" {
+    assert choose_game([""], "") is .This("") && choose_game([""], "game") is .This("")
+    assert choose_game(["a", "b"], "a") is .This("a") && choose_game(["a", "b"], "b/game") is .This("b") && choose_game(["x/a", "b"], "x") is .This("x/a")
+    assert choose_game(["a"], "") is .This("a") && choose_game([], "a") is .Nobody && choose_game(["a", "b"], "") is .Many(_) && choose_game(["ab"], "a") is .Nobody
 }
 
 fn Repo.git(r: Repo, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
@@ -111,12 +155,13 @@ fn Repo.head(r: Repo) -> str needs { std.sys.Process, std.sys.Env } fails { Trou
 }
 
 fn Repo.file(r: Repo, commit: str, path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    let got = r.git(["cat-file", "blob", "$commit:$path"])?
+    let got = r.git(["cat-file", "blob", "$commit:${if r.inner == "" { "" } else { "${r.inner}/" }}$path"])?
     if got.good { .Some(got.text()) } else { .None }
 }
 
-fn Repo.files(r: Repo, commit: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    r.git(["ls-tree", "-r", "-z", "--name-only", commit.clone()])?.text().split("\0").filter({ f => f != "" })
+/// `tree` is what `at` gives, or the name of such files without a commit.
+fn Repo.files(r: Repo, tree: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    r.git(["ls-tree", "-r", "-z", "--name-only", tree.clone()])?.text().split("\0").filter({ f => f != "" })
 }
 
 /// The person who asked is the author when Git knows their name.
@@ -131,6 +176,38 @@ fn Repo.commit(r: Repo, tree: str, parent: str, words: str) -> str needs { std.s
     let got = run("", ["git", "--git-dir", r.git.clone(), "commit-tree", tree.clone(), "-p", parent.clone(), "-m", words.clone()], r.author()?, 60)?
     if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
     got.text().trim().clone()
+}
+
+/// The same from the files of the game alone. All beside it stays as it is in `parent`.
+fn Repo.commit_game(r: Repo, files: str, parent: str, words: str) -> str needs { Tools } fails { Trouble } {
+    if r.inner == "" { return r.commit(files, parent, words)? }
+    r.commit(r.tree_with(parent, [["rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", ":(top)${r.inner}"], ["read-tree", "--prefix=${r.inner}/", files.clone()]])?, parent, words)?
+}
+
+/// A commit that has another engine.
+fn Repo.commit_engine(r: Repo, engine: str, parent: str, words: str) -> str needs { Tools } fails { Trouble } {
+    r.commit(r.tree_with(parent, [["update-index", "--add", "--cacheinfo", "160000,$engine,${if r.inner == "" { "" } else { "${r.inner}/" }}bloodbit"]])?, parent, words)?
+}
+
+/// The files of a commit after some steps of Git, which touch neither the folder nor the index of the person.
+fn Repo.tree_with(r: Repo, parent: str, steps: Vec<Vec<str>>) -> str needs { Tools } fails { Trouble } {
+    let index = "${workshop()}/whole-${std.sys.Process.pid()}.index"
+    std.sys.Fs.remove(index) ?? ()
+    let env = NO_PROMPT.clone()
+    env.push(("GIT_INDEX_FILE", index.clone()))
+    let tree = ""
+    let every: Vec<Vec<str>> = [["read-tree", parent.clone()]]
+    every.append_cloned(steps)
+    every.push(["write-tree"].to_vec())
+    for words in every {
+        let all = ["git", "--git-dir", r.git.clone(), "--work-tree", r.top.clone()].to_vec()
+        all.append_cloned(words)
+        let got = run(r.top, all, env, 120)?
+        if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
+        tree = got.text().trim().clone()
+    }
+    std.sys.Fs.remove(index) ?? ()
+    tree
 }
 
 /// A version is kept under a name of its own, apart from the branches of the person.
@@ -163,11 +240,14 @@ fn Repo.did(r: Repo, job: Job) -> bool needs { std.sys.Process, std.sys.Env } fa
 ///
 /// `refs/studio/in-JOB` says beforehand what comes in. When all ends in the middle of the files, `mend` finds it there.
 fn Repo.advance(r: Repo, job: Job, commit: str) needs { Tools } fails { Trouble } {
-    let lock = std.sys.Fs.lock_path("${slots_of(job.project)}/advance.lock") catch { _ => fail Trouble { why: "The folder ${slots_of(job.project)} cannot be used." } }
+    // Two games may lie in one repository. The lock is no file in there.
+    let locks = "${workshop()}/locks"
+    std.sys.Fs.make_dir_all(locks) ?? ()
+    let lock = std.sys.Fs.lock_path("$locks/${std.text.to_hex(std.slice.to_vec(std.crypto.sha256(std.bytes.of_str(r.git))))}") catch { _ => fail Trouble { why: "The folder $locks cannot be used." } }
     defer std.sys.Fs.Lock.release(move lock)
     r.mend()?
     r.keep("in-${job.id}", commit)?
-    let got = git_in(r.folder, ["merge", "--ff-only", "--quiet", commit.clone()])?
+    let got = git_in(r.top, ["merge", "--ff-only", "--quiet", commit.clone()])?
     if !got.good {
         r.forget("in-${job.id}")?
         // Git writes each file that would be lost on a line of its own, after a tab.
@@ -189,15 +269,15 @@ fn Repo.mend(r: Repo) needs { Tools } fails { Trouble } {
         }
         let branch = r.git(["symbolic-ref", "--quiet", "HEAD"])?.text().trim().clone()
         for lock in ["index", "HEAD", "ORIG_HEAD", branch] { if lock != "" { std.sys.Fs.remove("${r.git}/$lock.lock") ?? () } }
-        for file in git_in(r.folder, ["diff", "--name-only", "--no-renames", "-z", "HEAD", commit.clone()])?.text().split("\0") {
+        for file in git_in(r.top, ["diff", "--name-only", "--no-renames", "-z", "HEAD", commit.clone()])?.text().split("\0") {
             if file == "" { continue }
-            let there = std.sys.Fs.read("${r.folder}/$file") ?? []
+            let there = std.sys.Fs.read("${r.top}/$file") ?? []
             let new = r.git(["cat-file", "blob", "$commit:$file"])?
-            let is_whole = git_in(r.folder, ["diff", "--quiet", commit.clone(), "--", file.clone()])?.good
+            let is_whole = git_in(r.top, ["diff", "--quiet", commit.clone(), "--", file.clone()])?.good
             let is_half = new.good && there.len() <= new.out.len() && new.out[0..there.len()] == there[..]
             if !is_whole && !is_half { continue }
-            let _ = git_in(r.folder, ["reset", "--quiet", "HEAD", "--", file.clone()])?
-            if r.git(["cat-file", "-e", "HEAD:$file"])?.good { let _ = git_in(r.folder, ["checkout", "--quiet", "HEAD", "--", file.clone()])? } else { std.sys.Fs.remove("${r.folder}/$file") ?? () }
+            let _ = git_in(r.top, ["reset", "--quiet", "HEAD", "--", file.clone()])?
+            if r.git(["cat-file", "-e", "HEAD:$file"])?.good { let _ = git_in(r.top, ["checkout", "--quiet", "HEAD", "--", file.clone()])? } else { std.sys.Fs.remove("${r.top}/$file") ?? () }
         }
         r.forget(name)?
     }
@@ -266,7 +346,7 @@ fn Slot.git(s: Slot, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env
 
 /// Makes the copy what a commit says, engine included.
 fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
-    let read = s.git(["read-tree", "--reset", "-u", commit.clone()])?
+    let read = s.git(["read-tree", "--reset", "-u", s.repo.at(commit)])?
     if !read.good { fail Trouble { why: "The files of this version cannot be written: ${last_line(read.err)}" } }
     // `read-tree` trusts the times of files. A helper may have changed one behind its back.
     let _ = s.git(["update-index", "-q", "--really-refresh"])?
@@ -307,7 +387,7 @@ fn Slot.patch(s: Slot, patch: str) needs { Tools } fails { Trouble } {
 const ENGINE_FILES: Vec<str> = ["packages", "tools", "recipes", "template", ".claude", ":(glob)*", ":(glob)docs/*.md", ":(glob)**/*.blood"]
 
 fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
-    let line = s.repo.git(["ls-tree", commit.clone(), "bloodbit"])?.text()
+    let line = s.repo.git(["ls-tree", s.repo.at(commit), "bloodbit"])?.text()
     let words = line.split(" ")
     if words.len() < 3 || words[1] != "commit" { fail Trouble { why: "This game has no folder \"bloodbit\" with the engine as a submodule. The studio needs it there: see \"sh tools/new.sh\" of bloodbit." } }
     let engine = (words[2].split("\t"))[0].clone()
@@ -350,7 +430,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
     let _ = run("", ["tar", "-xf", "$ready.tar", "-C", making.clone()], [], 120)?
     std.sys.Fs.remove("$ready.tar") ?? ()
     std.sys.Fs.remove_tree("$engines/$engine.git") ?? ()
-    if !(std.sys.Fs.read_text("$making/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs. Bring it to a newer one with \"sh bloodbit/tools/update.sh\", commit it, and bring the game again." } }
+    if !(std.sys.Fs.read_text("$making/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs, so its parts cannot be shown yet." } }
     let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
     for words in steps {
         let got = run_long(user, making, words, 1200)?
@@ -369,15 +449,49 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
 priv fn engine_source(repo: Repo, commit: str, engine: str, new: str) -> str needs { Tools } fails { Trouble } {
     let near = "${repo.folder}/bloodbit"
     if (std.sys.Fs.exists("$near/.git") ?? false) && git_in(near, ["cat-file", "-e", "$engine^{commit}"])?.good { return near }
-    let modules = repo.file(commit, ".gitmodules")? ?? ""
-    let url = ""
-    for line in modules.split("\n") { let t = line.trim(); if t.starts_with("url = ") && url == "" { url = t["url = ".len()..].clone() } }
+    // This file is at the top, also when the game is not.
+    let modules = repo.git(["cat-file", "blob", "$commit:.gitmodules"])?.text()
+    let url = url_in(modules, if repo.inner == "" { "bloodbit" } else { "${repo.inner}/bloodbit" })
     if !is_address(url) { fail Trouble { why: "Run \"git submodule update --init\" in ${repo.folder}: the engine is missing there." } }
     std.sys.Fs.remove_tree(new) ?? ()
     let _ = run("", ["git", "init", "--quiet", "--bare", new.clone()], NO_PROMPT, 60)?
     let got = run("", ["git", "-C", new.clone(), "fetch", "--quiet", "--depth", "1", "--", url.clone(), engine.clone()], NO_PROMPT, 1200)?
     if !got.good { fail Trouble { why: "The engine cannot be loaded from $url: ${last_line(got.err)}" } }
     new.clone()
+}
+
+/// Where a submodule comes from.
+priv fn url_in(modules: str, path: str) -> str {
+    let (here, url) = ("", "")
+    for line in "$modules\n[".split("\n") {
+        let t = line.trim()
+        if t.starts_with("[") { if here == path { return url }; here = ""; url = "" }
+        let halves = t.split("=")
+        if halves.len() < 2 { continue }
+        if halves[0].trim() == "path" { here = halves[1].trim().clone() }
+        if halves[0].trim() == "url" { url = t[halves[0].len() + 1..].trim().clone() }
+    }
+    ""
+}
+
+test "each game has an engine of its own" {
+    let text = "[submodule \"a\"]\n\tpath = a/bloodbit\n\turl = https://one\n[submodule \"b\"]\n\turl = https://two?x=1\n\tpath = b/bloodbit\n"
+    assert url_in(text, "a/bloodbit") == "https://one" && url_in(text, "b/bloodbit") == "https://two?x=1" && url_in(text, "bloodbit") == ""
+}
+
+/// An address of a folder in a repository, as the browser shows it on GitHub: the repository, the branch and the folder.
+priv fn halves_of(address: str) -> (str, str, str) {
+    let whole = without_end(address.trim().clone())
+    let words = whole.split("/")
+    if !whole.starts_with("https://") || words.len() < 7 || words[5] != "tree" { return (whole, "", "") }
+    (std.text.join(words[0..5].to_vec(), "/"), words[6].clone(), std.text.join(words[7..].to_vec(), "/"))
+}
+
+test "the address of a folder on GitHub" {
+    let (repo, branch, inner) = halves_of("https://github.com/you/games/tree/main/ski/one/")
+    assert repo == "https://github.com/you/games" && branch == "main" && inner == "ski/one"
+    let (repo, branch, inner) = halves_of("https://github.com/you/tree.git")
+    assert repo == "https://github.com/you/tree.git" && branch == "" && inner == ""
 }
 
 /// An address that Git may load from. Others could run a program, or read a file of this computer.

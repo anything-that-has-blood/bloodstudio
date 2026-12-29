@@ -103,6 +103,13 @@ priv fn data_folder(flags: Map<str, str>) -> str needs { std.sys.Env } {
     setting(flags, "data", "DATA", "$home/bloodstudio")
 }
 
+priv fn places_here() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let here = std.sys.Env.var("PWD") ?? ""
+    let beside = here[0..here.rfind("/") ?? 0].clone()
+    if beside == "" || home == beside || home != "" && beside.starts_with("$home/") { home } else { "$home:$beside" }
+}
+
 /// `local` has no login and is for this computer only. `serve` has one, and may listen for others.
 priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fails { Trouble } {
     let port = port_of(setting(flags, "port", "PORT", PORT))?
@@ -118,6 +125,8 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     let near = "http://localhost:$port"
     let origin = if !local { env("ORIGIN", near) } else if host == "" { near.clone() } else { "https://$host" }
     let env: Vec<(str, str)> = [("LOCAL", if local { "1" } else { "" }), ("ADDRESS", address), ("PORT", "$port"), ("DATA", data.clone()), ("PAGE", page), ("RUNNER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("ORIGIN", origin.clone()), ("LOCAL_HOST", host)]
+    // On a computer of one's own the page lists the games that lie there: at home, and beside the folder from which the studio was started.
+    if local { env.push(("LOOK_IN", std.sys.Env.var("LOOK_IN") ?? places_here())) }
     // deploy/start.sh says it: whether helpers run as other users, who reach nothing but the gate.
     let is_fenced = !local && std.sys.Env.var("FENCE") == .Some("on")
     let work = setting(flags, "work", "WORK", "$data/work")

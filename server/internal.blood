@@ -1,22 +1,32 @@
 /// What the runner asks and says. Nobody else is let in.
 namespace server
 
-/// When the runner last asked for work, and which helpers it has: `.None` until it said so.
+/// A game on this computer that nobody opened yet.
+@derive(std.Json) pub struct Lying { pub folder: str, pub name: str }
+/// The games that the runner found, and the folders in which it looked.
+@derive(std.Json) pub struct Around { pub places: Vec<str>, pub games: Vec<Lying> }
+
+/// When the runner last asked for work, and which helpers and games it has: `.None` until it said so.
 pub service Presence {
     fn seen() -> i64
     fn see(at: i64)
     fn helpers() -> Option<Vec<str>> from {}
     fn bring(helpers: Vec<str>)
+    fn around() -> Option<Around> from {}
+    fn lie(around: Around)
 }
 
 pub layer Presence.Memory: Presence {
     let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
     let there: std.sync.Mutex<Option<Vec<str>>> = std.sync.Mutex.new(.None)
+    let lying: std.sync.Mutex<Option<Around>> = std.sync.Mutex.new(.None)
 
     fn seen() -> i64 { last.with({ mut at => at }) }
     fn see(at: i64) { last.with({ mut kept => kept = at }) }
     fn helpers() -> Option<Vec<str>> { there.with({ mut all => all.clone() }) }
     fn bring(helpers: Vec<str>) { there.with({ mut all => all = .Some(helpers.clone()) }) }
+    fn around() -> Option<Around> { lying.with({ mut all => all.clone() }) }
+    fn lie(around: Around) { lying.with({ mut all => all = .Some(around.clone()) }) }
 }
 
 /// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name.
@@ -63,6 +73,7 @@ priv fn hear_runner(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.
     let data = Settings.site().data
     match req.path {
         "/internal/claim" => claim(req.json<Claim>()?)?
+        "/internal/around" => { Presence.lie(req.json<Around>()?); bl.Resp.empty(204) }
         "/internal/done" => {
             let d = req.json<Done>()?
             let j = row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(d.job)])?

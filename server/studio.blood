@@ -26,13 +26,14 @@ namespace server
 }
 /// All that the page of a project shows. `now` is the time of the server.
 @derive(std.Json) priv struct ProjectAnswer {
-    id: str, name: str, folder: str, page: str, program: str, trouble: str, now: i64
+    id: str, name: str, folder: str, page: str, program: str, trouble: str, old_engine: bool, now: i64
     parts: Vec<Part>, code: Vec<Code>, versions: Vec<VersionAnswer>, ideas: Vec<IdeaRow>, work: Vec<WorkRow>, portraits: Vec<Portrait>
 }
 
 const VERSION_COLUMNS: str = "id, project, part, number, kind, state, words, told, helper, base, made, page, address, picture, kept, trouble, cost, begun, until, ended"
 const MOST_WORDS: u64 = 4000
 const MOST_MINUTES: i64 = 180
+const SHOTS_AT_ONCE: u64 = 8
 
 priv fn project_of(id: str) -> ProjectRow needs { sql.Db } fails { bl.Fail } { row<ProjectRow>("SELECT id, name, folder, source, head, program, tests, parts, code, page, trouble FROM projects WHERE id = ?", [sql.text(id)])? }
 priv fn version_of(id: str) -> VersionRow needs { sql.Db } fails { bl.Fail } { row<VersionRow>("SELECT $VERSION_COLUMNS FROM versions WHERE id = ?", [sql.text(id)])? }
@@ -58,6 +59,28 @@ priv fn need_words(field: str, words: str) -> str fails { bl.Fail } {
 }
 
 // ── Projects ──
+
+@derive(sql.Row) priv struct Folder { folder: str }
+@derive(sql.Row) priv struct ListRow { id: str, name: str, kind: str, folder: str, source: str, parts: str, trouble: str, opened: i64, waiting: i64 }
+@derive(std.Json) priv struct Count { kind: str, many: u64 }
+/// A project in the list. `waiting` is how many versions wait for a decision.
+@derive(std.Json) priv struct ProjectCard { id: str, name: str, kind: str, from: str, trouble: str, opened: i64, waiting: i64, picture: str, parts: Vec<Count> }
+
+priv fn projects() -> Vec<ProjectCard> needs { Shop } fails { bl.Fail } {
+    let out: Vec<ProjectCard> = []
+    for p in rows<ListRow>("SELECT id, name, kind, folder, source, parts, trouble, opened, (SELECT COUNT(*) FROM versions v WHERE v.project = projects.id AND v.state = 'new') AS waiting FROM projects ORDER BY opened DESC", [])? {
+        let pictures = rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(p.id)])?
+        let (counts, picture): (Vec<Count>, str) = ([], "")
+        for one in list_of<Part>(p.parts) {
+            if picture == "" && pictures.find({ q => q.part == one.id }) is .Some(q) { picture = q.picture.clone() }
+            let known = false
+            for i in 0..counts.len() { if counts[i].kind == one.kind { counts[i].many += 1; known = true } }
+            if !known { counts.push(Count { kind: one.kind.clone(), many: 1 }) }
+        }
+        out.push(ProjectCard { id: p.id.clone(), name: p.name.clone(), kind: p.kind.clone(), from: if p.source == "" { p.folder.clone() } else { p.source.clone() }, trouble: p.trouble.clone(), opened: p.opened, waiting: p.waiting, picture, parts: counts })
+    }
+    out
+}
 
 @derive(std.Json) priv struct BringIn { from_: str }
 @derive(std.Json) priv struct NewProject { from: str }
@@ -86,6 +109,16 @@ priv fn forget(p: ProjectRow) needs { Shop } fails { bl.Fail } {
     for one in pages { std.sys.Fs.remove_tree("${Settings.site().data}/pages/${one.id}") ?? () }
 }
 
+/// How the runner says that the engine of a game is too old.
+const OLD_ENGINE: str = "The engine of this game is older"
+@derive(std.Json) priv struct EngineIn { program: str, tests: Vec<str> }
+
+priv fn renew_engine(p: ProjectRow) needs { Shop } fails { bl.Fail } {
+    if !p.trouble.starts_with(OLD_ENGINE) { fail bl.invalid("engine", "The engine of this game is new enough.") }
+    let _ = run("UPDATE projects SET trouble = '' WHERE id = ?", [sql.text(p.id)])?
+    let _ = give_job(p.id, "engine", "", std.json.encode(EngineIn { program: p.program.clone(), tests: list_of<str>(p.tests) }), 1)?
+}
+
 /// Looks at the files again.
 priv fn again(p: ProjectRow) needs { Shop } fails { bl.Fail } {
     let _ = run("UPDATE projects SET trouble = '' WHERE id = ?", [sql.text(p.id)])?
@@ -97,7 +130,7 @@ priv fn project_answer(id: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let versions: Vec<VersionAnswer> = []
     for v in rows<VersionRow>("SELECT $VERSION_COLUMNS FROM versions WHERE project = ? ORDER BY begun DESC LIMIT 400", [sql.text(id)])? { versions.push(version_answer(p, v)?) }
     bl.Resp.json(200, ProjectAnswer {
-        id: p.id.clone(), name: p.name.clone(), folder: p.folder.clone(), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), now: now_ms(), parts: list_of<Part>(p.parts), code: list_of<Code>(p.code), versions
+        id: p.id.clone(), name: p.name.clone(), folder: p.folder.clone(), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), old_engine: p.trouble.starts_with(OLD_ENGINE), now: now_ms(), parts: list_of<Part>(p.parts), code: list_of<Code>(p.code), versions
         ideas: rows<IdeaRow>("SELECT id, part, words, state, at FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?
         work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' ORDER BY rank, at", [sql.text(id)])?
         portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
@@ -283,7 +316,7 @@ priv fn throw_away(v: VersionRow, is_back: bool) needs { Shop } fails { bl.Fail 
 priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
     let bad = trouble != ""
     match j.kind {
-        "bring" | "parts" => {
+        "bring" | "parts" | "engine" => {
             let why = if bad { trouble.clone() } else {
                 match (try found(j.project, std.json.decode<Found>(answer) catch { _ => fail .Internal })) { .Ok(_) => "", .Err(.Validation(f)) => f[0].message.clone(), .Err(_) => "The studio could not keep what it found. Try again." }
             }
@@ -294,11 +327,19 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
             }
         }
         "look" => {
-            if j.about != "" { if bad && !j.about.starts_with("part ") { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.about)])? } } else if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.project)])? } else {
+            if j.about == "parts" { if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ? AND trouble = ''", [sql.text("Not each part has a picture. $trouble"), sql.text(j.project)])? } } else if j.about != "" { if bad { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.about)])? } } else if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.project)])? } else {
                 let input = std.json.decode<LookIn>(j.input) ?? return
                 let p = project_of(j.project)?
                 let known = rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(j.project)])?
-                for part in list_of<Part>(p.parts) { if !known.any({ k => k.part == part.id }) { let _ = give_job(j.project, "look", "part ${part.id}", std.json.encode(LookIn { commit: input.commit.clone(), program: input.program.clone(), shots: [Shot { id: "part ${part.id}", address: part.address.clone() }] }), 9)? } }
+                let shots: Vec<Shot> = []
+                for part in list_of<Part>(p.parts) { if !known.any({ k => k.part == part.id }) { shots.push(Shot { id: "part ${part.id}", address: part.address.clone() }) } }
+                // Few at a time, so that a picture for which somebody waits gets its turn between them.
+                let at = 0
+                while at < shots.len() {
+                    let some = shots[at..std.num.min(at + SHOTS_AT_ONCE, shots.len())].to_vec()
+                    let _ = give_job(j.project, "look", "parts", std.json.encode(LookIn { commit: input.commit.clone(), program: input.program.clone(), shots: some }), 9)?
+                    at += SHOTS_AT_ONCE
+                }
             }
         }
         "numbers" => {

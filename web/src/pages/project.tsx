@@ -180,17 +180,62 @@ const HOW: Record<string, string> = {
   ask: 'A helper works',
   warm: 'Getting ready for helpers',
   allow: 'Bringing a change back',
+  engine: 'Trying the game with a newer engine. This takes a few minutes',
+}
+
+/** How far the pictures of the parts are. */
+const taking = (p: Whole) =>
+  `Taking pictures of the parts: ${p.portraits.length} of ${p.parts.length} are there. You can work already`
+
+/** What the studio does with this game right now. */
+export function Doing(props: { of: Project }) {
+  const p = () => props.of.now()
+  const work = createMemo(() => p()?.work.find((w) => w.state === 'running') ?? p()?.work[0])
+  return (
+    <Show when={work()}>
+      {(w) => (
+        <p class="row quiet" role="status">
+          <i class="spin" />
+          {w().about === 'parts' ? taking(p() as Whole) : (HOW[w().kind] ?? 'Working')}
+        </p>
+      )}
+    </Show>
+  )
+}
+
+/** Why the game cannot be shown, and what one can do about it. */
+export function Wrong(props: { of: Project }) {
+  const mending = useWork()
+  return (
+    <Show when={props.of.now()?.trouble}>
+      <div class="note stack" role="alert">
+        <p>{props.of.now()?.trouble}</p>
+        <Show when={props.of.now()?.old_engine}>
+          <div class="row">
+            <Act
+              of={mending}
+              class="btn main"
+              text="Bring the engine up to date"
+              now="Beginning"
+              sure="The studio tries the game with a newer engine. When it builds and its own checks pass, the game keeps it. Otherwise nothing changes. Begin?"
+              do={() => post(`/projects/${props.of.id}/engine`)}
+            />
+          </div>
+        </Show>
+        <Trouble of={mending} />
+      </div>
+    </Show>
+  )
 }
 
 function Overview(props: { of: Project }) {
   const looking = useWork()
   const p = () => props.of.now() as Whole
-  const work = createMemo(() => p().work.find((w) => w.state === 'running') ?? p().work[0])
   return (
     <Frame
       of={props.of}
       title={p().name}
-      about="The game and all of its parts"
+      about="Pick a part to work on: you see it alone, and say what should be different"
       actions={
         <Act
           of={looking}
@@ -203,19 +248,8 @@ function Overview(props: { of: Project }) {
     >
       <div class="stack wide">
         <Trouble of={looking} />
-        <Show when={p().trouble}>
-          <p class="note" role="alert">
-            {p().trouble}
-          </p>
-        </Show>
-        <Show when={work()}>
-          {(w) => (
-            <p class="row quiet" role="status">
-              <i class="spin" />
-              {HOW[w().kind] ?? 'Working'}
-            </p>
-          )}
-        </Show>
+        <Wrong of={props.of} />
+        <Doing of={props.of} />
         <For each={KINDS.filter((k) => p().parts.some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
           {(k) => (
             <section class="stack">

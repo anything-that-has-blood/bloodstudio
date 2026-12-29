@@ -116,10 +116,13 @@ await walk({
     await shoot(page, 'name-login')
     await nowhere('Choose a password')
     await page.getByRole('button', { name: 'Keep it and go in' }).click()
-    await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
-    assert.equal(await page.title(), `Projects – ${NAME}`)
-    await nowhere('Projects')
+    await page.getByRole('heading', { name: image ? 'Open a game' : 'Projects', level: 1 }).waitFor()
+    assert.equal(await page.title(), `${image ? 'Open a game' : 'Projects'} – ${NAME}`)
+    await nowhere('The first screen')
     await shoot(page, 'name-projects')
+    await page.goto(`${studio.home}/open`)
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
+    await nowhere('Open a game')
   },
   'the settings name whoever runs it': async () => {
     await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click()
@@ -128,10 +131,10 @@ await walk({
     await page.getByRole('link', { name: `The source of ${NAME}` }).waitFor()
     await nowhere('Settings')
     await page.getByRole('button', { name: 'Light' }).click()
-    await page.goto(studio.home)
+    await page.goto(`${studio.home}/open`)
     await page.getByLabel('Folder or address').fill('x')
     await until(async () => (await colourOf('.btn.main')) === COLOURS.light, 'the light colour')
-    await soundFor(page, 'Projects in light')
+    await soundFor(page, 'The first screen in light')
     await page.goto(`${studio.home}/settings`)
     await page.getByText('It is there and waits for work').waitFor()
     await soundFor(page, 'Settings in light')
@@ -148,9 +151,9 @@ await walk({
     await nowhere('Nothing here')
   },
   'a wrong folder is answered without it': async () => {
-    await page.goto(studio.home)
+    await page.goto(`${studio.home}/open`)
     await page.getByLabel('Folder or address').fill('/no/such/folder')
-    await page.getByRole('button', { name: 'Bring it' }).click()
+    await page.getByRole('button', { name: 'Open it' }).click()
     await page.getByText('There is no folder /no/such/folder on this computer.').waitFor()
     await nowhere('A wrong folder')
   },

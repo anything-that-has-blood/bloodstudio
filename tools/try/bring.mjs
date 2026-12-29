@@ -16,15 +16,15 @@ await walk({
     page = await visit()
     await page.goto(studio.home)
     await page.getByLabel('Folder or address').fill('/no/such/folder')
-    await page.getByRole('button', { name: 'Bring it' }).click()
+    await page.getByRole('button', { name: 'Open it' }).click()
     await page.getByText('There is no folder /no/such/folder on this computer.').waitFor()
     page.once('dialog', (d) => d.accept())
     await page.getByRole('button', { name: 'Take it off the list' }).click()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
   },
   'the game comes in with all of its parts': async () => {
     await page.getByLabel('Folder or address').fill(folder)
-    await page.getByRole('button', { name: 'Bring it' }).click()
+    await page.getByRole('button', { name: 'Open it' }).click()
     await page.getByRole('heading', { name: 'Three Embers' }).waitFor()
     home = page.url()
     for (const name of ['Stairs', 'Jump', 'Carry', 'Steps', 'Lost', 'Ranger']) await page.locator('.cards').getByRole('link', { name: new RegExp(`^${name}`) }).waitFor()
@@ -46,9 +46,9 @@ await walk({
     await shoot(page, 'bring')
   },
   'the same folder is the same project': async () => {
-    await page.goto(studio.home)
+    await page.goto(`${studio.home}/open`)
     await page.getByLabel('Folder or address').fill(`${folder}/`)
-    await page.getByRole('button', { name: 'Bring it' }).click()
+    await page.getByRole('button', { name: 'Open it' }).click()
     await page.waitForURL(home)
   },
   'a part says what it is made of': async () => {

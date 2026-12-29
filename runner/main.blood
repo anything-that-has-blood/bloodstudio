@@ -48,10 +48,17 @@ priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mil
 
 priv fn ask_for_work() needs { Tools } {
     let lane_name = std.sys.Env.var("LANE") ?? ""
-    let lane = if lane_name == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"numbers\",\"put\",\"drop\",\"look\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
+    let lane = if lane_name == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
+    // Where games of this computer may lie. Only one runner looks.
+    let places = (std.sys.Env.var("LOOK_IN") ?? "").split(":").filter({ p => p.starts_with("/") }).map({ p => p.clone() })
+    let looked = 0u64
     while true {
+        if name == "hands-1" && (looked == 0 || !places.is_empty() && std.sys.Clock.now() - looked > LOOK_AGAIN) {
+            // The server may just start: then it hears it a moment later.
+            if Home.post("/internal/around", std.json.encode(Around { places: places.clone(), games: games_in(places) })).0 == 204 { looked = std.sys.Clock.now() }
+        }
         let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
         if status != 200 {
             // The server may just start.
@@ -69,6 +76,28 @@ priv fn ask_for_work() needs { Tools } {
             wait(1000)
         }
     }
+}
+
+@derive(std.Json) priv struct Lying { folder: str, name: str }
+@derive(std.Json) priv struct Around { places: Vec<str>, games: Vec<Lying> }
+/// In nanoseconds.
+const LOOK_AGAIN: u64 = 120_000_000_000
+const MOST_GAMES: u64 = 40
+
+/// The folders with a game: beside its engine is a `workspace.blood` that names it. Hidden folders and those of other programs are left out.
+priv fn games_in(places: Vec<str>) -> Vec<Lying> needs { Tools } {
+    let out: Vec<Lying> = []
+    for place in places {
+        let words = r#"find "$1" -maxdepth 7 \( -path "$1/*" \( -name ".*" -o -name node_modules -o -name target -o -name dist \) -prune \) -o -type d -name bloodbit -print -prune 2> /dev/null | sort"#
+        let got = run("", ["sh", "-c", words, "sh", place.clone()], [], 20) catch { _ => continue }
+        for line in got.text().split("\n") {
+            let folder = folder_of(line)
+            if folder == "" || out.any({ g => g.folder == folder }) || out.len() >= MOST_GAMES { continue }
+            if !(std.sys.Fs.read_text("$folder/workspace.blood") ?? "").contains("bloodbit/packages") { continue }
+            out.push(Lying { folder: folder.clone(), name: title_of(last_of(folder, "/")) })
+        }
+    }
+    out
 }
 
 /// The helpers on this computer. `own` is the program that HELPER names, which only whoever runs the studio can set.

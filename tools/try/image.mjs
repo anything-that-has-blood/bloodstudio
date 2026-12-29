@@ -33,7 +33,7 @@ await walk({
     await page.goto(await until(() => said().match(/http\S+\/welcome\/\S+/)?.[0], 'no link'))
     await page.getByLabel('Choose a password').fill('a boat with sails')
     await page.getByRole('button', { name: 'Keep it and go in' }).click()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click()
     await page.getByText('It is there and waits for work').waitFor()
     await soundFor(page, 'Settings of the image')

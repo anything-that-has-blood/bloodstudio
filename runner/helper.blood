@@ -242,7 +242,7 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
         if tree == m.seen && s.held.is_empty() { return s }
         if tree != m.seen {
             m.seen = tree.clone()
-            s.commit = m.repo.commit(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
+            s.commit = m.repo.commit_game(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
             s.page = page_for(m.job, m.repo, s.commit, m.a.program)?
             m.repo.keep(m.a.version, s.commit)?
             m.good = s.commit.clone()

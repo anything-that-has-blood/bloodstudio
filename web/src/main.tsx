@@ -5,7 +5,7 @@ import { createEffect, createMemo, Match, Show, Switch } from 'solid-js'
 import { type Me, trust } from './api'
 import './look.css'
 import { load } from './load'
-import { Home } from './pages/home'
+import { Home, Open } from './pages/home'
 import { ProjectPage } from './pages/project'
 import { Settings } from './pages/settings'
 import { Sign } from './pages/sign'
@@ -39,7 +39,10 @@ function App() {
               }
             >
               <Match when={first() === ''}>
-                <Home />
+                <Home me={who()} />
+              </Match>
+              <Match when={first() === 'open'}>
+                <Open me={who()} />
               </Match>
               <Match when={first() === 'p' && at()[1]} keyed>
                 {(id) => <ProjectPage id={id} />}

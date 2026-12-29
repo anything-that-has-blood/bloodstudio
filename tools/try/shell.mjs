@@ -13,14 +13,14 @@ await walk({
     assert.match(studio.said(), /Open http:\/\/localhost:/)
     if (studio.data) assert.equal(statSync(data).mode & 0o777, 0o700)
   },
-  'the page opens with its menu, and says what a project is': async () => {
+  'the page opens with its menu, and asks which game': async () => {
     page = await visit()
     await page.goto(studio.home)
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
-    assert.equal(await page.title(), 'Projects – bloodstudio')
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
+    assert.equal(await page.title(), 'Open a game – bloodstudio')
     const height = await page.locator('.left a').first().evaluate((el) => el.getBoundingClientRect().height)
     assert.equal(height, 28)
-    await soundFor(page, 'Projects')
+    await soundFor(page, 'The first screen')
     await shoot(page, 'shell-dark')
   },
   'the runner is there': async () => {
@@ -37,13 +37,13 @@ await walk({
     assert.equal(await page.getByRole('button', { name: 'Light' }).getAttribute('aria-pressed'), 'true')
     await shoot(page, 'shell-light')
     await page.goBack()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
   },
   'an address that does not exist says so': async () => {
     await page.goto(`${studio.home}/nothing/here`)
     await page.getByText('There is nothing here.').waitFor()
     await page.getByRole('link', { name: 'Go to your projects' }).click()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
   },
   'on a phone everything has its place': async () => {
     const phone = await visit({ width: 390, height: 844 })
@@ -68,7 +68,7 @@ await walk({
     await until(async () => !(await fetch(`${studio.home}/health`).catch(() => undefined)), 'the server goes on')
     studio = await start({ data, port: studio.port })
     await page.goto(studio.home)
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     forgive('Failed to fetch')
   },
 })

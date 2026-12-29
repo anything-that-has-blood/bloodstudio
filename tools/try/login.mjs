@@ -25,7 +25,7 @@ await walk({
     await shoot(page, 'login-choose')
     await page.getByLabel('Choose a password').fill('a boat with sails')
     await page.getByRole('button', { name: 'Keep it and go in' }).click()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     const cookie = (await page.context().cookies()).find((c) => c.httpOnly)
     assert(cookie?.secure && cookie.sameSite !== 'None', 'the cookie is open')
   },
@@ -53,7 +53,7 @@ await walk({
     await shoot(page, 'login')
     await page.getByLabel('Password').fill('a boat with sails')
     await page.getByRole('button', { name: 'Log in' }).click()
-    await page.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
   },
   'whoever forgot the password gets a new link from the program, and old logins end': async () => {
     const said = execFileSync(program, ['password', '--data', data], { env: { ...process.env, ORIGIN: studio.home }, encoding: 'utf8' })
@@ -61,7 +61,7 @@ await walk({
     await other.goto(said.trim())
     await other.getByLabel('Choose a password').fill('another boat with sails')
     await other.getByRole('button', { name: 'Keep it and go in' }).click()
-    await other.getByRole('heading', { name: 'There is no project yet' }).waitFor()
+    await other.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     await page.reload()
     await page.getByLabel('Password').waitFor()
   },

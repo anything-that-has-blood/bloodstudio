@@ -456,8 +456,149 @@ fieldset {
   width: auto;
 }
 
-.bring {
-  max-width: 640px;
+/* ── The first screen, and the projects ── */
+
+.begin {
+  display: grid;
+  gap: 24px;
+  max-width: 680px;
+  margin: 32px auto;
+}
+
+.begin > * {
+  min-width: 0;
+}
+
+.begin h2 {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+}
+
+.begin h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pickings {
+  overflow: auto;
+  max-height: 342px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.pickings li + li {
+  border-top: 1px solid var(--line);
+}
+
+.pickings button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pickings button:hover {
+  background: var(--raised);
+}
+
+.pickings .stack {
+  gap: 0;
+  min-width: 0;
+}
+
+.pickings .push {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.way {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  counter-reset: way;
+}
+
+.way li {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  counter-increment: way;
+}
+
+.way li::before {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--raised);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  content: counter(way);
+}
+
+.way li[aria-current]::before {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.game {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  height: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  text-decoration: none;
+}
+
+.game:hover {
+  background: var(--raised);
+}
+
+.game .busy {
+  color: var(--busy);
+}
+
+.cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin-bottom: 6px;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--quiet);
+  object-fit: cover;
+}
+
+.another {
+  place-content: center;
+  place-items: center;
+  gap: 8px;
+  min-height: 160px;
+  border-style: dashed;
+  border-color: var(--edge);
+  background: none;
 }
 
 /* ── Parts ── */

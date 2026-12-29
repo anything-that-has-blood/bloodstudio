@@ -75,7 +75,8 @@ const sound = async () => {
 
 let pace = 2.5
 const numbers = async () => {
-  pace = Math.round((pace + 0.1) * 10) / 10
+  // Another number each time. Above 3 the game has its own objection: one of its checks fails.
+  pace = pace >= 2.8 ? 2.1 : Math.round((pace + 0.1) * 10) / 10
   const { id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: String(pace) }], words: `pace ${pace}` })
   return id
 }
@@ -93,7 +94,12 @@ await walk({
     ;({ studio, folder } = await bring({ script: join(import.meta.dirname, 'scripts/unfinished.mjs') }))
     if (!inImage) {
       const { data, port } = studio
-      again = async () => Object.assign(studio, await start({ data, port, env: studio.env }))
+      // The system may have given the port to a connection of somebody else for a moment.
+      again = () =>
+        until(async () => {
+          const next = await start({ data, port, env: studio.env }).catch((e) => (e.message.includes('is in use') ? undefined : Promise.reject(e)))
+          return next && Object.assign(studio, next)
+        }, 'the port is free again', 90_000)
     }
     await ask(studio, 'DELETE', `/projects/${studio.id}`)
     const { id } = await ask(studio, 'POST', '/projects', { from: folder })
@@ -117,12 +123,12 @@ await walk({
     await power()
     await quiet()
     const v = await version(id)
-    assert(v.made && v.page && v.picture && !v.trouble, JSON.stringify(v))
+    assert(v.ready && v.page && v.picture && !v.trouble, JSON.stringify(v))
     await sound()
   },
   'while a helper works: its last step that builds is kept, and the page says why it ended': async () => {
     const { id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/jump/ask`, { from: '', words: 'Higher.', minutes: 20 })
-    await until(async () => (await version(id)).page, 'the first step', 200_000)
+    await until(async () => (await version(id)).steps.length, 'the first step', 200_000)
     await sleep(700)
     await power()
     await quiet()
@@ -197,7 +203,7 @@ await walk({
     const before = count()
     await ask(studio, 'POST', `/versions/${id}/put`)
     await running('put')
-    sh(`for p in /proc/[0-9]*; do if tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q 'bloodstudio runner' && tr '\\0' '\\n' < $p/environ | grep -q '^WORK=${inImage ? '/app/data/work' : studio.env.WORK}$'; then kill -9 \${p#/proc/}; fi; done; true`)
+    sh(`for p in /proc/[0-9]*; do if cat $p/cmdline 2>/dev/null | tr "\\0" " " | grep -q 'bloodstudio runner' && tr '\\0' '\\n' < $p/environ | grep -q '^WORK=${inImage ? '/app/data/work' : studio.env.WORK}$'; then kill -9 \${p#/proc/}; fi; done; true`)
     await isIn(id, before)
   },
   'when the database cannot take all of a result, it takes nothing of it': async () => {
@@ -206,7 +212,7 @@ await walk({
     const before = count()
     sql("CREATE TRIGGER broken BEFORE UPDATE ON versions WHEN NEW.state = 'in' BEGIN SELECT RAISE(ABORT, 'no room'); END")
     await ask(studio, 'POST', `/versions/${id}/put`)
-    await until(() => count() === before + 1, 'the game has it', 200_000)
+    await until(async () => count() === before + 1 || (assert.equal((await version(id)).trouble, ''), false), 'the game has it', 200_000)
     await sleep(2000)
     assert.equal((await version(id)).state, 'going in')
     sql('DROP TRIGGER broken')

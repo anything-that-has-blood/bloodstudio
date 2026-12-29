@@ -1,12 +1,12 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Projects, NewProject, Project, Forget, Again, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Choose }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Choose }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/welcome", .Welcome)
-   .get("/api/state", .State).get("/api/projects", .Projects).post("/api/projects", .NewProject)
-    .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).get("/api/projects/{p}/live", .Live)
+   .get("/api/state", .State).get("/api/games", .Games).get("/api/projects", .Projects).post("/api/projects", .NewProject)
+    .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose)
@@ -16,7 +16,8 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
 @derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
-@derive(std.Json, sql.Row) pub struct Project { pub id: str, pub name: str, pub kind: str, pub folder: str, pub created: i64, pub opened: i64 }
+/// The games on this computer that are no project yet. `looked`: whether the runner has said it.
+@derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, games: Vec<Lying> }
 
 priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
@@ -69,6 +70,7 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
         }
         .Forget => { forget(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
         .Again => { again(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
+        .Engine => { renew_engine(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
         .Live => bl.Resp.live("project ${project_of(req.param("p") ?? "")?.id}")
         .Part => { correct_part(project_of(req.param("p") ?? "")?, req.param("part") ?? "", req.json<PartBody>()?)?; bl.Resp.empty(204) }
         .Keep => keep_numbers(project_of(req.param("p") ?? "")?, req.param("part") ?? "", req.json<KeepBody>()?)?
@@ -84,6 +86,12 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
         .Out => { throw_away(version_of(req.param("v") ?? "")?, false)?; bl.Resp.empty(204) }
         .Back => { throw_away(version_of(req.param("v") ?? "")?, true)?; bl.Resp.empty(204) }
         .Held => { decide_held(req.param("h") ?? "", req.json<AllowBody>()?.allow)?; bl.Resp.empty(204) }
-        .Projects => bl.Resp.json(200, rows<Project>("SELECT id, name, kind, folder, created, opened FROM projects ORDER BY opened DESC", [])?)
+        .Projects => bl.Resp.json(200, projects()?)
+        .Games => {
+            let looked = Presence.around() is .Some(_)
+            let taken = rows<Folder>("SELECT folder FROM projects UNION SELECT source FROM projects", [])?
+            let found = Presence.around() ?? Around { places: [], games: [] }
+            bl.Resp.json(200, GamesAnswer { looked, places: found.places.clone(), games: found.games.filter({ g => !taken.any({ t => t.folder == g.folder }) }).map({ g => g.clone() }) })
+        }
     }
 }

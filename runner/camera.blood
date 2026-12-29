@@ -6,24 +6,58 @@ const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
 /// Its menus are laid out as in a window that is 1280 wide, as in the page of the studio, so that a picture and the game look the same.
 const WIDE: u32 = 1280
 const HIGH: u32 = 720
-/// Turns of 1/60 s, a picture of the last one, and nothing drawn before it that nobody sees.
-const HOW: str = "BLOODBIT_PICTURE=page&BLOODBIT_WINDOW=1&BLOODBIT_SPARING=1&BLOODBIT_LAID=1280"
-/// A picture takes about 8 s. One that takes so long will never come.
-const PATIENCE: u64 = 90 * A_SECOND
+const HOW: str = "BLOODBIT_WINDOW=1&BLOODBIT_LAID=1280"
+/// How long the game may take to come to one picture. Without a graphics card a large game needs a minute until it begins.
+const PATIENCE: u64 = 240 * A_SECOND
 /// Draws WebGPU on the processor.
 const SOFTWARE: Vec<str> = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
-/// The picture of the game as WebP, which is a tenth of a PNG. Also says why there is none.
-const ASK: str = r#"(async () => {
-    if (document.documentElement.dataset.state === "failed") return "error: " + document.querySelector('#message').textContent;
-    if (!globalThis.lastPicture) return "";
-    const drawn = await createImageBitmap(await (await fetch(lastPicture)).blob());
-    const small = new OffscreenCanvas(drawn.width, drawn.height);
-    small.getContext("2d", { willReadFrequently: true }).drawImage(drawn, 0, 0);
+/// Draws with the graphics card.
+const CARD: Vec<str> = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--ignore-gpu-blocklist"]
+/// Before the game begins: hides the panels of the sandbox, and keeps what it says last.
+const BEFORE: str = r#"document.addEventListener("bloodbit", () => {
+    bloodbit.onmessage = (text) => { if (text.startsWith("sandbox {")) globalThis.heard = JSON.parse(text.slice(8)) };
+    bloodbit.send("sandbox outside");
+})"#
+/// Brings the game to a second of a case, and gives its picture as WebP, which is a tenth of a PNG. An answer with "error: " says why there is none.
+const SHOOT: str = r#"(async (address, seconds, simple) => {
+    const nap = () => new Promise((then) => setTimeout(then, 30));
+    const lost = () => {
+        if (document.documentElement.dataset.state === "failed") return `error: The game does not run: ${document.querySelector('#message').textContent}`;
+        if (document.documentElement.dataset.state === "ended") return "error: The game ended before its picture.";
+        return globalThis.heard?.error ? `error: ${heard.error}` : "";
+    };
+    const until = async (holds) => { while (!holds() && !lost()) await nap() };
+    await until(() => globalThis.turns > 0 && (globalThis.heard || !address));
+    if (address) {
+        const gone = globalThis.heard?.gone;
+        bloodbit.send("sandbox still no");
+        bloodbit.send(`sandbox go ${address}`);
+        // The way to a second begins only when the case is there.
+        await until(() => heard.gone > gone && !heard.still);
+        bloodbit.send(`sandbox to ${seconds}`);
+        await until(() => heard.still);
+    } else {
+        const first = globalThis.turns;
+        await until(() => turns >= first + seconds * 60);
+    }
+    if (lost()) return lost();
+    const small = new OffscreenCanvas(960, 540);
+    const paint = small.getContext("2d", { willReadFrequently: true });
+    let blank = true;
+    for (let i = 0; i < 6 && blank; i++) {
+        const url = globalThis.takePicture ? await takePicture() : await new Promise((then) => requestAnimationFrame(() => then(document.querySelector("canvas").toDataURL())));
+        const drawn = await createImageBitmap(await (await fetch(url)).blob());
+        [small.width, small.height] = [drawn.width, drawn.height];
+        paint.drawImage(drawn, 0, 0);
+        const all = new Uint32Array(paint.getImageData(0, 0, small.width, small.height).data.buffer);
+        blank = all.every((one) => one === all[0]);
+    }
+    if (blank && !simple) return "error: The graphics card gave an empty picture.";
     const bytes = new Uint8Array(await (await small.convertToBlob({ type: "image/webp", quality: 0.86 })).arrayBuffer());
     let text = "";
     for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(text);
-})()"#
+})"#
 
 linear struct Chrome { child: std.sys.IoChild, heard: std.bytes.Bytes, seen: u64, last: u64, session: str }
 
@@ -34,14 +68,14 @@ priv fn chrome_program() -> str needs { std.sys.Env, std.sys.Fs } fails { Troubl
     fail Trouble { why: "There is no Chrome or Chromium here, which takes the pictures. Install one, or name it in CHROME_BIN." }
 }
 
-priv fn open_chrome(profile: str, address: str) -> Chrome needs { Tools } fails { Trouble } {
+priv fn open_chrome(profile: str, address: str, simple: bool) -> Chrome needs { Tools } fails { Trouble } {
     clear_folder(profile, eyes())
     make_home(eyes())?
     share_folder(profile, eyes())?
     // It finds the server of the studio and no other address.
     let host = (address.split("://")[1].split("/"))[0].split(":")[0].clone()
     let words = [chrome_program()?, "--headless=new", "--no-first-run", "--disable-extensions", "--no-sandbox", "--disable-dev-shm-usage", "--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE $host", "--remote-debugging-pipe", "--user-data-dir=$profile"].to_vec()
-    for w in SOFTWARE { words.push(w.clone()) }
+    for w in if simple { SOFTWARE } else { CARD } { words.push(w.clone()) }
     words.push("about:blank")
     let child = start(eyes(), "", PIPES, words, [], .Pipe, .Null) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
     Chrome { child: move child, heard: std.bytes.Bytes.new(), seen: 0, last: 0, session: "" }
@@ -92,31 +126,43 @@ priv fn deep(json: str, path: [str]) -> str {
     std.json.decode<str>(now) ?? ""
 }
 
-/// What a game shows at an address of its sandbox after so many seconds, as WebP. An empty address is the game itself.
-priv fn picture_of(page: str, address: str, seconds: f64, profile: str) -> Vec<u8> needs { Tools } fails { Trouble } {
-    let c = open_chrome(profile, page)?
-    let got = try c.shoot(page, address, seconds)
-    close_chrome(move c, profile)
-    match got { .Ok(p) => p, .Err(e) => fail e }
+/// A game that is open in Chrome. Loading it takes the longest, so it stays open for all pictures of it.
+linear struct Camera { chrome: Chrome, profile: str, simple: bool }
+
+/// `simple`: draws on the processor, which each computer can do.
+priv fn open_camera(page: str, simple: bool) -> Camera needs { Tools } fails { Trouble } {
+    let profile = "${workshop()}/chrome-${std.sys.Process.pid()}"
+    let c = open_chrome(profile, page, simple)?
+    match (try c.load(page)) {
+        .Ok(_) => Camera { chrome: move c, profile, simple }
+        .Err(e) => { close_chrome(move c, profile); fail e }
+    }
 }
 
-fn Chrome.shoot(mut c: Chrome, page: str, address: str, seconds: f64) -> Vec<u8> needs { std.sys.Clock } fails { Trouble } {
+priv fn close_camera(move c: Camera) needs { Tools } { let Camera { chrome, profile, .. } = move c; close_chrome(move chrome, profile) }
+
+fn Chrome.load(mut c: Chrome, page: str) needs { std.sys.Clock } fails { Trouble } {
     let until = std.sys.Clock.now() + PATIENCE
     let target = deep(c.ask("Target.createTarget", "{\"url\":\"about:blank\"}", until)?, ["result", "targetId"])
     c.session = deep(c.ask("Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}", until)?, ["result", "sessionId"])
     let _ = c.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$WIDE,\"height\":$HIGH,\"deviceScaleFactor\":0.75,\"mobile\":false}", until)?
     let _ = c.ask("Page.enable", "{}", until)?
-    if address != "" {
-        let script = "document.addEventListener('bloodbit', () => { bloodbit.send('sandbox outside'); bloodbit.send(${std.json.encode("sandbox go $address")}); })"
-        let _ = c.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(script)}}", until)?
-    }
-    let frames = std.num.max((seconds * 60.0).to_i64(), 2)
-    let _ = c.ask("Page.navigate", "{\"url\":${std.json.encode("$page?$HOW&BLOODBIT_FRAMES=$frames")}}", until)?
+    let _ = c.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(BEFORE)}}", until)?
+    let _ = c.ask("Page.navigate", "{\"url\":${std.json.encode("$page?$HOW")}}", until)?
+    // A question that comes before the page is there would be asked of the empty one, and never answered.
     while std.sys.Clock.now() < until {
-        std.sys.Clock.sleep(std.time.millis(120))
-        let got = deep(c.ask("Runtime.evaluate", "{\"expression\":${std.json.encode(ASK)},\"awaitPromise\":true,\"returnByValue\":true}", until)?, ["result", "result", "value"])
-        if got.starts_with("error: ") { fail Trouble { why: "The game does not run: ${got["error: ".len()..]}" } }
-        if got != "" { return std.enc.base64_decode_vec(std.bytes.of_str(got), .Standard) catch { _ => fail Trouble { why: "Chrome gave no picture." } } }
+        let there = c.ask("Runtime.evaluate", "{\"expression\":\"location.pathname + document.readyState\",\"returnByValue\":true}", until)?
+        if deep(there, ["result", "result", "value"]).ends_with("index.htmlcomplete") { return }
+        std.sys.Clock.sleep(std.time.millis(50))
     }
-    fail Trouble { why: "The game gave no picture in ${PATIENCE / A_SECOND} seconds." }
+}
+
+/// What the game shows at an address of its sandbox after so many seconds, as WebP. An empty address is the game itself.
+fn Camera.shoot(mut c: Camera, address: str, seconds: f64) -> Vec<u8> needs { std.sys.Clock } fails { Trouble } {
+    let words = "$SHOOT(${std.json.encode(address)}, $seconds, ${c.simple})"
+    let answer = c.chrome.ask("Runtime.evaluate", "{\"expression\":${std.json.encode(words)},\"awaitPromise\":true,\"returnByValue\":true}", std.sys.Clock.now() + PATIENCE)?
+    let got = deep(answer, ["result", "result", "value"])
+    if got.starts_with("error: ") { fail Trouble { why: got["error: ".len()..].clone() } }
+    if got == "" { fail Trouble { why: "The game gave no picture. ${deep(answer, ["result", "exceptionDetails", "exception", "description"])}${deep(answer, ["error", "message"])}" } }
+    std.enc.base64_decode_vec(std.bytes.of_str(got), .Standard) catch { _ => fail Trouble { why: "Chrome gave no picture." } }
 }

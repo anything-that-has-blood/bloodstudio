@@ -10,10 +10,17 @@ export type Project = {
   id: string
   name: string
   kind: 'game' | 'video'
-  folder: string
-  created: number
+  /** The folder or address that somebody gave. */
+  from: string
+  trouble: string
   opened: number
+  /** How many versions wait for a decision. */
+  waiting: number
+  picture: string
+  parts: { kind: string; many: number }[]
 }
+/** The games on this computer that are no project yet. `looked`: whether the studio has searched. */
+export type Games = { looked: boolean; places: string[]; games: { folder: string; name: string }[] }
 /** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has, `known` once it said so. `fence`: on a server, whether helpers can be kept in. */
 export type State = {
   runner: number
@@ -60,6 +67,7 @@ export type Whole = {
   page: string
   program: string
   trouble: string
+  old_engine: boolean
   now: number
   parts: Part[]
   code: { file: string; names: string[] }[]

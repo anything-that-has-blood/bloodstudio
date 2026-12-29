@@ -51,6 +51,8 @@ jobs:
       matrix:
         walks:
           - shell login helper bring
+          - entry inside
+          - engine
           - mechanic sliders
           - compare
           - ask stop
@@ -94,6 +96,29 @@ jobs:
           image="ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA"
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag bloodstudio "$image" && docker push -q "$image"
+
+  # These take longer than the ten minutes from a push to the image, so the image does not wait for them. They are red on their own.
+  long:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        walk:
+          - kill
+          - kill --image
+          - fence --image
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/ready
+        with:
+          built: yes
+          walks: long
+      - if: contains(matrix.walk, 'image')
+        run: sh tools/image.sh
+      - name: ${{ matrix.walk }}
+        run: set -- ${{ matrix.walk }}; walk=$1; shift; node --no-warnings "tools/try/$walk.mjs" "$@"
 
   publish:
     if: github.ref == 'refs/heads/main'
