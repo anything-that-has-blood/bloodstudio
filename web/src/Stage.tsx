@@ -15,6 +15,8 @@ export type Told = {
   address: string
   about: string
   facts: string
+  /** How many times it went where it was sent. Older engines do not say it. */
+  gone?: number
   still: boolean
   seconds: number
   knobs: Knob[]
@@ -32,8 +34,13 @@ export function useGame() {
   const [trouble, setTrouble] = createSignal('')
   let frame: HTMLIFrameElement | undefined
   const say = (words: string) => frame?.contentWindow?.postMessage({ bloodbit: OURS + words }, '*')
-  /** It begins with its first case, which nobody asked for. Until it is at the right one it counts as not there. */
-  const told = createMemo(() => (last()?.case === wanted() ? last() : undefined))
+  /** How many times this frame was sent somewhere. */
+  const [sent, setSent] = createSignal(0)
+  /** It begins with its first case, which nobody asked for. Until it is where it was sent it counts as not there, or a slider that somebody moves meanwhile would be lost. */
+  const told = createMemo(() => {
+    const now = last()
+    return now && now.case === wanted() && (now.gone ?? sent()) === sent() ? now : undefined
+  })
   const there = createMemo(() => told() !== undefined)
   const awake = createMemo(() => last() !== undefined)
   return {
@@ -45,12 +52,14 @@ export function useGame() {
     say,
     go: (at: string) => {
       setWanted(decodeURIComponent(at.split('?')[0] ?? ''))
+      setSent((n) => n + 1)
       say(`go ${at}`)
     },
     /** Takes a frame that begins to load a game. */
     hold: (el: HTMLIFrameElement | undefined) => {
       frame = el
       setLast(undefined)
+      setSent(0)
       setTrouble('')
     },
     hear: (e: MessageEvent) => {

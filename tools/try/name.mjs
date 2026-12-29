@@ -180,12 +180,12 @@ await walk({
         },
         'a version, two of them beside each other, and one that is not there': async () => {
           await page.goto(`${studio.at}/part/stairs/game`)
-          await page.getByRole('slider', { name: 'Pace' }).focus()
+          await page.getByRole('slider', { name: 'Pace' }).focus({ timeout: 60_000 })
           await page.keyboard.press('ArrowRight')
           await page.getByRole('button', { name: 'Keep as a version' }).click()
           await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 120_000 })
           await nowhere('A version')
-          await page.getByRole('link', { name: 'Compare' }).click()
+          await page.getByRole('link', { name: 'Compare', exact: true }).click()
           await page.getByRole('cell', { name: 'pace', exact: true }).waitFor({ timeout: 60_000 })
           await nowhere('Two versions')
           await shoot(page, 'name-compare')

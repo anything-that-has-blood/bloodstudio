@@ -1,6 +1,6 @@
 // What the walks through a part need: a project that is there already, and the game in its frame.
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ENGINE, engines, game, kept } from './game.mjs'
@@ -25,6 +25,7 @@ export const work = join(kept, 'work')
 
 /** The project as it is after it came in, with all pictures. It is made once for each build of the program: that takes a minute. */
 const brought = async () => {
+  mkdirSync(kept, { recursive: true })
   const mark = createHash('sha256').update(readFileSync(program)).update(ENGINE).digest('hex').slice(0, 12)
   const ready = join(kept, `brought-${mark}`)
   if (existsSync(ready)) return ready

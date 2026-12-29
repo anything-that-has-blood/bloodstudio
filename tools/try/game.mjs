@@ -7,7 +7,7 @@ import { folder } from './kit.mjs'
 
 const FROM = 'https://github.com/anything-that-has-blood/bloodbit.git'
 /** The commit of bloodbit that the game uses. It needs `tools/bit web --try`. */
-export const ENGINE = '93ed7f1e19b8717aca1b8e7e66a6a7c00625d4e6'
+export const ENGINE = '2197ab9f1a686396331b10d7976a90462b3ae26e'
 
 export const kept = process.env.TRY_CACHE ?? join(homedir(), '.cache/studio-try')
 /** Engines that are ready, for all walks. The first walk makes them. */

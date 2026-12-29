@@ -23,7 +23,7 @@ jobs:
       - uses: ./.github/actions/ready
         with:
           walks: code
-      - run: blood pkg fetch && blood check && blood test
+      - run: . tools/env.sh && blood pkg fetch && blood check && blood test
       - run: cd web && npm ci --no-audit --no-fund && npm run check
       - run: node --no-warnings tools/try/finished.mjs
       - run: node --no-warnings tools/try/times.mjs
