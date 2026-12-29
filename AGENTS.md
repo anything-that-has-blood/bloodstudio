@@ -27,4 +27,5 @@ Read [GOAL.md](GOAL.md) first: what "finished" means, and what only the owner de
 - All that comes from a project, a helper or a guest is a stranger's: it never runs in the server, and never goes into the page as HTML.
 - The game runs in a frame of another origin than the studio.
 - A handler of bloodline never waits. Builds, helpers and pictures are jobs of the runner.
+- The name is a setting. Never write "bloodstudio" into a text that people see: see [Another name](PLAN.md#another-name).
 - Simple, full words in the page and in the code. "Colour", not "color". Almost no comments; `///` says what a thing is for.

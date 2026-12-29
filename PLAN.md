@@ -15,7 +15,7 @@ Tried on 29 December 2026 with bloodbit `d7e284d` and Blood 0.0.25, on 4 threads
 **So the game runs in the browser of the person, on their graphics card.** The server only builds it, and needs no graphics card.
 
 Not known yet, and tried first in the milestone that needs it: whether bloodshot works with Blood 0.0.25 (its README names 0.0.23); how smooth a
-large game runs in a page; how large the server is.
+large game runs in a page.
 
 ## How it fits together
 
@@ -40,6 +40,39 @@ runner (Blood) ── folder of a project (Git) ── a copy for each version
 - **From blooddesign, copy and adapt**: `ui.tsx`, `look.css`, `api.ts`, `route.ts`, `opening.tsx`; the login, `local.blood`, `gate.blood`, `later.blood`, the jobs of
   `internal.blood`; `cli/` with settings, backup and install; `deploy/` and the tests in `tools/try/`. It has solved these once.
 
+### Another name
+
+People run this under names of their own, as [designyard.app](https://designyard.app) is a hosted blooddesign. Such a variant is **the same image with other settings**, never a
+fork, so that an update is only a newer image.
+
+- `NAME`, `CONTACT`, `ORIGIN` and `BRAND` (a folder with `icon.svg`, `cover.jpg`, `brand.css`, `privacy.html`, `imprint.html`) do it, as in blooddesign. They are read at the start, not at the build.
+- The page takes the name from one place, `brand.ts`, and the server from `Site`. Mails, what agents read over MCP, published games and links for guests use it too. In blooddesign some texts of
+  the page still say "blooddesign file": here such a text says "project file".
+- What is kept has a neutral name that never changes: `studio.db`, `studio.json`, the salts, the folders. In blooddesign the first name of the project stayed in there for ever.
+- The command and the image stay `bloodstudio`. Two of them on one computer need only another port and another data folder.
+- `tools/try/name.mjs` starts the image as "Paintbox" with another logo, walks through each screen, and looks for "bloodstudio" in the text, the title, the mails and the tools of MCP. Only the
+  name of the command and the link to the source may have it.
+
+### The image and its times
+
+The image is built as in blooddesign: `tools/build.sh` makes `release/`, the Dockerfile only copies it, and it goes to `ghcr.io` with `latest` and the hash of the commit. A server takes the image by its hash,
+and goes back by the older hash and the copy of the database that was made before the update.
+
+blooddesign on 29 December 2026, for comparison. Its CI has 4 threads and does all in one job, one step after the other:
+
+| Work | Time |
+| --- | --- |
+| a changed line, `blood check` | 2 s, the first time 23 s |
+| a changed line, the server for a developer | 4 s, the first time 37 s |
+| all programs and the page for a release | 178 s, of which the server takes 85 s |
+| the image from them | 21 s |
+| all tests on the image | 265 s |
+| from the push to the image in the registry | 13 minutes |
+
+Here two more things take time: Blood and bloodbit must be in the image to build games (measure its size in row 0.2), and the first build of a game (24 s for a page).
+So: **10 minutes from the push to the image**, with tests in jobs side by side, and 5 s from a changed line to the changed studio of a developer. Row 0.5 measures both.
+The builds of a project are kept between jobs, so that only its first one is slow.
+
 ### The fence
 
 What keeps an agent on its task. It lives in the runner and trusts no helper:
@@ -60,7 +93,7 @@ What keeps an agent on its task. It lives in the runner and trusts no helper:
 Each one ends with something that a person can use, and each works on the image before the next begins. [docs/state.md](docs/state.md) has the rows.
 
 ### Milestone 0: the ground
-Workspace, server that answers, page with the shell of the design, `tools/check.sh`, CI, the image. A false helper with a script, so that no test needs a paid model.
+Workspace, server that answers, page with the shell of the design, `tools/check.sh`, CI, the image, and the name as a setting. A false helper with a script, so that no test needs a paid model.
 
 ### Milestone 1: one mechanic, on your own computer
 Bring a game, see its parts, open one mechanic, move its sliders, ask for a change, watch the film strip, compare, put it in or throw it away.
@@ -71,8 +104,8 @@ Needs from bloodbit, as pull requests: cases in `tools/bit web`; the sandbox ans
 All kinds of parts, the overview with things to point at, idea and look, ideas and held back work, history, Source with changes from outside.
 
 ### Milestone 3: on the server
-Login for the owner, the fence in containers, `SECURITY.md`, backups, updates, HTTPS behind a proxy, limits for disk and memory. **First start on the owner's server.** From
-here on each push to `main` that passes everything can go there.
+Login for the owner, the fence in containers, `SECURITY.md`, backups, updates, HTTPS behind a proxy, limits for disk and memory. **After this the image is ready for a
+server.** The owner starts it there under its own name whenever they want, apart from this work.
 
 ### Milestone 4: play and remark
 Play the whole game, marks with M and G, each mark goes to its part and brings its moment back. Links for guests. Needs tapes in the page from bloodbit.
