@@ -393,13 +393,16 @@ priv fn need_blood(user: str, folder: str) needs { Tools } fails { Trouble } {
     let home = if user == "" { std.sys.Env.var("HOME") ?? "" } else { "${workshop()}/blood" }
     let kept = "$home/.blood/toolchains"
     if !(std.sys.Fs.exists("$kept/v$version/blood") ?? false) {
-        let own = run("/", ["blood", "--version"], [("BLOOD_TOOLCHAIN", "local")], 60)?
+        // Who installs Blood finds it there, and not each shell looks there.
+        let path = ("PATH", "${std.sys.Env.var("HOME") ?? ""}/.blood/bin:${std.sys.Env.var("PATH") ?? ""}")
+        let own = run("/", ["sh", "-c", "blood --version"], [path.clone(), ("BLOOD_TOOLCHAIN", "local")], 60)?
+        if !own.good { fail Trouble { why: "This game needs Blood $version. Install Blood first: https://blood-lang.org" } }
         if user == "" && (own.text().split(" ")).contains(version) { return }
         std.sys.Fs.make_dir_all(kept) catch { _ => fail Trouble { why: "The folder $kept cannot be made." } }
         let lock = std.sys.Fs.lock_path("$kept/studio.lock") catch { _ => fail Trouble { why: "The folder $kept cannot be used." } }
         defer std.sys.Fs.Lock.release(move lock)
         if !(std.sys.Fs.exists("$kept/v$version/blood") ?? false) {
-            let got = run("/", ["blood", "toolchain", "install", version.clone()], [("HOME", home.clone())], 1200)?
+            let got = run("/", ["sh", "-c", r#"exec blood toolchain install "$1""#, "sh", version.clone()], [path, ("HOME", home.clone())], 1200)?
             if !got.good { fail Trouble { why: "This game needs Blood $version, which cannot be loaded: ${last_line("${got.text()}\n${got.err}")}" } }
         }
         if user != "" { let _ = run("", ["chmod", "-R", "a+rX", home.clone()], [], 60)? }
