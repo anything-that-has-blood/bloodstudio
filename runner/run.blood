@@ -14,11 +14,13 @@ const PASSED_ON: Vec<str> = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR",
 priv fn given_env(more: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for name in PASSED_ON { if !more.any({ m => m.0 == name }) && std.sys.Env.var_non_empty(name) is .Some(v) { out.push("$name=$v") } }
-    for (name, value) in more { out.push("$name=$value") }
+    for (name, value) in more { if value != "" { out.push("$name=$value") } }
     out
 }
 
-priv fn run(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+priv fn run(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } { run_plain(cwd, without_rights(words), more, seconds)? }
+
+priv fn run_plain(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let command = std.sys.command(words[0])
     for w in words[1..] { command.args.push(w.clone()) }
     command.cwd = cwd.clone()
@@ -32,22 +34,28 @@ priv fn run(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> R
 /// alone, and a build would write into a copy that another runner has by then. It needs a group of its own.
 /// `kill -KILL -- -$me` does nothing in the shell of Debian.
 const WHILE_THE_RUNNER_LIVES: str = r#"runner=$PPID; me=$$; (while kill -0 $runner && kill -0 $me; do sleep 1; done; kill -9 -$me) </dev/null >/dev/null 2>&1 & "#
+/// The same when another user runs it. The runner cannot reach that one with a signal, so somebody who is that user ends it.
+const AS_SOMEBODY: str = r#"runner=$PPID; me=$$; who=$1; how=$2; shift 2; as="setpriv --reuid=$who --regid=$who --clear-groups --inh-caps=-all --ambient-caps=-all"
+(while kill -0 $runner && [ -d /proc/$me ]; do sleep 1; done; [ -d /proc/$runner ] || $as sh -c 'kill -KILL -1') </dev/null >/dev/null 2>&1 &
+umask 007; exec $as sh -c "$how" "$@""#
 
-/// Starts a program that takes long. `how` is what the shell does with the words, such as `exec "$0" "$@"`.
-priv fn start(cwd: str, how: str, words: Vec<str>, more: Vec<(str, str)>, stdin: std.sys.StdinMode, stderr: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+/// Starts a program that takes long, as `user` when there is one. `how` is what the shell does with the words, such as `exec "$0" "$@"`.
+priv fn start(user: str, cwd: str, how: str, words: Vec<str>, more: Vec<(str, str)>, stdin: std.sys.StdinMode, stderr: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let command = std.sys.command("/bin/sh")
-    command.args = ["-c", "$WHILE_THE_RUNNER_LIVES$how"]
+    command.args = if user == "" { ["-c", "$WHILE_THE_RUNNER_LIVES$how"] } else { ["-c", AS_SOMEBODY.clone(), "sh", user.clone(), how.clone()] }
     command.args.append_cloned(words)
     command.cwd = cwd.clone()
-    command.env = .Some(given_env(more))
+    let all = env_of(user)
+    all.append_cloned(more)
+    command.env = .Some(given_env(all))
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: stdin, stdout: .Capture, stderr: stderr.clone(), own_group: true, reset_sigpipe: true })?
 }
 
 const AS_IT_IS: str = r#"exec "$0" "$@""#
 
 /// Runs a build or a test. All that it says is in `out`.
-priv fn run_long(cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools } fails { Trouble } {
-    let child = start(cwd, AS_IT_IS, words, [], .Null, .MergeStdout) catch { _ => fail Trouble { why: "The program \"${words[0]}\" cannot be started. Install it first." } }
+priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools } fails { Trouble } {
+    let child = start(user, cwd, AS_IT_IS, words, [], .Null, .MergeStdout) catch { _ => fail Trouble { why: "The program \"${words[0]}\" cannot be started. Install it first." } }
     let said = std.bytes.Bytes.new()
     let until = std.sys.Clock.now() + seconds * A_SECOND
     let late = false
@@ -57,7 +65,7 @@ priv fn run_long(cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools }
         if std.sys.Clock.now() > until { late = true; break }
     }
     let end: Option<std.sys.Exit> = if late { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
-    std.sys.IoChild.abort(move child)
+    finish(move child, user)
     if late { fail Trouble { why: "\"${words[0]}\" took longer than $seconds seconds." } }
     Ran { good: end == .Some(.Code(0)), out: said.view_of().to_vec(), err: "" }
 }
@@ -126,23 +134,82 @@ fn Repo.commit(r: Repo, tree: str, parent: str, words: str) -> str needs { std.s
 }
 
 /// A version is kept under a name of its own, apart from the branches of the person.
-fn Repo.keep(r: Repo, version: str, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } { let _ = r.word(["update-ref", "refs/studio/$version", commit.clone()])? }
-fn Repo.forget(r: Repo, version: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } { let _ = r.git(["update-ref", "-d", "refs/studio/$version"])? }
+fn Repo.keep(r: Repo, version: str, commit: str) needs { Tools } fails { Trouble } { r.name(["update-ref", "refs/studio/$version", commit.clone()])? }
+fn Repo.forget(r: Repo, version: str) needs { Tools } fails { Trouble } { r.name(["update-ref", "-d", "refs/studio/$version"])? }
+
+/// Git holds a lock for some thousandths of a second. One that stays belongs to a Git that ended in the middle.
+fn Repo.name(r: Repo, args: Vec<str>) needs { Tools } fails { Trouble } {
+    for wait_ms in [200i64, 2000, 0] {
+        let got = r.git(args)?
+        if got.good { return }
+        let lock = (got.err.split(".lock': File exists"))[0].clone()
+        if !got.err.contains(".lock': File exists") || !lock.contains("'") { fail Trouble { why: "Git could not do this: ${last_line(got.err)}" } }
+        wait(wait_ms)
+        if wait_ms > 1000 { std.sys.Fs.remove("${lock[(lock.rfind("'") ?? 0) + 1..]}.lock") ?? () }
+    }
+    fail Trouble { why: "Somebody else works in the history of this game. Try again." }
+}
+
+/// Whether the game has a commit already.
+fn Repo.has(r: Repo, commit: str) -> bool needs { std.sys.Process, std.sys.Env } fails { Trouble } { r.git(["merge-base", "--is-ancestor", commit.clone(), "HEAD"])?.good }
+
+/// Whether this job brought its commit into the game before the studio ended, so that only the answer is missing.
+fn Repo.did(r: Repo, job: Job) -> bool needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = r.git(["rev-parse", "--verify", "--quiet", "refs/studio/in-${job.id}"])?
+    got.good && r.has(got.text().trim())?
+}
 
 /// Brings a commit that follows the present one into the folder of the person. What they changed there and did not commit stays.
-fn Repo.advance(r: Repo, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+///
+/// `refs/studio/in-JOB` says beforehand what comes in. When all ends in the middle of the files, `mend` finds it there.
+fn Repo.advance(r: Repo, job: Job, commit: str) needs { Tools } fails { Trouble } {
+    let lock = std.sys.Fs.lock_path("${slots_of(job.project)}/advance.lock") catch { _ => fail Trouble { why: "The folder ${slots_of(job.project)} cannot be used." } }
+    defer std.sys.Fs.Lock.release(move lock)
+    r.mend()?
+    r.keep("in-${job.id}", commit)?
     let got = git_in(r.folder, ["merge", "--ff-only", "--quiet", commit.clone()])?
     if !got.good {
+        r.forget("in-${job.id}")?
         // Git writes each file that would be lost on a line of its own, after a tab.
         let held = got.err.split("\n").filter({ line => line.starts_with("\t") }).map({ line => line.trim().clone() })
         fail Trouble { why: if held.len() > 0 { "There is work in ${std.text.join(held, ", ")} that is only in the folder of the game, and it would be lost. Keep it in the history of the game or take it back there, then put this in again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
     }
 }
 
+/// Takes back what is only half in the folder, file by file. Only what is the same as in that commit, or the beginning of it, is ours.
+fn Repo.mend(r: Repo) needs { Tools } fails { Trouble } {
+    for line in r.git(["for-each-ref", "--format=%(refname:lstrip=2) %(objectname) %(committerdate:unix)", "refs/studio/in-*"])?.text().trim().split("\n") {
+        let words = line.split(" ")
+        if words.len() != 3 { continue }
+        let (name, commit) = (words[0].clone(), words[1].clone())
+        if r.has(commit)? {
+            // For some time it tells the job that it is done.
+            if (std.num.parse_i64(words[2]) ?? 0) < std.sys.Clock.wall().ns / 1_000_000_000 - A_DAY { r.forget(name)? }
+            continue
+        }
+        let branch = r.git(["symbolic-ref", "--quiet", "HEAD"])?.text().trim().clone()
+        for lock in ["index", "HEAD", "ORIG_HEAD", branch] { if lock != "" { std.sys.Fs.remove("${r.git}/$lock.lock") ?? () } }
+        for file in git_in(r.folder, ["diff", "--name-only", "--no-renames", "-z", "HEAD", commit.clone()])?.text().split("\0") {
+            if file == "" { continue }
+            let there = std.sys.Fs.read("${r.folder}/$file") ?? []
+            let new = r.git(["cat-file", "blob", "$commit:$file"])?
+            let is_whole = git_in(r.folder, ["diff", "--quiet", commit.clone(), "--", file.clone()])?.good
+            let is_half = new.good && there.len() <= new.out.len() && new.out[0..there.len()] == there[..]
+            if !is_whole && !is_half { continue }
+            let _ = git_in(r.folder, ["reset", "--quiet", "HEAD", "--", file.clone()])?
+            if r.git(["cat-file", "-e", "HEAD:$file"])?.good { let _ = git_in(r.folder, ["checkout", "--quiet", "HEAD", "--", file.clone()])? } else { std.sys.Fs.remove("${r.folder}/$file") ?? () }
+        }
+        r.forget(name)?
+    }
+}
+const A_DAY: i64 = 86_400
+
 // ── Copies in which the studio works ──
 
 /// A copy of a project. It stays there for the next job, because the second build in it is much faster than the first one.
-linear struct Slot { path: str, index: str, repo: Repo, lock: std.sys.Fs.Lock }
+///
+/// `user` works in it. A user has one copy at a time, so that ending all that it runs ends nothing else: `seat` is the lock for that.
+linear struct Slot { path: str, index: str, repo: Repo, lock: std.sys.Fs.Lock, user: str, seat: Option<std.sys.Fs.Lock> }
 
 const MOST_SLOTS: u64 = 4
 /// What never belongs to a version.
@@ -151,7 +218,24 @@ const NOT_OURS: Vec<str> = [":(exclude).studio", ":(exclude)bloodbit"]
 /// One certain copy, when nobody works in it.
 priv fn this_slot(home: str, repo: Repo, n: u64) -> Option<Slot> needs { Tools } fails { Trouble } {
     let got = std.sys.Fs.try_lock_path("$home/slot-$n.lock") catch { _ => fail Trouble { why: "The folder $home cannot be used." } }
-    if move got is .Some(lock) { .Some(Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock }) } else { .None }
+    let .Some(lock) = move got else { return .None }
+    let user = worker(n)
+    let (is_free, seat) = take_seat(user) catch { Trouble { why } => { std.sys.Fs.Lock.release(move lock); fail Trouble { why } } }
+    if !is_free { std.sys.Fs.Lock.release(move lock); if move seat is .Some(l) { std.sys.Fs.Lock.release(move l) }; return .None }
+    // Only this copy uses that index, so a lock on it is an old one.
+    std.sys.Fs.remove("$home/slot-$n.index.lock") ?? ()
+    let s = Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock, user, seat: move seat }
+    let ready = try { if s.user != "" { make_home(s.user)? }; if !(std.sys.Fs.exists(s.path) ?? false) { share_folder(s.path, s.user)? }; s.rest()? }
+    if ready is .Err(e) { give_back(move s); fail e }
+    .Some(s)
+}
+
+/// Whether nobody else works as this user now, and the lock that keeps it so.
+priv fn take_seat(user: str) -> (bool, Option<std.sys.Fs.Lock>) needs { Tools } fails { Trouble } {
+    if user == "" { return (true, .None) }
+    std.sys.Fs.make_dir_all("${workshop()}/seats") ?? ()
+    let got = std.sys.Fs.try_lock_path("${workshop()}/seats/$user.lock") catch { _ => fail Trouble { why: "The folder ${workshop()} cannot be used." } }
+    (got is .Some(_), move got)
 }
 
 priv fn take_slot(home: str, repo: Repo) -> Slot needs { Tools } fails { Trouble } {
@@ -165,7 +249,12 @@ priv fn take_slot(home: str, repo: Repo) -> Slot needs { Tools } fails { Trouble
     fail Trouble { why: "All copies of this project are in use. Stop one of the helpers, or wait for them." }
 }
 
-priv fn give_back(move s: Slot) needs { std.sys.Fs } { let Slot { lock, .. } = move s; std.sys.Fs.Lock.release(move lock) }
+priv fn give_back(move s: Slot) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    end_all(s.user)
+    let Slot { lock, seat, .. } = move s
+    if move seat is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    std.sys.Fs.Lock.release(move lock)
+}
 
 fn Slot.git(s: Slot, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let words = ["git", "--git-dir", s.repo.git.clone(), "--work-tree", s.path.clone(), "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false"].to_vec()
@@ -177,7 +266,6 @@ fn Slot.git(s: Slot, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env
 
 /// Makes the copy what a commit says, engine included.
 fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
-    std.sys.Fs.make_dir_all(s.path) catch { _ => fail Trouble { why: "The folder ${s.path} cannot be made." } }
     let read = s.git(["read-tree", "--reset", "-u", commit.clone()])?
     if !read.good { fail Trouble { why: "The files of this version cannot be written: ${last_line(read.err)}" } }
     // `read-tree` trusts the times of files. A helper may have changed one behind its back.
@@ -195,6 +283,13 @@ fn Slot.tree(s: Slot) -> str needs { std.sys.Process, std.sys.Env } fails { Trou
     let added = s.git(words)?
     if !added.good { fail Trouble { why: "The files of this version cannot be read: ${last_line(added.err)}" } }
     s.git(["write-tree"])?.text().trim().clone()
+}
+
+/// The same while a helper works there.
+fn Slot.tree_of_others(s: Slot) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = try { s.hold()?; s.tree()? }
+    s.let_go()
+    match got { .Ok(t) => t, .Err(e) => fail e }
 }
 
 /// Applies a change that Git wrote down.
@@ -216,43 +311,57 @@ fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { T
     let words = line.split(" ")
     if words.len() < 3 || words[1] != "commit" { fail Trouble { why: "This game has no folder \"bloodbit\" with the engine as a submodule. The studio needs it there: see \"sh tools/new.sh\" of bloodbit." } }
     let engine = (words[2].split("\t"))[0].clone()
-    let mark = "${s.path}/bloodbit/.engine"
+    let mark = "${s.path}.engine"
     if (std.sys.Fs.read_text(mark) ?? "") == engine { return }
-    let from = engine_at(s.repo, commit, engine, engines)?
-    std.sys.Fs.remove_tree("${s.path}/bloodbit") ?? ()
-    let copied = run("", ["cp", "-R", from, "${s.path}/bloodbit"], [], 120)?
+    let from = engine_at(s.repo, commit, engine, engines, s.user)?
+    clear_folder("${s.path}/bloodbit", s.user)
+    // With its times: `tools/bit` builds itself again when it is older than its source.
+    let copied = run("", ["cp", "-Rp", from, "${s.path}/bloodbit"], [], 120)?
     if !copied.good { fail Trouble { why: "The engine cannot be copied: ${last_line(copied.err)}" } }
+    if s.user != "" {
+        let _ = shell_as("", r#"chgrp -R "$2" "$1" && chmod -R g+rwX "$1" && find "$1" -type d -exec chmod g+s {} +"#, ["${s.path}/bloodbit", s.user.clone()])?
+        // Each of these users keeps the packages for itself.
+        let got = run_long(s.user, s.path, ["sh", "-c", ". bloodbit/tools/env.sh && blood pkg fetch && cd bloodbit && exec blood pkg fetch"], 600)?
+        if !got.good { fail Trouble { why: "The packages of this game cannot be loaded: ${last_line(got.text())}" } }
+    }
     std.sys.write_text(mark, engine) ?? ()
 }
 
 /// A helper worked in this copy, so its engine is not trusted any more.
-fn Slot.renew_engine(s: Slot) needs { std.sys.Fs } { std.sys.Fs.remove("${s.path}/bloodbit/.engine") ?? () }
+fn Slot.renew_engine(s: Slot) needs { std.sys.Fs } { std.sys.Fs.remove("${s.path}.engine") ?? () }
 
-/// One bloodbit for each version of it that some game uses, ready to build.
-priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str) -> str needs { Tools } fails { Trouble } {
+/// One bloodbit for each version of it that some game uses, ready to build. What it needs is made by `user`, since it is code of strangers too, and then
+/// belongs to the runner, so that nobody changes it for others.
+priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str) -> str needs { Tools } fails { Trouble } {
     let ready = "$engines/$engine"
-    if std.sys.Fs.exists("$ready/.ready") ?? false { return ready }
+    if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
     std.sys.Fs.make_dir_all(engines) catch { _ => fail Trouble { why: "The folder $engines cannot be made." } }
     let lock = std.sys.Fs.lock_path("$ready.lock") catch { _ => fail Trouble { why: "The folder $engines cannot be used." } }
     defer std.sys.Fs.Lock.release(move lock)
-    if std.sys.Fs.exists("$ready/.ready") ?? false { return ready }
+    if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
     let source = engine_source(repo, commit, engine, "$engines/$engine.git")?
-    std.sys.Fs.remove_tree(ready) ?? ()
-    std.sys.Fs.make_dir_all(ready) catch { _ => fail Trouble { why: "The folder $ready cannot be made." } }
+    let making = "$engines/$engine.making"
+    clear_folder(making, user)
+    share_folder(making, user)?
     let words = ["git", "-C", source, "archive", "--format=tar", "-o", "$ready.tar", engine.clone()].to_vec()
     words.append_cloned(ENGINE_FILES)
     let packed = run("", words, NO_PROMPT, 600)?
     if !packed.good { fail Trouble { why: "The engine cannot be read: ${last_line(packed.err)}" } }
-    let _ = run("", ["tar", "-xf", "$ready.tar", "-C", ready.clone()], [], 120)?
+    let _ = run("", ["tar", "-xf", "$ready.tar", "-C", making.clone()], [], 120)?
     std.sys.Fs.remove("$ready.tar") ?? ()
     std.sys.Fs.remove_tree("$engines/$engine.git") ?? ()
-    if !(std.sys.Fs.read_text("$ready/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs. Bring it to a newer one with \"sh bloodbit/tools/update.sh\", commit it, and bring the game again." } }
+    if !(std.sys.Fs.read_text("$making/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs. Bring it to a newer one with \"sh bloodbit/tools/update.sh\", commit it, and bring the game again." } }
     let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
     for words in steps {
-        let got = run_long(ready, words, 1200)?
+        let got = run_long(user, making, words, 1200)?
         if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.text())}" } }
     }
-    std.sys.write_text("$ready/.ready", "") ?? ()
+    std.sys.Fs.remove_tree(ready) ?? ()
+    let kept = run("", ["cp", "-Rp", making.clone(), ready.clone()], [], 300)?
+    if !kept.good { fail Trouble { why: "The engine cannot be kept: ${last_line(kept.err)}" } }
+    clear_folder(making, user)
+    let _ = run("", ["chmod", "-R", "a+rX", engines.clone()], [], 60)?
+    std.sys.write_text("$ready.ready", "") ?? ()
     ready
 }
 

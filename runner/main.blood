@@ -33,7 +33,7 @@ pub layer Home.At(move address: str, move key: str): Home needs { http.Client } 
     }
 }
 
-pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
 
 /// Works until the process ends.
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
@@ -64,7 +64,8 @@ priv fn ask_for_work() needs { Tools } {
             .Err(e) => Done { job: job.id.clone(), trouble: e.why.clone() }
         }
         for _ in 0..5 {
-            if Home.post("/internal/done", std.json.encode(done)).0 != 0 { break }
+            let status = Home.post("/internal/done", std.json.encode(done)).0
+            if status != 0 && status < 500 { break }
             wait(1000)
         }
     }
@@ -73,8 +74,13 @@ priv fn ask_for_work() needs { Tools } {
 /// The helpers on this computer. `own` is the program that HELPER names, which only whoever runs the studio can set.
 priv fn helpers_here() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
+    let fence = std.sys.Env.var("FENCE") ?? ""
+    // On a server without a fence nobody could say what a helper does there.
+    if fence == "off" { return out }
     if std.sys.Env.var_non_empty("HELPER").is_some() { out.push("own") }
+    let paid = (std.sys.Env.var("MODELS") ?? "").split(" ")
     for name in ["claude", "codex"] {
+        if fence == "on" && !paid.contains(name) { continue }
         for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
             if folder != "" && (std.sys.Fs.exists("$folder/$name") ?? false) { out.push(name.clone()); break }
         }

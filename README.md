@@ -21,6 +21,24 @@ sh tools/build.sh                # bin/bloodstudio and web/dist
 bin/bloodstudio local            # then open http://localhost:8090
 ```
 
+## Run it on a server
+
+```sh
+docker run -d --name studio --restart unless-stopped --cap-add NET_ADMIN -p 127.0.0.1:8090:8090 -v studio:/app/data -e ORIGIN=https://studio.example.com ghcr.io/anything-that-has-blood/bloodstudio
+docker logs studio      # has a link that chooses the password of the owner, once
+```
+
+`--cap-add NET_ADMIN` lets the container write rules for its own network, so that helpers reach nothing but their model and GitHub. Without it there are no helpers. [SECURITY.md](SECURITY.md) says what else keeps them in.
+
+| Setting | What it does |
+| --- | --- |
+| `ORIGIN` | The address that people open |
+| `NAME`, `CONTACT`, `BRAND` | Another name, whom people ask, and a folder with another logo and colours |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The model of the helpers. No helper ever sees the key |
+| `HELPER_HOSTS` | More addresses that helpers may reach, with commas between them |
+
+Put the program of the helper, such as `claude`, into `bin` in the data folder.
+
 ## Release it
 
 People get one program for each system, with the page in it. It needs no Node and no sources. Building games with it needs Blood and Clang.

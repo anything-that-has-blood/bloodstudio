@@ -117,27 +117,34 @@ function Helper() {
     <section>
       <h2>The helper</h2>
       <p class="quiet">
-        It changes a part when you ask. It works on this computer, with the account that is signed in there.
+        It changes a part when you ask.{' '}
+        {state.now()?.fence
+          ? 'On this server it sees only a copy of the game, and never the key of its model.'
+          : 'It works on this computer, with the account that is signed in there.'}
       </p>
       <Show when={state.now()?.known && state.now()}>
         {(now) => (
           <Show
             when={now().helpers.length > 0}
             fallback={
-              <p>
-                There is none yet. Install{' '}
-                <For each={GET}>
-                  {([name, to], i) => (
-                    <>
-                      {i() > 0 ? ' or ' : ''}
-                      <a href={to} target="_blank" rel="noreferrer">
-                        {name}
-                      </a>
-                    </>
-                  )}
-                </For>
-                , sign in there, and start the studio again.
-              </p>
+              now().fence ? (
+                <NoneHere fence={now().fence} />
+              ) : (
+                <p>
+                  There is none yet. Install{' '}
+                  <For each={GET}>
+                    {([name, to], i) => (
+                      <>
+                        {i() > 0 ? ' or ' : ''}
+                        <a href={to} target="_blank" rel="noreferrer">
+                          {name}
+                        </a>
+                      </>
+                    )}
+                  </For>
+                  , sign in there, and start the studio again.
+                </p>
+              )
             }
           >
             <fieldset class="pick" aria-label="Which helper">
@@ -183,3 +190,22 @@ function Helper() {
     </section>
   )
 }
+
+/** What a server lacks to have a helper. */
+const NoneHere = (props: { fence: string }) => (
+  <Show
+    when={props.fence === 'on'}
+    fallback={
+      <p>
+        Helpers are off, because nothing would keep them from other addresses here. Start the container with{' '}
+        <span class="mono">--cap-add NET_ADMIN</span>.
+      </p>
+    }
+  >
+    <p>
+      There is none yet. Give the container the key of a model, <span class="mono">ANTHROPIC_API_KEY</span> or{' '}
+      <span class="mono">OPENAI_API_KEY</span>, and put the program <span class="mono">claude</span> or{' '}
+      <span class="mono">codex</span> into the folder <span class="mono">bin</span> of its data.
+    </p>
+  </Show>
+)

@@ -5,8 +5,31 @@ mkdir -p "$DATA"
 if [ "$(id -u)" = 0 ]; then
   # A new volume belongs to root. The service gets its folder, and then runs without any rights beyond that.
   [ "$(stat -c %U "$DATA")" = app ] || chown -R app "$DATA"
-  exec setpriv --reuid=app --regid=app --clear-groups --bounding-set=-all --no-new-privs /app/start.sh "$@"
+  # Helpers, builds and games run as the users work1 to work4. The kernel lets them reach the gate and nothing else, not even a name server.
+  # The browser that takes pictures runs as eyes1 to eyes4 and reaches the studio only.
+  if /usr/sbin/nft -f - 2>/dev/null <<RULES
+table inet fence {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid 9001-9004 oif lo ip daddr 127.0.0.1 tcp dport 8099 accept
+    meta skuid 9011-9014 oif lo ip daddr 127.0.0.1 tcp dport $PORT accept
+    meta skuid 9001-9014 counter reject
+  }
+}
+RULES
+  then
+    export FENCE=on
+    # Only these two stay, with which the runner starts programs as those users.
+    rights=-all,+setuid,+setgid
+    chmod a+x "$DATA"
+  else
+    export FENCE=off
+    rights=-all
+    echo "Helpers are off: start the container with --cap-add NET_ADMIN, so that they reach only what they may." >&2
+  fi
+  exec setpriv --reuid=app --regid=app --init-groups --inh-caps="$rights" --ambient-caps="$rights" --bounding-set="$rights" --no-new-privs /app/start.sh "$@"
 fi
 umask 077
 mkdir -p "$HOME" "$XDG_CACHE_HOME"
+chmod 700 "$HOME"
 exec ./bloodstudio serve "$@"

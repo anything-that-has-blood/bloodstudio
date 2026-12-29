@@ -70,8 +70,9 @@ priv fn page_for(job: Job, repo: Repo, commit: str, program: str) -> str needs {
 priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str) -> str needs { Tools } fails { Trouble } {
     slot.show(commit, engines())?
     let out = "${slot.path}/dist/$program-web"
-    std.sys.Fs.remove_tree(out) ?? ()
-    let got = run_long(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], 900)?
+    clear_folder(out, slot.user)
+    let got = run_long(slot.user, slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], 900)?
+    slot.rest()?
     if !got.good || !(std.sys.Fs.exists("$out/index.html") ?? false) { fail Trouble { why: "This does not build. ${mistakes(got)}" } }
     let page = deep(Home.post("/internal/page", "{\"project\":${std.json.encode(job.project)},\"tree\":\"$tree\",\"program\":${std.json.encode(program)}}").1, ["page"])
     if page == "" { fail Trouble { why: "The server does not answer. Try again." } }
@@ -98,10 +99,10 @@ priv fn warm(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
         if this_slot(home, repo, n)? is .Some(slot) {
             let got = try {
                 slot.show(l.commit, engines())?
-                run_long(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", l.program.clone()], 900)?
+                run_long(slot.user, slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", l.program.clone()], 900)?
             }
             give_back(move slot)
-            if got is .Ok(_) { std.sys.write_text(mark, engine) ?? () }
+            if got is .Ok(r) { if r.good { std.sys.write_text(mark, engine) ?? () } }
         }
     }
     "{}"
@@ -157,6 +158,10 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
 /// Puts a version in the game: together with what came in since, and only when the tests of the game pass.
 priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_of(job.folder)?
+    if repo.did(job)? {
+        repo.forget(p.version)?
+        return std.json.encode(find_parts(repo, repo.head()?)?)
+    }
     let head = repo.head()?
     let merged = repo.git(["merge-tree", "--write-tree", "--name-only", head.clone(), p.commit.clone()])?
     let lines = merged.text().trim().split("\n")
@@ -171,7 +176,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
     give_back(move slot)
     if got is .Err(e) { fail e }
     // Somebody may have committed in the meantime. Then nothing changes, and the person tries again.
-    repo.advance(commit)?
+    repo.advance(job, commit)?
     repo.forget(p.version)?
     std.json.encode(find_parts(repo, commit)?)
 }
@@ -179,7 +184,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
     let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test \"$@\"", "sh"].to_vec()
     for t in tests { words.push(t.replace("/", ".")) }
-    let got = run_long(slot.path, words, 600)?
+    let got = run_long(slot.user, slot.path, words, 600)?
     if got.good { return }
     let failed: Vec<str> = []
     for line in "${got.text()}\n${got.err}".split("\n") {
@@ -193,6 +198,7 @@ priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble }
 /// Writes down what a person said about the parts, in the project itself.
 priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_of(job.folder)?
+    if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
     let head = repo.head()?
     let all = (std.json.decode<Listed>(repo.file(head, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
     all.append_cloned(p.parts)
@@ -205,7 +211,7 @@ priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble 
     }
     give_back(move slot)
     let commit = match got { .Ok(c) => c, .Err(e) => fail e }
-    repo.advance(commit)?
+    repo.advance(job, commit)?
     std.json.encode(find_parts(repo, commit)?)
 }
 

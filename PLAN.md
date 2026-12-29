@@ -87,8 +87,9 @@ What keeps an agent on its task. It lives in the runner and trusts no helper:
 2. After each step the runner compares the copy with where it began. A change outside is taken out, kept as "held back", and the helper hears why. When several
    parts share a file, functions decide, not files.
 3. A clock ends the job. What is there then becomes a version, or nothing when it does not build.
-4. The helper runs in a container of its own: only its copy, no secrets of the server, and only the addresses of its model and of packages. A key goes through a
-   proxy that adds it outside.
+4. On a server the helper runs as a Linux user of its own: it reaches only its copy, no secrets of the server, and only the addresses of its model and of packages. A key goes
+   through a gate that adds it outside. Builds, tests and the browser run like that too. [SECURITY.md](SECURITY.md) has it in full. (Not a container for each job: starting
+   those needs rights over the whole computer, which the studio should not have.)
 5. After each build that works, the runner takes a picture at the same address and the same moment. That is the film strip.
 6. A thought that is not the task goes into `ideas`, with the tool `later`, and is not built.
 

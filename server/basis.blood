@@ -23,6 +23,8 @@ pub struct Site {
     pub brand: str = ""
     /// An address where people reach whoever runs the studio. Empty: the page shows none.
     pub contact: str = ""
+    /// Whether helpers of a server are kept in: `on`, or `off` when the container may not make the rules, and then there are none. Empty: a computer of one's own.
+    pub fence: str = ""
 }
 
 pub service Settings { fn site() -> Site from {} }
@@ -69,6 +71,14 @@ priv fn maybe<T: sql.Row>(text: str, values: [sql.Val]) -> Option<T> needs { sql
 priv fn run(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.exec(text, values) catch { e => fail db_fail(e) } }
 
 priv fn count(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.scalar<i64>(text, values) catch { e => fail db_fail(e) } }
+
+/// From here on the database takes all changes or none, also when the program ends in the middle: `provide { sql.InTx(id) } { .. }`, then `end_whole`.
+priv fn begin_whole() -> u64 needs { sql.Db } fails { bl.Fail } { sql.Db.begin(.Immediate) catch { e => fail db_fail(e) } }
+
+priv fn end_whole(id: u64, good: bool) needs { sql.Db } fails { bl.Fail } {
+    let ended = if good { try sql.Db.commit(id) } else { try sql.Db.rollback(id) }
+    if ended is .Err(e) { sql.Db.rollback(id) ?? (); fail db_fail(e) }
+}
 
 /// A name in one line, neither empty nor too long.
 priv fn tidy(name: str, other: str) -> str {

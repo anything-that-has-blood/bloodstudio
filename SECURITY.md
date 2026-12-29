@@ -1,0 +1,37 @@
+# Security
+
+A studio on the internet has one owner. All that comes from a game, a helper, a guest or the net is a stranger's. This page names what could go wrong, what stands
+against it, and the test that tries it. `sh tools/finished.sh` reads the table: it runs the tests, and the last column has to begin with "nothing" or "minor".
+
+**You found a hole?** Please report it under [Security](https://github.com/anything-that-has-blood/bloodstudio/security/advisories/new), not as an issue.
+
+## The fence of a server
+
+The container starts as root for a moment, writes the rules, and drops all rights ([deploy/start.sh](deploy/start.sh)). After that there are these users, and the kernel keeps them apart:
+
+| User | What runs as it | What it reaches |
+| --- | --- | --- |
+| `app` | The server, the runner and the gate | The data, the net |
+| `work1` to `work4` | Helpers, builds, and the checks of a game | One copy of one game, and the gate. No key, no database, no folder of the owner, no name server |
+| `eyes1` to `eyes4` | The browser that takes pictures | The studio, without a login |
+
+[The gate](runner/gate.blood) lets through what goes to the services of models and to GitHub, encrypted, and `HELPER_HOSTS` adds more. It gives the key of a model to a request that
+has the ticket of a job. A ticket ends with its job. This needs `--cap-add NET_ADMIN`: without it there are no helpers.
+
+On a computer of your own (`bloodstudio local`) there are no such users: a helper there can do what you can, as when you start it yourself. The studio still puts back what it changes outside its part.
+
+## Threats
+
+| Threat | Answer | Test | Open |
+| --- | --- | --- | --- |
+| Somebody guesses the password | A slow hash (Argon2id), and few tries a minute | `login.mjs` | nothing |
+| Somebody else sets up the studio first | Only the link in the log chooses the password, and it works once | `login.mjs` | nothing |
+| Another website uses the login of the owner | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
+| The code of a game reads or changes the studio | The game runs in a closed frame with an origin of its own, and reaches only its own files | `mechanic.mjs` | nothing |
+| Names, words and reasons from strangers become code in the page | They are only ever text | `fence.mjs` | nothing |
+| A helper changes more than it was asked for | Its copy is compared after each step, and the rest is put back until the owner allows it | `fence.mjs`, `fence.mjs --image` | nothing |
+| A helper reads the secrets of the server, the database or other folders | It runs as a user that cannot | `fence.mjs --image` | nothing |
+| A helper sends something out, or looks round in the network of the server | The kernel lets it reach the gate only, and the gate knows few addresses | `fence.mjs --image` | minor: GitHub is one of them, so with a key of its own it could put the game there |
+| A helper leads the studio to files outside with links | Its processes stand still while the studio reads, and links are gone by then | `fence.mjs --image` | nothing |
+| A helper goes on when its time is over | All processes of its user end, also hidden ones | `fence.mjs --image`, `stop.mjs` | nothing |
+| A helper spends more on its model than it should | Its ticket ends with its time, and opens only what a helper needs | `fence.mjs --image` | minor: the limit of money is the one that you set at the service of the model |

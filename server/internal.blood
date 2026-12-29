@@ -22,6 +22,8 @@ pub layer Presence.Memory: Presence {
 /// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name.
 const SILENCE_MS: i64 = 1_800_000
 const MOST_TRIES: i64 = 3
+/// When all of the studio ended, it was rarely because of this job.
+const MOST_STARTS: i64 = 10
 
 @derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
 @derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64 }
@@ -33,9 +35,12 @@ const MOST_TRIES: i64 = 3
 @derive(std.Json) priv struct ShotDone { job: str, id: str, picture: str }
 @derive(std.Json) priv struct ShowBody { picture: str }
 @derive(std.Json) priv struct SayBody { job: str, words: str }
+@derive(std.Json) priv struct RefusedBody { job: str, places: Vec<str> }
 @derive(std.Json) priv struct HeldIn { file: str, what: str, patch: str, owns: Vec<str> }
 @derive(std.Json) priv struct StepIn { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<HeldIn> }
 
+/// What was held back when it is no file, but a place outside that a helper wanted to reach.
+const AN_ADDRESS: str = "an address"
 const JOB: str = "SELECT id, project, kind, input, about, tries FROM jobs WHERE"
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
@@ -48,6 +53,14 @@ priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fai
         fail .NotFound
     }
     if req.method != "POST" { fail .MethodNotAllowed("POST, PUT") }
+    let id = begin_whole()?
+    let got = provide { sql.InTx(id) } { try hear_runner(req) }
+    end_whole(id, got is .Ok(_))?
+    got?
+}
+
+priv fn hear_runner(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    let data = Settings.site().data
     match req.path {
         "/internal/claim" => claim(req.json<Claim>()?)?
         "/internal/done" => {
@@ -113,6 +126,16 @@ priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fai
             tell(j.project)
             bl.Resp.empty(204)
         }
+        "/internal/refused" => {
+            let b = req.json<RefusedBody>()?
+            let j = running(b.job)?
+            for place in b.places {
+                let known = maybe<Id>("SELECT id FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(j.about), sql.text(place), sql.text(AN_ADDRESS)])?
+                if known is .None { let _ = run("INSERT INTO held (id, version, at, file, what, owns, patch, state) VALUES (?, ?, ?, ?, ?, '[]', '', 'out')", [sql.text(new_id(12)?), sql.text(j.about), sql.int(now_ms()), sql.text(place), sql.text(AN_ADDRESS)])? }
+            }
+            tell(j.project)
+            bl.Resp.empty(204)
+        }
         "/internal/step" => { step(req.json<StepIn>()?)?; bl.Resp.empty(204) }
         _ => fail .NotFound
     }
@@ -142,7 +165,7 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     Presence.see(now)
     if c.kinds.contains("ask") { Presence.bring(c.helpers) }
     // A runner that asks again has lost what it did before.
-    for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR beat < ?)", [sql.text(c.runner), sql.int(now - SILENCE_MS)])? { lose(j)? }
+    for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR beat < ?)", [sql.text(c.runner), sql.int(now - SILENCE_MS)])? { lose(j, MOST_TRIES)? }
     let kinds = c.kinds.map({ k => sql.text(k) })
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
     let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) ORDER BY rank, at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
@@ -153,9 +176,9 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
 }
 
 /// The runner ended in the middle of a job. Short ones begin again. What a helper made until then is kept.
-priv fn lose(j: JobRow) needs { Shop } fails { bl.Fail } {
+priv fn lose(j: JobRow, most: i64) needs { Shop } fails { bl.Fail } {
     if j.kind == "ask" { return finish(j, "", "The studio stopped while the helper worked. What it had made until then is here.")? }
-    if j.tries >= MOST_TRIES { return finish(j, "", "This did not work, three times. The runner ended each time.")? }
+    if j.tries >= most { return finish(j, "", "This did not work, $most times. The runner ended each time.")? }
     let _ = run("UPDATE jobs SET state = 'waiting' WHERE id = ?", [sql.text(j.id)])?
 }
 

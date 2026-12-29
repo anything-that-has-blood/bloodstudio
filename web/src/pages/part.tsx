@@ -430,7 +430,8 @@ function HeldBack(props: { v: Version }) {
   const deciding = useWork()
   const [asked, setAsked] = createSignal(false)
   const open = createMemo(() => props.v.held.filter((h) => h.state === 'held'))
-  const done = createMemo(() => props.v.held.filter((h) => h.state !== 'held'))
+  const places = createMemo(() => props.v.held.filter((h) => h.what === 'an address'))
+  const done = createMemo(() => props.v.held.filter((h) => h.state !== 'held' && h.what !== 'an address'))
   return (
     <section class="held" aria-label="Held back">
       <For each={open()} keyed={(h) => h.id}>
@@ -465,6 +466,26 @@ function HeldBack(props: { v: Version }) {
           </div>
         )}
       </For>
+      <Show when={places().length > 0}>
+        <div class="row">
+          <Icon of={ShieldAlert} size={16} />
+          <div>
+            <strong>Not let out</strong>
+            <p>
+              It wanted to reach{' '}
+              <For each={places()} keyed={(h) => h.id}>
+                {(h, i) => (
+                  <>
+                    {i() > 0 ? ', ' : ''}
+                    <span class="mono">{h().file}</span>
+                  </>
+                )}
+              </For>
+              . A helper reaches only its model and what a game is built from.
+            </p>
+          </div>
+        </div>
+      </Show>
       <Trouble of={deciding} />
       <Show when={done().length > 0}>
         <button

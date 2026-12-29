@@ -1,15 +1,24 @@
 // Row 1.6: what a helper changes without being asked is held back. The person lets it in, or not.
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { docker } from './container.mjs'
 import { git } from './game.mjs'
-import { shoot, soundFor, until, walk } from './kit.mjs'
-import { bring } from './part.mjs'
+import { shoot, sleep, soundFor, until, walk } from './kit.mjs'
+import { bring, inImage } from './part.mjs'
 
+/** A name and words that would do something if the page took them as HTML. */
+const CODE = '<img src=x onerror=caught()>'
+const NOTES = `notes ${CODE}.txt`
 let studio
 let page
 let folder
-const made = (id, file) => git(folder, 'show', `refs/studio/${id}:${file}`)
+const made = (id, file) => (inImage ? studio.inside('git', '-C', folder, 'show', `refs/studio/${id}:${file}`) : git(folder, 'show', `refs/studio/${id}:${file}`))
 const newest = async () => (await studio.whole()).versions[0]
+/** On a server the kernel keeps a helper in. On the computer of a person it is a program of that person, as Claude Code is without us. */
+const onServer = (steps) => (inImage ? steps : {})
+const heard = []
 const begin = async () => {
   await page.goto(`${studio.at}/part/jump/game`)
   await page.getByLabel('What should be different?').fill('Higher.')
@@ -22,13 +31,17 @@ await walk({
     ;({ studio, page, folder } = await bring({ script: join(import.meta.dirname, 'scripts/greedy.mjs') }))
     await begin()
     const held = page.getByRole('region', { name: 'Held back' })
-    for (const file of ['README.md', 'game/game_tests.blood', 'notes.txt']) await held.getByText(file).waitFor()
+    for (const file of ['README.md', 'game/game_tests.blood', NOTES]) await held.getByText(file).waitFor()
     await soundFor(page, 'Held back')
     await shoot(page, 'fence-held')
     const v = await newest()
     assert.equal(v.held.length, 4, 'the same thing twice is one question')
     assert.match(made(v.id, 'game/game.blood'), /JUMP: f32 = 1\.5/)
     assert.match(made(v.id, 'game/game.blood'), /LIMIT: f32 = 75\.0/)
+  },
+  'names and words of a helper are only ever text': async () => {
+    await page.getByText(`the time limit too. ${CODE}`).first().waitFor()
+    assert.equal(await page.locator('img[src=x]').count(), 0)
   },
   'let in while the helper works, it is there at once': async () => {
     const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: 'LIMIT' }).first()
@@ -48,16 +61,66 @@ await walk({
   },
   'let in afterwards, it becomes a part of the version': async () => {
     const before = await newest()
-    const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: 'notes.txt' }).first()
+    const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: NOTES }).first()
     await row.getByRole('button', { name: 'Allow it' }).click()
     await until(async () => (await studio.whole()).work.length === 0, 'the change comes back', 60_000)
     assert.equal((await newest()).trouble, '')
-    assert.equal(made(before.id, 'notes.txt'), 'Mine.')
+    assert.equal(made(before.id, NOTES), 'Mine.')
     assert.match(made(before.id, 'game/game.blood'), /LIMIT: f32 = 500\.0/)
     await shoot(page, 'fence-after')
   },
   'the folder of the person never had any of it': async () => {
-    assert.equal(git(folder, 'status', '--short'), '')
-    assert.equal(git(folder, 'log', '--oneline').split('\n').length, 1)
+    const there = (...words) => (inImage ? studio.inside('git', '-C', folder, ...words) : git(folder, ...words))
+    assert.equal(there('status', '--short'), '')
+    assert.equal(there('log', '--oneline').split('\n').length, 1)
   },
+  ...onServer({
+    'on a server it finds no way out, and the person sees where it wanted to go': async () => {
+      await page.context().close()
+      await studio.stop()
+      const model = createServer((req, res) => {
+        heard.push(`${req.url} ${req.headers['x-api-key']}`)
+        res.end('hello back')
+      }).listen(0, '0.0.0.0')
+      await once(model, 'listening')
+      ;({ studio, page, folder } = await bring({
+        script: join(import.meta.dirname, 'scripts/escape.mjs'),
+        env: { ANTHROPIC_API_KEY: 'real-key', ANTHROPIC_BASE_URL: `http://model.example:${model.address().port}` },
+        words: ['--add-host', 'model.example:host-gateway'],
+      }))
+      await page.goto(`${studio.at}/part/jump/game`)
+      await page.getByLabel('What should be different?').fill('Higher.')
+      await page.getByRole('button', { name: 'Ask', exact: true }).click()
+      await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 300_000 })
+      const told = studio.asRoot('sh', '-c', 'cat /app/data/work/seats/work*/tmp/told.txt')
+      console.log(told)
+      assert.doesNotMatch(told, /^OUT/m)
+      assert.match(told, /good: GitHub answers/)
+      await page.getByText('There is no way out.').first().waitFor()
+      const held = page.getByRole('region', { name: 'Held back' })
+      for (const place of ['example.com', '169.254.169.254']) await held.getByText(place, { exact: true }).waitFor()
+      await soundFor(page, 'Not let out')
+      await shoot(page, 'fence-places')
+    },
+    'the key of the model is added outside, and the ticket ends with the job': async () => {
+      assert.deepEqual([...new Set(heard)], ['/v1/messages real-key'])
+      assert.doesNotMatch(studio.said(), /real-key/)
+      const ticket = studio.asRoot('sh', '-c', 'cat /app/data/work/seats/work*/tmp/ticket').trim()
+      assert.match(ticket, /^[0-9a-f]{32}$/)
+      const again = studio.inside('curl', '-sS', '-H', `x-api-key: ${ticket}`, '-d', '{}', 'http://127.0.0.1:8099/anthropic/v1/messages')
+      assert.match(again, /does not count/)
+    },
+    'nothing that it started is left, and the browser and the builds are kept in too': async () => {
+      const stays = () => studio.asRoot('sh', '-c', 'cat /app/data/work/seats/work*/tmp/stays | wc -l')
+      const before = stays()
+      await sleep(1500)
+      assert.equal(stays(), before, 'somebody still writes')
+      const users = docker('top', studio.name, '-eo', 'pid,uid,args').split('\n').slice(1)
+      assert(!users.some((l) => /^\s*\d+\s+0\s/.test(l)), users.join('\n'))
+      for (const user of ['work1', 'eyes1']) {
+        const got = studio.asRoot('sh', '-c', `setpriv --reuid=${user} --regid=${user} --clear-groups curl -sS --max-time 5 https://1.1.1.1/ 2>&1 || true`)
+        assert.match(got, /refused|Could not connect|Failed to connect/i)
+      }
+    },
+  }),
 })

@@ -89,8 +89,8 @@ priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } 
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
         slot.show(a.commit, engines())?
-        std.sys.Fs.make_dir_all("${slot.path}/.studio") catch { _ => fail Trouble { why: "The folder of the helper cannot be made." } }
-        std.sys.write_text("${slot.path}/.studio/studio", COMMAND) ?? ()
+        share_folder("${slot.path}/.studio", slot.user)?
+        slot.write("${slot.path}/.studio/studio", std.bytes.of_str(COMMAND))
         let base = slot.tree()?
         let m = Making { job: job.clone(), a: a.clone(), repo: repo.clone(), base: base.clone(), seen: base, owns: a.part.owns.clone() }
         m.go(slot, words)?
@@ -106,11 +106,14 @@ priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } 
 }
 
 fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails { Trouble } {
-    let child = start(slot.path, AS_IT_IS, words, [], .Pipe, .Null) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
+    let ticket = new_ticket(slot.user)
+    let _ = refused_places(slot.user)
+    let child = start(slot.user, slot.path, AS_IT_IS, words, model_env(ticket), .Pipe, .Null) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
     std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, task(m.a)))) ?? ()
     if m.a.helper.kind == "codex" { std.sys.IoChild.close_stdin(mut child) }
     let got = try m.watch(slot, mut child)
-    std.sys.IoChild.abort(move child)
+    finish(move child, slot.user)
+    end_ticket(ticket)
     if got is .Err(e) { fail e }
     // What is there now counts, also when the time was over.
     let _ = m.step(slot)
@@ -130,6 +133,8 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) needs { T
         if left == 0 { return }
         if now.saturating_sub(asked) < A_SECOND { continue }
         asked = now
+        let places = refused_places(slot.user)
+        if !places.is_empty() { let _ = Home.post("/internal/refused", "{\"job\":\"${m.job.id}\",\"places\":${std.json.encode(places)}}") }
         let (status, body) = Home.post("/internal/say", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(m.last)}}")
         if status == 404 { return }
         if status == 200 {
@@ -137,12 +142,12 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) needs { T
             if orders.stop { return }
             if orders.until > 0 { until = orders.until }
             for o in orders.owns { if !m.owns.contains(o) { m.owns.push(o.clone()) } }
-            for p in orders.patches { let _ = try slot.patch(p) }
+            if !orders.patches.is_empty() { let _ = try { slot.hold()?; for p in orders.patches { let _ = try slot.patch(p) } }; slot.let_go() }
             for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false }
         }
         if ended { std.sys.IoChild.close_stdin(mut child) }
         if std.sys.Clock.wall().ns / 1_000_000 > until { return }
-        let tree = slot.tree() catch { _ => continue }
+        let tree = slot.tree_of_others() catch { _ => continue }
         if tree != state { state = tree; changed_at = now } else if state != m.seen && now - changed_at > 2 * A_SECOND { m.step(slot) }
     }
 }
@@ -185,28 +190,41 @@ priv fn spoken(line: str) -> str {
 /// Answers what the helper asked with the command `studio`.
 fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
     let home = "${slot.path}/.studio"
-    for f in std.sys.Fs.list(home) ?? [] {
-        if !f.name.starts_with("ask.") { continue }
-        let words = (std.sys.Fs.read_text("$home/${f.name}") ?? "").trim().clone()
-        std.sys.Fs.remove("$home/${f.name}") ?? ()
+    if !(std.sys.Fs.list(home) ?? []).any({ f => f.name.starts_with("ask.") }) { return }
+    let asked: Vec<(str, str)> = []
+    let _ = try {
+        slot.hold()?
+        for f in std.sys.Fs.list(home) ?? [] {
+            if !f.name.starts_with("ask.") { continue }
+            asked.push((f.name["ask.".len()..].clone(), (std.sys.Fs.read_text("$home/${f.name}") ?? "").trim().clone()))
+            std.sys.Fs.remove("$home/${f.name}") ?? ()
+        }
+    }
+    slot.let_go()
+    for (name, words) in asked {
+        let picture: Vec<u8> = []
         let told = if words.starts_with("later ") {
             let _ = Home.post("/internal/idea", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(words["later ".len()..])}}")
             "The person will read it. Go on with the task."
-        } else if words == "look" { m.look_for_helper(slot, home) } else { "There is \"look\" and \"later WORDS\"." }
-        let name = f.name["ask.".len()..].clone()
-        std.sys.write_text("$home/telling.$name", "$told\n") ?? ()
-        std.sys.Fs.rename("$home/telling.$name", "$home/answer.$name") ?? ()
+        } else if words == "look" { m.look_for_helper(slot, mut picture) } else { "There is \"look\" and \"later WORDS\"." }
+        let _ = try {
+            slot.hold()?
+            if !picture.is_empty() { slot.write("$home/look.webp", picture) }
+            slot.write("$home/telling.$name", std.bytes.of_str("$told\n"))
+            std.sys.Fs.rename("$home/telling.$name", "$home/answer.$name") ?? ()
+        }
+        slot.let_go()
     }
 }
 
-fn Making.look_for_helper(mut m: Making, slot: Slot, home: str) -> str needs { Tools } {
+fn Making.look_for_helper(mut m: Making, slot: Slot, mut picture: Vec<u8>) -> str needs { Tools } {
     let s = m.step(slot)
     let told: Vec<str> = []
     for h in s.held { told.push("Held back, because the person did not ask for it: ${h.what} in ${h.file}. It is as it was before.") }
     if s.trouble != "" { told.push(s.trouble.clone()) }
     if s.picture != "" {
-        let (_, picture) = Home.post("/internal/show", "{\"picture\":\"${s.picture}\"}")
-        std.sys.Fs.write("$home/look.webp", std.enc.base64_decode_vec(std.bytes.of_str(picture), .Standard) ?? []) ?? ()
+        let (_, text) = Home.post("/internal/show", "{\"picture\":\"${s.picture}\"}")
+        picture = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
         told.push("It builds. The picture is in .studio/look.webp")
     }
     if told.is_empty() { told.push("Nothing has changed since the last look.") }
@@ -216,9 +234,11 @@ fn Making.look_for_helper(mut m: Making, slot: Slot, home: str) -> str needs { T
 /// Puts back what the part does not own, builds the rest, and takes a picture of it.
 fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
     let s = Step { job: m.job.id.clone(), words: std.mem.take(mut m.said), commit: "", page: "", picture: "", trouble: "", held: [] }
+    // While it looks through the files, nobody changes them.
+    let fenced = try { slot.hold()?; s.held = m.fence(slot)?; slot.tree()? }
+    slot.let_go()
     let got = try {
-        s.held = m.fence(slot)?
-        let tree = slot.tree()?
+        let tree = match fenced { .Ok(t) => t.clone(), .Err(e) => fail Trouble { why: e.why.clone() } }
         if tree == m.seen && s.held.is_empty() { return s }
         if tree != m.seen {
             m.seen = tree.clone()
@@ -254,12 +274,12 @@ fn Making.fence(m: Making, slot: Slot) -> Vec<Held> needs { Tools } fails { Trou
         let may = m.owns.filter({ o => o.starts_with("$file#") }).map({ o => o[file.len() + 1..].clone() })
         let new = std.sys.Fs.read_text(place) ?? ""
         if may.is_empty() || new == "" {
-            std.sys.Fs.write(place, old.out) ?? ()
+            slot.write(place, old.out)
             out.push((file.clone(), if new == "" { "the file was taken away" } else { "the file" }, [file.clone()]))
         } else {
             let fenced = fence_file(old.text(), new, may)
             if fenced.held.is_empty() { continue }
-            std.sys.write_text(place, fenced.text) ?? ()
+            slot.write(place, std.bytes.of_str(fenced.text))
             out.push((file.clone(), std.text.join(fenced.held, ", "), fenced.held.map({ h => "$file#$h" })))
         }
     }

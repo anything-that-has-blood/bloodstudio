@@ -35,20 +35,22 @@ priv fn chrome_program() -> str needs { std.sys.Env, std.sys.Fs } fails { Troubl
 }
 
 priv fn open_chrome(profile: str, address: str) -> Chrome needs { Tools } fails { Trouble } {
-    std.sys.Fs.remove_tree(profile) ?? ()
+    clear_folder(profile, eyes())
+    make_home(eyes())?
+    share_folder(profile, eyes())?
     // It finds the server of the studio and no other address.
     let host = (address.split("://")[1].split("/"))[0].split(":")[0].clone()
     let words = [chrome_program()?, "--headless=new", "--no-first-run", "--disable-extensions", "--no-sandbox", "--disable-dev-shm-usage", "--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE $host", "--remote-debugging-pipe", "--user-data-dir=$profile"].to_vec()
     for w in SOFTWARE { words.push(w.clone()) }
     words.push("about:blank")
-    let child = start("", PIPES, words, [], .Pipe, .Null) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
+    let child = start(eyes(), "", PIPES, words, [], .Pipe, .Null) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
     Chrome { child: move child, heard: std.bytes.Bytes.new(), seen: 0, last: 0, session: "" }
 }
 
-priv fn close_chrome(move c: Chrome, profile: str) needs { std.sys.Fs, std.sys.Process } {
+priv fn close_chrome(move c: Chrome, profile: str) needs { Tools } {
     let Chrome { child, .. } = move c
-    std.sys.IoChild.abort(move child)
-    std.sys.Fs.remove_tree(profile) ?? ()
+    finish(move child, eyes())
+    clear_folder(profile, eyes())
 }
 
 /// Asks for one thing and waits for its answer, as JSON.

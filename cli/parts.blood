@@ -24,10 +24,10 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_00
 
 priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// `env` is added to what this program has.
-priv fn helper(program: str, args: Vec<str>, env: Vec<(str, str)>) -> Helper needs { std.sys.Env } {
+/// `env` is added to what this program has. `first` is for the shell that starts it, such as `umask 007; `.
+priv fn helper(first: str, program: str, args: Vec<str>, env: Vec<(str, str)>) -> Helper needs { std.sys.Env } {
     let command = std.sys.command("/bin/sh")
-    command.args = ["-c", WHILE_WE_RUN.clone(), program.clone()]
+    command.args = ["-c", "$first$WHILE_WE_RUN", program.clone()]
     for a in args { command.args.push(a.clone()) }
     let all = ["$k=$v" for (k, v) in std.sys.Env.vars() if !env.any({ e => e.0 == k })]
     for (k, v) in env { all.push("$k=$v") }

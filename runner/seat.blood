@@ -1,0 +1,130 @@
+/// On a server, what strangers wrote runs as a user of its own: helpers, builds, checks of a game, and the browser that takes pictures.
+/// Such a user owns nothing of the studio, sees only the copy it works in, and has the gate as its only way out. The kernel keeps it there.
+///
+/// deploy/start.sh makes the rules and says FENCE=on. On a computer of one's own there is no such user, and all runs as whoever started the studio.
+namespace runner
+
+/// Who works in copy N of any project. Nobody else has this user while the copy is taken.
+priv fn worker(n: u64) -> str needs { std.sys.Env } { if is_fenced() { "work$n" } else { "" } }
+/// Who runs the browser of this runner.
+priv fn eyes() -> str needs { std.sys.Env } { if is_fenced() { std.sys.Env.var("EYES") ?? "" } else { "" } }
+priv fn is_fenced() -> bool needs { std.sys.Env } { std.sys.Env.var("FENCE") == .Some("on") }
+/// Its number, as in deploy/Dockerfile.
+priv fn number_of(user: str) -> str { if user.starts_with("work") { "900${user["work".len()..]}" } else { "901${user["eyes".len()..]}" } }
+
+/// How a program becomes another user, without any right of this one.
+priv fn become(user: str) -> Vec<str> { ["setpriv", "--reuid=$user", "--regid=$user", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all"].to_vec() }
+/// Programs of our own need none of the rights with which the runner becomes somebody else.
+priv fn without_rights(words: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    if !is_fenced() { return words.clone() }
+    let out = ["setpriv", "--inh-caps=-all", "--ambient-caps=-all"].to_vec()
+    out.append_cloned(words)
+    out
+}
+
+/// What is different in the environment of such a user. An empty value takes a name away.
+priv fn env_of(user: str) -> Vec<(str, str)> needs { std.sys.Env } {
+    if user == "" { return [] }
+    let home = "${workshop()}/seats/$user"
+    let out: Vec<(str, str)> = [("HOME", home.clone()), ("USER", user.clone()), ("TMPDIR", "$home/tmp"), ("XDG_CACHE_HOME", "$home/cache"), ("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", ""), ("XDG_RUNTIME_DIR", ""), ("SSH_AUTH_SOCK", ""), ("NO_PROXY", "localhost,127.0.0.1"), ("no_proxy", "localhost,127.0.0.1")]
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { out.push((name.clone(), "http://127.0.0.1:$GATE_PORT")) }
+    out
+}
+
+/// Runs a few words of the shell as somebody, without the environment of the studio.
+priv fn shell_as(user: str, script: str, words: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let all = if user == "" { [] } else { become(user) }
+    all.append_cloned(["sh", "-c", script.clone(), "sh"])
+    all.append_cloned(words)
+    run_plain("/", all, env_of(user), 60)?
+}
+
+/// Ends all that a user runs, also what hid in a group or a session of its own.
+priv fn end_all(user: str) needs { std.sys.Process, std.sys.Env } { if user != "" { let _ = try shell_as(user, "kill -KILL -1", []) } }
+
+/// Ends a program that `start` began.
+priv fn finish(move child: std.sys.IoChild, user: str) needs { std.sys.Process, std.sys.Env } {
+    end_all(user)
+    std.sys.IoChild.abort(move child)
+}
+
+/// Makes a folder that such a user and the runner can both write to, and nobody else can look into. The way to it is open, but not to be listed.
+priv fn share_folder(folder: str, user: str) needs { Tools } fails { Trouble } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => fail Trouble { why: "The folder $folder cannot be made." } }
+    if user == "" { return }
+    let got = shell_as("", r#"d=$1; chgrp "$2" "$d" && chmod 2770 "$d" && while [ "$d" != "$3" ] && [ "$d" != / ]; do d=$(dirname "$d"); chmod a+x "$d" 2>/dev/null || true; done"#, [folder.clone(), user.clone(), workshop()])?
+    if !got.good { fail Trouble { why: "The folder $folder cannot be shared: ${last_line(got.err)}" } }
+}
+
+/// The home of such a user, which keeps what Blood built for it.
+priv fn make_home(user: str) needs { Tools } fails { Trouble } {
+    let home = "${workshop()}/seats/$user"
+    if user == "" || (std.sys.Fs.exists("$home/tmp") ?? false) { return }
+    share_folder(home, user)?
+    share_folder("$home/cache", user)?
+    share_folder("$home/tmp", user)?
+}
+
+/// Whoever works there stands still, and what could lead somebody astray who reads the files is gone: links and pipes. Then the runner may
+/// read and write there as itself. Files that a helper closed are open to the runner again.
+const HOLD: str = r#"[ -z "$2" ] || kill -STOP -1
+cd "$1" || exit 1
+find . -path ./bloodbit -prune -o ! -type f ! -type d -exec rm -f {} +
+[ -z "$2" ] || find . -path ./bloodbit -prune -o -user "$2" \( -type d ! -perm -2070 -exec chmod g+rwxs {} + -o -type f ! -perm -0060 -exec chmod g+rw {} + \)"#
+
+fn Slot.hold(s: Slot) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    if !shell_as(s.user, HOLD, [s.path.clone(), s.user.clone()])?.good { fail Trouble { why: "The files of this version cannot be read." } }
+    // Links that the game itself has come back as they were.
+    let links: Vec<str> = []
+    for l in s.git(["ls-files", "--stage", "-z"])?.text().split("\0") { if l.starts_with("120000 ") { links.push((l.split("\t"))[1].clone()) } }
+    if !links.is_empty() {
+        let words = ["checkout-index", "--force", "--quiet", "--"].to_vec()
+        words.append_cloned(links)
+        let _ = s.git(words)?
+    }
+}
+fn Slot.let_go(s: Slot) needs { std.sys.Process, std.sys.Env } { if s.user != "" { let _ = try shell_as(s.user, "kill -CONT -1", []) } }
+
+/// Writes a file that whoever works there can read and change.
+fn Slot.write(s: Slot, file: str, bytes: Vec<u8>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    std.sys.Fs.write(file, bytes) ?? ()
+    if s.user != "" { let _ = try shell_as("", "chmod 660 \"$1\"", [file.clone()]) }
+}
+
+/// Ends all that still runs in the copy. Its files can be trusted to be files then.
+fn Slot.rest(s: Slot) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    end_all(s.user)
+    if std.sys.Env.var("FENCE") == .Some("on") { s.hold()? }
+}
+
+/// Takes a folder away in which such a user may have closed something.
+priv fn clear_folder(folder: str, user: str) needs { Tools } {
+    if user != "" { let _ = try shell_as(user, r#"chmod -R u+rwX "$1"; rm -rf "$1"/* "$1"/.[!.]*"#, [folder.clone()]) }
+    std.sys.Fs.remove_tree(folder) ?? ()
+}
+
+// ── Tickets ──
+
+/// A helper on a server gets a ticket in the place of the key of a model. The gate takes it as long as the job lasts.
+priv fn new_ticket(user: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    if user == "" || (std.sys.Env.var("MODELS") ?? "") == "" { return "" }
+    let name = std.text.to_hex(std.sys.Random.bytes(16) ?? return "")
+    std.sys.Fs.make_dir_all(tickets()) ?? ()
+    std.sys.write_text("${tickets()}/$name", "") catch { _ => return "" }
+    name
+}
+priv fn end_ticket(ticket: str) needs { std.sys.Fs, std.sys.Env } { if ticket != "" { std.sys.Fs.remove("${tickets()}/$ticket") ?? () } }
+
+priv fn model_env(ticket: str) -> Vec<(str, str)> {
+    if ticket == "" { return [] }
+    [("ANTHROPIC_BASE_URL", "http://127.0.0.1:$GATE_PORT/anthropic"), ("ANTHROPIC_API_KEY", ticket.clone()), ("OPENAI_BASE_URL", "http://127.0.0.1:$GATE_PORT/openai"), ("OPENAI_API_KEY", ticket.clone())]
+}
+
+/// Where a helper wanted to go and may not. Each is told once.
+priv fn refused_places(user: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    if user == "" { return [] }
+    let file = "${refused()}/${number_of(user)}"
+    let hosts = (std.sys.Fs.read_text(file) ?? "").split("\n").filter({ h => h != "" })
+    if !hosts.is_empty() { std.sys.Fs.remove(file) ?? () }
+    hosts
+}

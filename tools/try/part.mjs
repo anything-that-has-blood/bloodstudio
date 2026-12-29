@@ -60,7 +60,7 @@ const placed = async (game) => {
 const helperOf = (script) => (script ? { HELPER: `node ${join(import.meta.dirname, 'own-helper.mjs')} ${script}` } : {})
 
 /** A studio with the game in it. `script` is what its false helper does, `brand` a folder with another logo and colours, and with `guest` nobody signed in. */
-export const bring = async ({ script, env = {}, brand, args, guest = false, mode = inImage ? 'serve' : 'local' } = {}) => {
+export const bring = async ({ script, env = {}, brand, args, words = [], guest = false, mode = inImage ? 'serve' : 'local' } = {}) => {
   const at = inImage ? '/app/data/home/three-embers' : join(folder('game'), 'three-embers')
   const { from, data, id } = await placed(at)
   let studio
@@ -68,13 +68,14 @@ export const bring = async ({ script, env = {}, brand, args, guest = false, mode
     studio = await startImage({
       env: { ...helperOf(script), ...(brand ? { BRAND: '/brand' } : {}), ...env },
       // The image has no Node, which only our helper needs. Its scripts are at the same place as outside.
-      words: ['--volume', `${process.execPath}:/usr/local/bin/node:ro`, '--volume', `${import.meta.dirname}:${import.meta.dirname}:ro`, ...(brand ? ['--volume', `${brand}:/brand:ro`] : [])],
+      words: ['--volume', `${process.execPath}:/usr/local/bin/node:ro`, '--volume', `${import.meta.dirname}:${import.meta.dirname}:ro`, ...(brand ? ['--volume', `${brand}:/brand:ro`] : []), ...words],
       fill: (volume) =>
-        docker('run', '--rm', '--user', 'root', '--entrypoint', 'sh', '--volume', `${volume}:/to`, '--volume', `${data}:/data:ro`, '--volume', `${from}:/game:ro`, IMAGE, '-c', 'cp -r /data/. /to/ && mkdir -p /to/home && cp -r /game /to/home/three-embers && chown -R app /to'),
+        docker('run', '--rm', '--user', 'root', '--entrypoint', 'sh', '--volume', `${volume}:/to`, '--volume', `${data}:/data:ro`, '--volume', `${from}:/game:ro`, IMAGE, '-c', 'cp -r /data/. /to/ && mkdir -p /to/home && cp -r /game /to/home/three-embers && chown -R app /to && chmod -R go-rwx /to'),
     })
   } else {
     cpSync(from, at, { recursive: true })
-    studio = await start({ data, mode, args, env: { ENGINES: engines, WORK: work, ...helperOf(script), ...(brand ? { BRAND: brand } : {}), ...env } })
+    const all = { ENGINES: engines, WORK: work, ...helperOf(script), ...(brand ? { BRAND: brand } : {}), ...env }
+    studio = { ...(await start({ data, mode, args, env: all })), env: all }
   }
   const page = await visit()
   if (mode === 'serve' && !guest) {
@@ -84,6 +85,15 @@ export const bring = async ({ script, env = {}, brand, args, guest = false, mode
   }
   const whole = () => ask(studio, 'GET', `/projects/${id}`)
   if (!guest) await until(async () => (await ask(studio, 'GET', '/state')).known, 'the runner', 20_000)
+  if (inImage && !guest) {
+    // The container knows neither the engine nor what was built from it. On a server that comes once, when the game comes in.
+    await ask(studio, 'POST', `/projects/${id}/again`)
+    await until(async () => {
+      const p = await whole()
+      if (p.trouble) throw new Error(p.trouble)
+      return p.work.length === 0
+    }, 'the game is ready in the image', 900_000)
+  }
   return { studio: { ...studio, id, whole, at: `${studio.home}/p/${id}` }, page, folder: at }
 }
 

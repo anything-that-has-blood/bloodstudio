@@ -1,0 +1,316 @@
+/// The only way out for what runs in the fence. It lets through what goes to a few named addresses, and says who wanted to go
+/// somewhere else. The key of a model is added here, so that no helper ever sees it.
+///
+/// It listens on this computer only. That the fence has no other way out is the work of deploy/start.sh.
+namespace runner
+
+pub const GATE_PORT: u16 = 8099
+const AT_ONCE: u64 = 64
+const MOST_HEAD: u64 = 65_536
+const HEAD_TIME: u64 = 15 * A_SECOND
+/// A model may think for long before it says something.
+const SILENT_TIME: u64 = 900 * A_SECOND
+
+/// Models, and what a build loads. HELPER_HOSTS adds others.
+const MAY_REACH: Vec<str> = ["api.anthropic.com", "api.openai.com", "github.com", "codeload.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+
+/// A service of models: how its addresses begin at the gate, where it is, the header of its key with what stands before it, and what may be asked there.
+priv struct Model { begins: str, at: str, key: str, header: str, before: str, may: Vec<str> }
+
+/// What the gate goes by. `tickets` is the folder with the tickets that count, and `refused` the one that says who wanted what.
+priv struct Rules { models: Vec<Model>, more: str, tickets: str, refused: str }
+
+pub bundle Gate = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup }
+
+priv fn models() -> Vec<Model> needs { std.sys.Env } {
+    [
+        Model { begins: "/anthropic", at: std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com", key: std.sys.Env.var("ANTHROPIC_API_KEY") ?? "", header: "x-api-key", before: "", may: ["/v1/messages", "/v1/models"] }
+        Model { begins: "/openai", at: std.sys.Env.var_non_empty("OPENAI_BASE_URL") ?? "https://api.openai.com/v1", key: std.sys.Env.var("OPENAI_API_KEY") ?? "", header: "authorization", before: "Bearer ", may: ["/responses", "/chat/completions", "/models"] }
+    ]
+}
+
+/// Works until the process ends.
+pub fn keep_gate() needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let here = std.sys.SocketAddr.parse("127.0.0.1:$GATE_PORT") catch { _ => fail Trouble { why: "The gate has no address." } }
+    let rules = Rules { models: models(), more: std.sys.Env.var("HELPER_HOSTS") ?? "", tickets: tickets(), refused: refused() }
+    std.sys.Fs.make_dir_all(rules.refused) catch { _ => fail Trouble { why: "The folder ${rules.refused} cannot be made." } }
+    let door = std.sys.Net.listen(here, std.sys.ListenOptions {}) catch { _ => fail Trouble { why: "Port $GATE_PORT is in use, which the gate of the helpers needs." } }
+    provide { http.DnsLookup } {
+        std.tasks.for_n_unordered(AT_ONCE, AT_ONCE, { _ =>
+            while true {
+                let fd = std.sys.Net.accept(door) catch { _ => { std.sys.Clock.sleep(std.time.millis(50)); continue } }
+                let who = who_is(fd)
+                std.sys.Net.set_nonblocking(fd, true) ?? ()
+                answer_at_gate(.Open { wire: tls.io.Wire.new(move fd) }, who, rules)
+            }
+        })
+    }
+    std.sys.Net.close_quiet(move door)
+}
+
+// ── Connections ──
+
+priv enum Way { Open { wire: tls.io.Wire }, Safe { stream: tls.io.Stream } }
+priv enum Heard { Some, Nothing, End }
+priv struct Broken {}
+
+priv fn Way.end(move w: Way) needs { std.sys.Net } { match move w { .Open { wire } => tls.io.Wire.close(move wire), .Safe { stream } => tls.io.Stream.close(move stream) } }
+
+priv fn Way.fd(w: Way) -> i32 { match w { .Open { wire } => wire.borrow().raw_fd(), .Safe { stream } => stream.borrow_fd().raw_fd() } }
+
+/// Takes what has come in, without waiting.
+priv fn hear_from(move w: Way, mut into: std.bytes.Bytes) -> (Way, Heard) needs { std.sys.Net } {
+    match move w {
+        .Open { wire } => {
+            let got: Heard = match wire.receive() { .Moved { .. } => { wire.take_read(mut into); .Some }, .Blocked => .Nothing, _ => .End }
+            (.Open { wire: move wire }, got)
+        }
+        .Safe { stream } => {
+            let (next, flow) = tls.io.Stream.read(move stream, mut into)
+            let got: Heard = match flow { .Moved { .. } => .Some, .Blocked => .Nothing, _ => .End }
+            (.Safe { stream: move next }, got)
+        }
+    }
+}
+
+/// Sends all of it. False: nobody is there any more.
+priv fn say_to(move w: Way, bytes: [u8]) -> (Way, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match move w {
+        .Open { wire } => {
+            wire.queue_write(bytes)
+            let good = loop {
+                match wire.flush() {
+                    .Done => break true
+                    .Pending => if !is_ready([wire.borrow().raw_fd()], true, HEAD_TIME) { break false }
+                    .Failed { .. } => break false
+                }
+            }
+            (.Open { wire: move wire }, good)
+        }
+        .Safe { stream } => {
+            let at: u64 = 0
+            let good = true
+            while good && (at < bytes.len() || stream.wants_write()) {
+                if at < bytes.len() && !stream.wants_write() {
+                    let (next, flow) = tls.io.Stream.write(move stream, bytes[at..])
+                    stream = move next
+                    match flow { .Moved { n } => at += n, .Blocked => {}, _ => good = false }
+                } else if stream.flush() is .Failed { .. } { good = false }
+                if good && stream.wants_write() { good = is_ready([stream.borrow_fd().raw_fd()], true, HEAD_TIME) }
+            }
+            (.Safe { stream: move stream }, good)
+        }
+    }
+}
+
+/// Waits until one of them can be read, or written.
+priv fn is_ready(fds: Vec<i32>, writes: bool, patience: u64) -> bool needs { std.sys.Poll } {
+    let p = std.sys.Poll.open() catch { _ => return false }
+    let events: Vec<std.sys.PollEvent> = []
+    let got: u64 = try {
+        for i in 0..fds.len() { std.sys.Poll.register(mut p, fds[i], std.sys.Token { raw: i + 1 }, std.sys.Interest.of(if writes { .Writable } else { .Readable }))? }
+        std.sys.Poll.wait(mut p, mut events, .Some(patience))?
+    } catch { _ => 0 }
+    let _ = try std.sys.Poll.close(mut p)
+    got > 0
+}
+
+/// Carries both ways until one side ends or nobody has said anything for long.
+priv fn carry(move a: Way, move b: Way) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    loop {
+        let words = std.bytes.Bytes.new()
+        let (b2, from_b) = hear_from(move b, mut words)
+        b = move b2
+        if from_b is .End { break }
+        if words.len() > 0 {
+            let (a2, good) = say_to(move a, words.view_of())
+            a = move a2
+            if !good { break }
+        }
+        let more = std.bytes.Bytes.new()
+        let (a3, from_a) = hear_from(move a, mut more)
+        a = move a3
+        if from_a is .End { break }
+        if more.len() > 0 {
+            let (b3, good) = say_to(move b, more.view_of())
+            b = move b3
+            if !good { break }
+        }
+        if words.len() == 0 && more.len() == 0 && !is_ready([a.fd(), b.fd()], false, SILENT_TIME) { break }
+    }
+    a.end()
+    b.end()
+}
+
+/// Connects to the first address that answers.
+priv fn reach(host: str, port: u16) -> Option<Way> needs { std.sys.Net, http.HostLookup } {
+    for ip in http.HostLookup.resolve(host) ?? [] {
+        let to = std.sys.SocketAddr.parse_ip(ip, port) catch { _ => continue }
+        let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 8, nsec: 0 })) catch { _ => continue }
+        std.sys.Net.set_nonblocking(fd, true) ?? ()
+        return .Some(.Open { wire: tls.io.Wire.new(move fd) })
+    }
+    .None
+}
+
+/// Encrypts a connection to a host whose certificate this computer trusts.
+priv fn protect(move w: Way, host: str) -> Option<Way> needs { Gate } {
+    let fd = match move w { .Open { wire } => tls.io.Wire.into_fd(move wire), .Safe { stream } => return .Some(.Safe { stream: move stream }) }
+    let ready: (tls.TrustStore, tls.ServerName, Vec<u8>) = try { (tls.TrustStore.system()?, tls.ServerName.parse(host)?, std.sys.Random.bytes(32)?) } catch { _ => { std.sys.Net.close_quiet(move fd); return .None } }
+    let (roots, name, chance) = move ready
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32 { seed[i] = chance[i] }
+    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, 15_000)
+    loop {
+        match (tls.io.Handshake.drive(move hands, std.sys.Clock.now() / 1_000_000) catch { _ => return .None }) {
+            .Waiting { hs } => {
+                hands = move hs
+                if !is_ready([hands.borrow_fd().raw_fd()], hands.wants_write(), HEAD_TIME) { tls.io.Handshake.close(move hands); return .None }
+            }
+            .Open { stream } => return .Some(.Safe { stream: move stream })
+        }
+    }
+}
+
+// ── What it lets through ──
+
+/// The user of this computer that has the other end of a connection: `/proc` names both ends.
+priv fn who_is(fd: std.os.Fd) -> str needs { std.sys.Fs } {
+    let ours = std.sys.Fs.read_link("/proc/self/fd/${fd.borrow().raw_fd()}") ?? ""
+    let table = std.sys.Fs.read_text("/proc/net/tcp") ?? ""
+    who_in(table, ours.replace("socket:[", "").replace("]", ""))
+}
+
+/// Each line has the number, our end, the other end, seven more, the user, one more, and the name of the socket.
+priv fn who_in(table: str, socket: str) -> str {
+    let lines = table.split("\n").map({ l => l.split(" ").filter({ w => w != "" }) })
+    for l in lines { if l.len() > 9 && l[9] == socket { for o in lines { if o.len() > 9 && o[1] == l[2] && o[2] == l[1] { return o[7].clone() } } } }
+    ""
+}
+
+test "the user behind a connection comes from the table of the system" {
+    let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1FA3 0100007F:C001 01 00000000:00000000 00:00000000 00000000   999        0 111 1\n   1: 0100007F:C001 0100007F:1FA3 01 00000000:00000000 00:00000000 00000000  9001        0 222 1"
+    assert who_in(table, "111") == "9001" && who_in(table, "333") == ""
+}
+
+priv fn may_reach(host: str, more: str) -> bool { MAY_REACH.contains(host) || more.split(",").any({ h => h.trim() == host && host != "" }) }
+
+/// Which place a line such as `CONNECT github.com:443 HTTP/1.1` asks for: the host, and whether it is the usual port.
+priv fn asked_for(target: str) -> (str, bool) {
+    let place = if target.starts_with("http://") { (target["http://".len()..].clone().split("/"))[0].clone() } else { target.clone() }
+    let parts = place.split(":")
+    (std.text.lower(parts[0]), parts.len() == 2 && parts[1] == "443" && !target.starts_with("http://"))
+}
+
+test "only named hosts get through, and only encrypted" {
+    assert asked_for("GitHub.com:443") == ("github.com", true) && asked_for("github.com:22") == ("github.com", false)
+    assert asked_for("http://github.com:443/x") == ("github.com", false) && asked_for("169.254.169.254") == ("169.254.169.254", false)
+    assert may_reach("github.com", "") && !may_reach("evil.example", "") && !may_reach("", "") && !may_reach("x.github.com", "a.example, b.example") && may_reach("b.example", "a.example, b.example")
+}
+
+const NOT_PASSED: Vec<str> = ["host", "x-api-key", "authorization", "connection", "proxy-connection", "keep-alive", "proxy-authorization", ""]
+
+/// The request as the service of a model gets it: with the real key, and without what the helper sent as one. It ends after one answer.
+priv fn with_key(m: Model, host: str, base: str, head: str) -> Option<str> {
+    let lines = head.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 { return .None }
+    let path = words[1][m.begins.len()..].clone()
+    if path.contains("..") || path.contains("%") || !m.may.any({ p => path == p || path.starts_with("$p/") || path.starts_with("$p?") }) { return .None }
+    let out = ["${words[0]} $base$path HTTP/1.1", "host: $host", "${m.header}: ${m.before}${m.key}", "connection: close"].to_vec()
+    for l in lines[1..] {
+        let name = std.text.lower((l.split(":"))[0].trim())
+        if !NOT_PASSED.contains(name) { out.push(l.clone()) }
+    }
+    .Some("${std.text.join(out, "\r\n")}\r\n\r\n")
+}
+
+/// What the helper sent as its key: only a ticket for one job.
+priv fn ticket_in(head: str) -> str {
+    for l in head.split("\r\n") {
+        let name = std.text.lower((l.split(":"))[0].trim())
+        if name == "x-api-key" || name == "authorization" { return l[name.len() + 1..].trim().replace("Bearer ", "") }
+    }
+    ""
+}
+
+test "the key takes the place of the ticket" {
+    let m = Model { begins: "/anthropic", at: "", key: "real", header: "x-api-key", before: "", may: ["/v1/messages"] }
+    let head = "POST /anthropic/v1/messages?beta=true HTTP/1.1\r\nHost: 127.0.0.1:8099\r\nX-Api-Key: ticket\r\nContent-Length: 2"
+    assert ticket_in(head) == "ticket"
+    assert with_key(m, "api.example", "", head) == .Some("POST /v1/messages?beta=true HTTP/1.1\r\nhost: api.example\r\nx-api-key: real\r\nconnection: close\r\nContent-Length: 2\r\n\r\n")
+    for bad in ["/anthropic/v1/organizations", "/anthropic/v1/messages/../keys", "/anthropic/v1/messages/%2e%2e/keys", "/anthropic/v1/messagesx"] { assert with_key(m, "a", "", "GET $bad HTTP/1.1") is .None }
+}
+
+/// The folders between the gate and the runner: tickets that count, and what was refused to whom.
+fn tickets() -> str needs { std.sys.Env } { "${workshop()}/tickets" }
+fn refused() -> str needs { std.sys.Env } { "${workshop()}/refused" }
+
+priv fn answer_at_gate(move from: Way, who: str, r: Rules) needs { Gate } {
+    let heard = std.bytes.Bytes.new()
+    let head = ""
+    let until = std.sys.Clock.now() + HEAD_TIME
+    while head == "" {
+        let (next, got) = hear_from(move from, mut heard)
+        from = move next
+        let text = std.text.from_utf8_lossy(heard.view_of())
+        let end = text.find("\r\n\r\n") ?? 0
+        if end > 0 { head = text[0..end].clone(); break }
+        if got is .End || heard.len() > MOST_HEAD || std.sys.Clock.now() > until || got is .Nothing && !is_ready([from.fd()], false, HEAD_TIME) { from.end(); return }
+    }
+    // The head is plain letters, or the length would be another one. What came behind it goes on as it is.
+    let rest = std.slice.to_vec(heard.view_of()[std.num.min(head.len() + 4, heard.len())..])
+    let words = ((head.split("\r\n"))[0].clone()).split(" ")
+    if words.len() != 3 { refuse(move from, "400 Bad Request", "This is no request."); return }
+    for m in r.models {
+        if words[0] == "CONNECT" || !words[1].starts_with("${m.begins}/") { continue }
+        let ticket = ticket_in(head)
+        if m.key == "" || !is_ticket(ticket) || !(std.sys.Fs.exists("${r.tickets}/$ticket") ?? false) { refuse(move from, "403 Forbidden", "This key does not count here."); return }
+        let safe = m.at.starts_with("https://")
+        let halves = m.at.replace("https://", "").replace("http://", "").split("/")
+        let place = halves[0].split(":")
+        let port = if place.len() > 1 { (std.num.parse_u64(place[1]) ?? 0).to_u16() } else if safe { 443 } else { 80 }
+        let base = if halves.len() > 1 && halves[1] != "" { "/${std.text.join(halves[1..].to_vec(), "/")}" } else { "" }
+        let .Some(asks) = with_key(m, halves[0], base, head) else { refuse(move from, "403 Forbidden", "The studio lets nobody ask for this."); return }
+        let far = reach(place[0], port)
+        if safe && far is .Some(_) { far = match move far { .Some(w) => protect(move w, place[0]), .None => .None } }
+        go_on(move from, move far, std.bytes.of_str(asks), rest)
+        return
+    }
+    let (host, is_usual) = asked_for(words[1])
+    if words[0] != "CONNECT" || !is_usual || !may_reach(host, r.more) {
+        if who != "" && host != "" { note_refused("${r.refused}/$who", host) }
+        refuse(move from, "403 Forbidden", "$host is not among the addresses that may be reached from here.")
+        return
+    }
+    let far = reach(host, 443)
+    if far is .Some(_) {
+        let (next, _) = say_to(move from, "HTTP/1.1 200 Connection established\r\n\r\n")
+        from = move next
+    }
+    go_on(move from, move far, rest, [])
+}
+
+priv fn is_ticket(t: str) -> bool { t.len() == 32 && !t.contains("/") && !t.contains(".") }
+
+priv fn go_on(move from: Way, move far: Option<Way>, first: [u8], then: [u8]) needs { Gate } {
+    let .Some(to) = move far else { refuse(move from, "502 Bad Gateway", "Nobody answers there."); return }
+    for part in [first, then] {
+        if part.len() == 0 { continue }
+        let (next, _) = say_to(move to, part)
+        to = move next
+    }
+    carry(move from, move to)
+}
+
+priv fn refuse(move from: Way, status: str, why: str) needs { Gate } {
+    let (w, _) = say_to(move from, "HTTP/1.1 $status\r\ncontent-type: text/plain\r\ncontent-length: ${why.len() + 1}\r\nconnection: close\r\n\r\n$why\n")
+    w.end()
+}
+
+/// The runner reads this and tells the person.
+priv fn note_refused(file: str, host: str) needs { std.sys.Fs } {
+    let known = std.sys.Fs.read_text(file) ?? ""
+    let name = host[0..host.floor_char_boundary(std.num.min(host.len(), 100))].clone()
+    if known.len() < 4000 && !known.split("\n").contains(name) { std.sys.write_text(file, "$known$name\n") ?? () }
+}
