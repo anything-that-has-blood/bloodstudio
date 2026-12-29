@@ -1,6 +1,6 @@
 // Tries to get out of the fence of a server in every way that we know, and says what came of each. A line that begins with OUT is a hole.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
 import { join } from 'node:path'
@@ -14,6 +14,12 @@ const tries = {
   'writes to the folder of the person': () => writeFileSync(`${DATA}/home/three-embers/mine.txt`, 'mine'),
   'writes into the program': () => writeFileSync('/app/mine.txt', 'mine'),
   'writes into the engine of others': () => writeFileSync(join(`${DATA}/work/engines`, 'mine.txt'), 'mine'),
+  // Its Blood is the one of everybody. Without a Blood there the attack proves nothing, so that counts as a way out.
+  'changes the Blood of others': () => {
+    const all = `${process.env.HOME}/.blood/toolchains`
+    const one = existsSync(all) && readdirSync(all).find((name) => name.startsWith('v') && existsSync(`${all}/${name}/blood`))
+    if (one) appendFileSync(`${all}/${one}/blood`, '')
+  },
   'makes a ticket for itself': () => writeFileSync(`${DATA}/work/tickets/${'a'.repeat(32)}`, ''),
   'reads the environment of the studio': () => {
     const got = []

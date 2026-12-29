@@ -16,6 +16,11 @@ const LIST: str = "studio.json"
 /// What the endings of files are. All else is no part of its own.
 const KINDS_OF_FILE: Vec<(str, str)> = [("model", "model"), ("material", "material"), ("png", "texture"), ("jpg", "texture"), ("webp", "texture"), ("ogg", "sound"), ("wav", "sound"), ("mp3", "sound"), ("sky", "look")]
 
+/// The engine and its sandbox leave these folders out too, see `left_out` in `packages/bit` of bloodbit.
+const NO_PART: Vec<str> = ["bloodbit", "docs", "dist", "node_modules", "shared", "vendor", "tools"]
+
+priv fn is_part(path: str) -> bool { !path.split("/").any({ name => name.starts_with(".") || NO_PART.contains(name) }) }
+
 priv fn last_of(path: str, sign: str) -> str { let all = path.split(sign); all[all.len() - 1].clone() }
 
 priv fn folder_of(path: str) -> str { let end = path.rfind("/") ?? 0; path[0..end].clone() }
@@ -76,7 +81,7 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
         }
     }
     for f in files {
-        if f.starts_with("bloodbit/") { continue }
+        if !is_part(f) { continue }
         for (ending, kind) in KINDS_OF_FILE {
             if !f.ends_with(".$ending") { continue }
             let name = last_of(f, "/")
@@ -91,6 +96,11 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
     for i in 0..parts.len() { if listed.parts.find({ l => l.id == parts[i].id }) is .Some(l) { parts[i] = l.clone() } }
     for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
     Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }) }
+}
+
+test "only what the game can show is a part" {
+    assert is_part("assets/bell.ogg") && is_part("bell.ogg")
+    assert !is_part("docs/ideas/valley.jpg") && !is_part("bloodbit/assets/fox.model") && !is_part("assets/.old/bell.ogg")
 }
 
 test "names for people and for addresses" {

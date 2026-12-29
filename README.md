@@ -23,6 +23,8 @@ bin/bloodstudio local            # then open http://localhost:8090
 
 The first screen lists the games in your home folder and beside the folder in which you started the studio. `LOOK_IN=/one:/another` names other places. A game may be one folder of a larger repository: open that folder, or its address on GitHub.
 
+A game says which version of Blood it needs. The studio loads that version when it is missing, into `~/.blood/toolchains` or, on a server, into its data folder.
+
 The graphics card takes the small pictures of the parts when Chrome can use it, and otherwise the processor. `CARD=off` always uses the processor.
 
 ## Run it on a server

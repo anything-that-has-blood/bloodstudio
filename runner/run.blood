@@ -353,6 +353,7 @@ fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble
     let _ = s.git(["checkout-index", "--all", "--force", "--quiet"])?
     let _ = s.git(["clean", "-ffdq", "-e", ".studio", "-e", "bloodbit"])?
     std.sys.Fs.remove_tree("${s.path}/.studio") ?? ()
+    need_blood(s.user, s.path)?
     s.use_engine(commit, engines)?
 }
 
@@ -379,6 +380,48 @@ fn Slot.patch(s: Slot, patch: str) needs { Tools } fails { Trouble } {
     let got = s.git(["apply", "--whitespace=nowarn", file.clone()])?
     std.sys.Fs.remove(file) ?? ()
     if !got.good { fail Trouble { why: "This change does not fit any more. Ask for it again." } }
+}
+
+// ── Blood ──
+
+/// Gets the Blood that the file `workspace.blood` in `folder` asks for, once for this computer. On a server the runner keeps it for all who work there: one of
+/// them could give the others something else.
+priv fn need_blood(user: str, folder: str) needs { Tools } fails { Trouble } {
+    let version = quoted_after(std.sys.Fs.read_text("$folder/workspace.blood") ?? "", "toolchain: ")
+    if version == "" { return }
+    if !is_version(version) { fail Trouble { why: "The file workspace.blood asks for the Blood \"$version\", which is no version." } }
+    let home = if user == "" { std.sys.Env.var("HOME") ?? "" } else { "${workshop()}/blood" }
+    let kept = "$home/.blood/toolchains"
+    if !(std.sys.Fs.exists("$kept/v$version/blood") ?? false) {
+        let own = run("/", ["blood", "--version"], [("BLOOD_TOOLCHAIN", "local")], 60)?
+        if user == "" && (own.text().split(" ")).contains(version) { return }
+        std.sys.Fs.make_dir_all(kept) catch { _ => fail Trouble { why: "The folder $kept cannot be made." } }
+        let lock = std.sys.Fs.lock_path("$kept/studio.lock") catch { _ => fail Trouble { why: "The folder $kept cannot be used." } }
+        defer std.sys.Fs.Lock.release(move lock)
+        if !(std.sys.Fs.exists("$kept/v$version/blood") ?? false) {
+            let got = run("/", ["blood", "toolchain", "install", version.clone()], [("HOME", home.clone())], 1200)?
+            if !got.good { fail Trouble { why: "This game needs Blood $version, which cannot be loaded: ${last_line("${got.text()}\n${got.err}")}" } }
+        }
+        if user != "" { let _ = run("", ["chmod", "-R", "a+rX", home.clone()], [], 60)? }
+    }
+    if user == "" { return }
+    // The same files under a second name, so that they take no room. Whoever works there can read them and not write them. Blood wants no symbolic links here.
+    let its = "${workshop()}/seats/$user/.blood"
+    if std.sys.Fs.exists("$its/v$version") ?? false { return }
+    if !(std.sys.Fs.exists("$its/ours") ?? false) { clear_folder(its, user) }
+    let got = shell_as("", r#"mkdir -p "$1/toolchains" && touch "$1/ours" && rm -rf "$1/toolchains/$3" && { cp -Rpl "$2/$3" "$1/toolchains/$3" 2>/dev/null || { rm -rf "$1/toolchains/$3"; cp -Rp "$2/$3" "$1/toolchains/$3"; }; } && chmod 755 "$1" "$1/toolchains" && touch "$1/$3""#, [its, kept, "v$version"])?
+    if !got.good { fail Trouble { why: "Blood $version cannot be given to whoever builds this game: ${last_line(got.err)}" } }
+}
+
+/// Three numbers. It becomes a part of an address and of the name of a folder.
+priv fn is_version(text: str) -> bool {
+    let all = text.split(".")
+    all.len() == 3 && all.all({ one => one != "" && one.len() < 6 && std.bytes.of_str(one).all({ b => b >= '0' && b <= '9' }) })
+}
+
+test "only numbers are a version" {
+    assert is_version("0.0.26") && is_version("1.20.3")
+    assert !is_version("0.0") && !is_version("0.0.") && !is_version("0.0.x") && !is_version("../0.0.26") && !is_version("0.0.26 --help")
 }
 
 // ── The engine of a game ──
@@ -431,6 +474,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
     std.sys.Fs.remove("$ready.tar") ?? ()
     std.sys.Fs.remove_tree("$engines/$engine.git") ?? ()
     if !(std.sys.Fs.read_text("$making/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs, so its parts cannot be shown yet." } }
+    need_blood(user, making)?
     let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
     for words in steps {
         let got = run_long(user, making, words, 1200)?

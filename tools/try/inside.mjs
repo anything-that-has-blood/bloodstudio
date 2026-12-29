@@ -1,6 +1,6 @@
 // Row 1.1: a game may lie in a folder of a repository that holds more. Only that folder counts, and nothing beside it changes.
 import assert from 'node:assert/strict'
-import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ENGINE, engines, game, git } from './game.mjs'
 import { folder, shoot, soundFor, start, until, visit, walk } from './kit.mjs'
@@ -16,6 +16,9 @@ const many = () => {
   for (const name of all) renameSync(join(at, name), join(one, name))
   for (const inside of ['three-embers', 'other-game']) cpSync(one, join(at, inside), { recursive: true, filter: (path) => !path.endsWith('.gitmodules') })
   writeFileSync(join(at, 'other-game/bark.ogg'), 'a sound of the other game')
+  // What somebody drew before the game was there is no part of it, and the sandbox does not know it.
+  mkdirSync(join(at, 'three-embers/docs/ideas'), { recursive: true })
+  writeFileSync(join(at, 'three-embers/docs/ideas/a-valley.jpg'), 'a picture of an idea')
   writeFileSync(join(at, 'README.md'), 'Two games.\n')
   writeFileSync(
     join(at, '.gitmodules'),

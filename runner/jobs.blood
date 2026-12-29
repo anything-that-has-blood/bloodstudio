@@ -249,6 +249,7 @@ priv fn new_engine(job: Job, e: EngineIn) -> str needs { Tools } fails { Trouble
         let text = std.sys.Fs.read_text(mine) ?? ""
         let (had, has) = (quoted_after(text, "toolchain: "), quoted_after(its, "toolchain: "))
         if had != "" && has != "" && had != has { std.sys.write_text(mine, text.replace("toolchain: \"$had\"", "toolchain: \"$has\"")) catch { _ => fail Trouble { why: "The file workspace.blood cannot be written." } } }
+        need_blood(slot.user, slot.path)?
         let locked = run_long(slot.user, slot.path, ["sh", "-c", ". bloodbit/tools/env.sh && exec blood pkg lock"], 600)?
         if !locked.good { fail Trouble { why: "The packages of the newer engine cannot be loaded. ${last_line(locked.err)}" } }
         let commit = repo.commit_game(slot.tree()?, head, words)?
