@@ -1,0 +1,10 @@
+/// The tables. A released entry never changes: a new table or column is a new one.
+namespace server
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [sql.Migration { version: 1, name: "projects", up: r#"
+CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folder TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, opened INTEGER NOT NULL);
+CREATE TABLE jobs (id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', input TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', trouble TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, beat INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX jobs_state ON jobs(state, at);
+"# }]
+}

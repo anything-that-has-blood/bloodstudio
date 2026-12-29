@@ -1,0 +1,44 @@
+/// Serves the page, what it asks, and the runner.
+namespace server
+
+const MOST_BODY: u64 = 32_000_000
+
+pub layer App: bl.Web needs { Shop, Presence } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        // The runner asks several times a second. Nobody wants to read that.
+        if req.path.starts_with("/internal/") { return bl.recover(try internal(req)) }
+        if req.path == "/health" { return bl.Resp.text(200, "ok") }
+        if Settings.site().local && !is_from_here(req) { return bl.Resp.text(403, "This studio runs for one person, on their own computer only.") }
+        bl.secure_headers(req) { req => bl.recover(try answer(req)) }
+    }
+}
+
+priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    if req.path.starts_with("/api/") { return api(req)? }
+    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+    site(req)?
+}
+
+/// Listens until the process is told to stop. Gives why it could not, in words for whoever started it.
+pub fn serve(site: Site, address: [u8; 4], port: u16) -> Option<str> needs { std.sys.Host, std.tasks.Tasks } {
+    let held = hold_folder(site.data, "on port $port, process ${std.sys.Process.pid()}", FOLDER_WAIT_S) catch { Unfit { why } => return .Some("$why.") }
+    defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
+    try {
+        listen(site, address, port)?
+        Option<str>.None
+    } catch {
+        Unfit { why } => .Some("$why.")
+        _ => .Some("cannot use the port $port, or the database in ${site.data}.")
+    }
+}
+
+priv fn listen(site: Site, address: [u8; 4], port: u16) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, Unfit } {
+    let topics = http.SseHubConfig { max_topics_per_conn: 4 }
+    let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
+    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/studio.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Pantry.Memory, Presence.Memory } {
+        renew_tables(site.data, migrations())?
+        // A runner that was cut off begins its job again.
+        let _ = sql.exec("UPDATE jobs SET state = 'waiting' WHERE state = 'running'", [])?
+        provide { App } { bl.server.serve_later_on(address, port, limits)? }
+    }
+}

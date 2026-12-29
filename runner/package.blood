@@ -1,0 +1,7 @@
+/// The slow work, apart from the server: helpers, builds, pictures and Git. It takes jobs from the server and does them.
+Package {
+    name: "runner"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

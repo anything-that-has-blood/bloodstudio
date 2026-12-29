@@ -1,0 +1,75 @@
+export type Me = { local: boolean; version: string; contact: string; papers: ('privacy' | 'imprint')[] }
+export type Project = {
+  id: string
+  name: string
+  kind: 'game' | 'video'
+  folder: string
+  created: number
+  opened: number
+}
+/** `runner`: how long ago it asked for work, in milliseconds, or -1. */
+export type State = { runner: number }
+
+export class Refused extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const words: Record<number, string> = {
+  0: 'There is no connection to the studio.',
+  401: 'Log in first.',
+  403: 'You may not do that here.',
+  404: 'This does not exist.',
+  408: 'The studio did not answer in time. Check the connection and try again.',
+  409: 'Something else is going on there. Try again in a moment.',
+  413: 'This is too large.',
+  429: 'That was too often. Wait a moment.',
+}
+
+const said = (status: number, text: string): string => {
+  if (status !== 422) return words[status] ?? 'Something went wrong in the studio. Try again.'
+  const first = (JSON.parse(text) as { fields?: { field: string; message: string }[] }).fields?.[0]
+  return first?.message ?? 'Something in there is not right.'
+}
+
+const PATIENCE = 30_000
+
+/** Asks the server. What comes back is what the server's own types say. */
+export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const stop = AbortSignal.timeout(PATIENCE)
+  let res: Response
+  let text: string
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      signal: stop,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    text = await res.text()
+  } catch {
+    const status = stop.aborted ? 408 : 0
+    throw new Refused(status, words[status] ?? '')
+  }
+  if (!res.ok) throw new Refused(res.status, said(res.status, text))
+  return JSON.parse(text || 'null')
+}
+
+export const get = <T>(path: string) => ask<T>('GET', path)
+export const post = <T = unknown>(path: string, body: unknown = {}) => ask<T>('POST', path, body)
+export const patch = <T = unknown>(path: string, body: unknown) => ask<T>('PATCH', path, body)
+export const remove = <T = unknown>(path: string) => ask<T>('DELETE', path, {})
+
+export const why = (error: unknown): string => (error instanceof Error ? error.message : 'Something went wrong.')
+
+export const ago = (at: number): string => {
+  const minutes = Math.round((Date.now() - at) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h ago`
+  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}

@@ -1,0 +1,82 @@
+import { For, Show } from 'solid-js'
+import type { Me, State } from '../api'
+import { NAME, SOURCE } from '../brand'
+import { load } from '../load'
+import { Shell } from '../Shell'
+import { type Look, look, setLook } from '../ui'
+import { HOME } from './home'
+
+/** After so many milliseconds without a question, the runner is not there. */
+const SILENT = 5000
+const LOOKS: [Look, string][] = [
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+  ['system', 'As the system'],
+]
+
+export function Settings(props: { me: Me }) {
+  const state = load<State>('/state', 2000)
+  const works = () => {
+    const now = state.now()
+    return !state.lost() && now !== undefined && now.runner >= 0 && now.runner < SILENT
+  }
+  return (
+    <Shell title="Settings" menu={HOME}>
+      <div class="settings">
+        <section>
+          <h2>How it looks</h2>
+          <div class="pick">
+            <For each={LOOKS}>
+              {([to, text]) => (
+                <button type="button" aria-pressed={look() === to ? 'true' : 'false'} onClick={() => setLook(to)}>
+                  {text}
+                </button>
+              )}
+            </For>
+          </div>
+        </section>
+        <section>
+          <h2>The runner</h2>
+          <p class="quiet">It builds games, takes pictures and starts helpers.</p>
+          <p class="row" role="status">
+            <Show when={state.now() || state.lost()} fallback={<span class="quiet">Looking</span>}>
+              <i class={works() ? 'dot good' : 'dot warn'} />
+              {works() ? 'It is there and waits for work' : 'It is not there. Start the studio again.'}
+            </Show>
+          </p>
+        </section>
+        <section>
+          <h2>About</h2>
+          <dl class="facts">
+            <dt>Version</dt>
+            <dd>{props.me.version}</dd>
+            <dt>Who can use it</dt>
+            <dd>{props.me.local ? 'You, on this computer' : 'Whoever has a login'}</dd>
+            <dt>Program</dt>
+            <dd>
+              <a href={SOURCE}>The source of {NAME}</a>
+            </dd>
+            <Show when={props.me.contact}>
+              <dt>Questions</dt>
+              <dd>
+                <a href={`mailto:${props.me.contact}`}>{props.me.contact}</a>
+              </dd>
+            </Show>
+            <For each={props.me.papers}>
+              {(paper) => (
+                <>
+                  <dt>{paper === 'privacy' ? 'Your data' : 'Who runs it'}</dt>
+                  <dd>
+                    <a href={`/${paper}`} target="_blank" rel="noreferrer">
+                      {paper === 'privacy' ? 'Privacy' : 'Imprint'}
+                    </a>
+                  </dd>
+                </>
+              )}
+            </For>
+          </dl>
+        </section>
+      </div>
+    </Shell>
+  )
+}

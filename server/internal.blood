@@ -1,0 +1,48 @@
+/// What the runner asks and says. Nobody else is let in.
+namespace server
+
+/// When the runner last asked for work.
+pub service Presence {
+    fn seen() -> i64
+    fn see(at: i64)
+}
+
+pub layer Presence.Memory: Presence {
+    let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
+
+    fn seen() -> i64 { last.with({ mut at => at }) }
+    fn see(at: i64) { last.with({ mut kept => kept = at }) }
+}
+
+/// A job that was not heard of for so long is given out again.
+const SILENCE_MS: i64 = 60_000
+
+@derive(std.Json) priv struct Claim { kinds: Vec<str> }
+@derive(std.Json, sql.Row) priv struct Job { id: str, project: str, kind: str, input: str }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
+
+priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    if req.method != "POST" { fail .MethodNotAllowed("POST") }
+    if !std.crypto.ct_eq(req.header("x-runner-key") ?? "", Settings.site().runner_key) { fail .NotFound }
+    match req.path {
+        "/internal/claim" => claim(req.json<Claim>()?)?
+        "/internal/done" => done(req.json<Done>()?)?
+        _ => fail .NotFound
+    }
+}
+
+priv fn claim(c: Claim) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    let now = now_ms()
+    Presence.see(now)
+    let _ = run("UPDATE jobs SET state = 'waiting' WHERE state = 'running' AND beat < ?", [sql.int(now - SILENCE_MS)])?
+    let kinds = c.kinds.map({ k => sql.text(k) })
+    let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
+    let .Some(job) = maybe<Job>("SELECT id, project, kind, input FROM jobs WHERE state = 'waiting' AND kind IN ($marks) ORDER BY at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now), sql.text(job.id)])?
+    bl.Resp.json(200, job)
+}
+
+priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ? AND state = 'running'", [sql.text(d.answer), sql.text(d.trouble), sql.text(d.job)])?
+    bl.Resp.empty(204)
+}

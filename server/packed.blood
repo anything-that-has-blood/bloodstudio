@@ -1,0 +1,128 @@
+/// Files of the page in few bytes: compressed once and kept.
+namespace server
+
+/// Files below this do not get smaller by much.
+const WORTH: u64 = 1000
+/// More files than the page has. Beyond it something is wrong, and it starts anew.
+const MOST_KEPT: u64 = 4000
+/// A gzip member begins with these bytes: no name, no time.
+const GZIP_HEAD: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]
+
+/// What is known of a file as long as it stays as it was. `br` is what `tools/pack.mjs` put beside it. `gz` is empty for what is compressed already, as pictures are.
+priv struct KeptFile { len: u64, at: std.time.Timestamp, tag: str, kind: str, gz: Vec<u8>, br: Vec<u8> }
+
+pub service Pantry {
+    fn find(path: str) -> Option<KeptFile> from {}
+    fn keep(path: str, file: KeptFile)
+}
+
+pub layer Pantry.Memory: Pantry {
+    let all: std.sync.Mutex<Map<str, KeptFile>> = std.sync.Mutex.new(Map.new<str, KeptFile>())
+
+    fn find(path: str) -> Option<KeptFile> { all.with({ mut m => m.get_cloned(path) }) }
+    fn keep(path: str, file: KeptFile) {
+        all.with({ mut m =>
+            if m.len() >= MOST_KEPT { m.clear() }
+            m.insert(path.clone(), file.clone())
+        })
+    }
+}
+
+pub fn takes_gzip(req: bl.Req) -> bool { takes(req, "gzip") }
+
+/// Whether the browser takes this way to compress.
+priv fn takes(req: bl.Req, way: str) -> bool {
+    for one in (req.header("accept-encoding") ?? "").split(",") {
+        let parts = one.split(";")
+        if parts[0].trim().lower() != way { continue }
+        return parts.len() < 2 || (std.num.parse_f64(parts[1].trim().replace("q=", "")) ?? 1.0) > 0.0
+    }
+    false
+}
+
+/// What is known of a file of the page. It is read and compressed the first time only.
+priv fn known(root: str, path: str) -> KeptFile needs { Pantry, std.sys.Fs } fails { bl.Fail } {
+    let full = "$root/$path"
+    let now = std.sys.Fs.stat(full) catch { _ => fail .NotFound }
+    if Pantry.find(full) is .Some(k) { if k.len == now.len && k.at == now.modified { return k } }
+    // This also refuses what is not a file of the page, so nothing of that kind is ever kept.
+    let whole = bl.serve_file(root, path, bl.Req.get("/"))?
+    let kind = whole.header("content-type") ?? ""
+    let gz: Vec<u8> = []
+    if now.len >= WORTH && is_text(kind) { gz = std.compress.gzip.compress_level(if whole.body != "" { std.bytes.of_str(whole.body) } else { whole.data }, 9) }
+    let br: Vec<u8> = if gz.len() > 0 { std.sys.Fs.read("$full.br") ?? [] } else { [] }
+    let k = KeptFile { len: now.len, at: now.modified, tag: whole.header("etag") ?? "", kind, gz, br }
+    Pantry.keep(full, k)
+    k
+}
+
+/// The address of a file with its version in it. A browser may keep what it gets there: see `is_version`.
+pub fn versioned(root: str, path: str) -> str needs { Pantry, std.sys.Fs } {
+    match (try known(root, path)) { .Ok(k) => "/$path?v=${k.tag.replace("\"", "")}", .Err(_) => "/$path" }
+}
+
+/// Whether the address names the version that the file has now.
+pub fn is_version(root: str, req: bl.Req) -> bool needs { Pantry, std.sys.Fs } {
+    let v = req.query("v") ?? return false
+    match (try known(root, req.path[1..])) { .Ok(k) => k.tag == "\"$v\"", .Err(_) => false }
+}
+
+/// A file of the page, as `bl.serve_file` gives it, compressed for who takes that.
+pub fn page_file(root: str, path: str, req: bl.Req) -> bl.Resp needs { Pantry, std.sys.Fs } fails { bl.Fail } {
+    if path.ends_with("/") || path == "" || req.header("range").is_some() { return bl.serve_file(root, path, req)? }
+    let kept = known(root, path)?
+    let way = if kept.br.len() > 0 && takes(req, "br") { "br" } else if kept.gz.len() > 0 && takes_gzip(req) { "gzip" } else { "" }
+    // The forms are not the same bytes, so they have a tag each.
+    let tag = if way != "" { "${without_end(kept.tag, "\"")}-$way\"" } else { kept.tag.clone() }
+    let resp = if knows(req, tag) { bl.Resp.empty(304).with_header("content-type", kept.kind) } else if way != "" { bl.Resp.bytes(200, if way == "br" { kept.br.clone() } else { kept.gz.clone() }, kept.kind).with_header("content-encoding", way) } else { bl.serve_file(root, path, req)? }
+    if kept.gz.len() > 0 { resp = resp.with_header("vary", "accept-encoding") }
+    if way != "" || resp.status == 304 { resp.with_header("etag", tag) } else { resp }
+}
+
+priv fn is_text(kind: str) -> bool {
+    kind.starts_with("text/") || kind.starts_with("application/json") || kind.starts_with("application/wasm") || kind.starts_with("application/manifest") || kind.starts_with("image/svg")
+}
+
+/// Whether the browser has this form of the file already. What lies between may have marked the tag as weak.
+priv fn knows(req: bl.Req, tag: str) -> bool {
+    for one in (req.header("if-none-match") ?? "").split(",") {
+        let it = one.trim()
+        if it == tag || it == "W/$tag" { return true }
+    }
+    false
+}
+
+test "who takes gzip says so" {
+    for how in ["gzip, deflate, br", "br;q=1.0, GZIP;q=0.8"] { assert takes_gzip(bl.Req.get("/").with_header("accept-encoding", how)) }
+    for how in ["", "br", "gzip;q=0, br"] { assert !takes_gzip(bl.Req.get("/").with_header("accept-encoding", how)) }
+    assert !takes_gzip(bl.Req.get("/"))
+}
+
+test "a file of the page is compressed for who takes it, and known again" {
+    provide { std.sys.MemFs, Pantry.Memory } {
+        std.sys.Fs.make_dir_all("page")?
+        std.sys.Fs.write("page/a.js", std.slice.to_vec(std.bytes.of_str("let a = 1\n".repeat(500))))?
+        std.sys.Fs.write("page/b.png", [1u8, 2, 3])?
+        std.sys.Fs.write("secret", [7u8])?
+        let req = bl.Req.get("/a.js").with_header("accept-encoding", "gzip")
+        let small = page_file("page", "a.js", req)?
+        assert small.header("content-encoding") == .Some("gzip") && small.header("vary") == .Some("accept-encoding")
+        assert std.text.from_utf8_lossy(std.compress.gzip.decompress(small.data, 1_000_000)?) == "let a = 1\n".repeat(500)
+        let tag = small.header("etag") ?? ""
+        let at = versioned("page", "a.js")
+        assert at.starts_with("/a.js?v=") && is_version("page", bl.Req.get(at)) && !is_version("page", bl.Req.get("/a.js?v=old")) && !is_version("page", bl.Req.get("/a.js"))
+        assert page_file("page", "a.js", req.clone().with_header("if-none-match", "W/$tag"))?.status == 304
+        // The form that is not compressed has another tag.
+        let plain = page_file("page", "a.js", bl.Req.get("/a.js").with_header("if-none-match", tag))?
+        assert plain.status == 200 && plain.header("content-encoding").is_none() && plain.body == "let a = 1\n".repeat(500)
+        assert page_file("page", "b.png", bl.Req.get("/b.png").with_header("accept-encoding", "gzip"))?.header("content-encoding").is_none()
+        assert (try page_file("page", "../secret", req)) is .Err(_)
+        std.sys.Fs.write("page/c.js", std.slice.to_vec(std.bytes.of_str("let c = 1\n".repeat(500))))?
+        std.sys.Fs.write("page/c.js.br", [9u8, 9])?
+        let best = page_file("page", "c.js", bl.Req.get("/c.js").with_header("accept-encoding", "gzip, br"))?
+        assert best.header("content-encoding") == .Some("br") && best.data == [9u8, 9]
+        assert page_file("page", "c.js", req)?.header("content-encoding") == .Some("gzip")
+        std.sys.Fs.write("page/a.js", std.slice.to_vec(std.bytes.of_str("let b = 2\n".repeat(600))))?
+        assert page_file("page", "a.js", req.with_header("if-none-match", tag))?.status == 200
+    }
+}

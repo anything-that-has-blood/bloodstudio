@@ -1,0 +1,120 @@
+/// Starts the parts of the studio, each as a process of its own, looks after them, and stops them.
+namespace cli
+
+/// Runs a part that `look_after` keeps running. What it reads from comes from this program and says nothing. It ends when this program
+/// does, also when somebody kills it, and then the shell in the back stops the one it started: otherwise a server would stay and keep the
+/// port and the folder. Without such a pipe it would stop at once.
+const WHILE_WE_RUN: str = r#"ulimit -s 65520 2>/dev/null; exec 3<&0 </dev/null; (read -r _ <&3; kill -TERM $$ 2>/dev/null) >/dev/null 2>&1 & exec "$0" "$@" 3<&-"#
+/// How often it looks after them, how long one that ended stays away, and how long they may take to stop.
+const LOOK_MS: u64 = 250
+const PAUSE_MS: u64 = 2000
+const STOP_MS: u64 = 5000
+
+/// Why something did not work, in words for whoever typed the command.
+pub struct Trouble { pub why: str }
+
+priv struct Helper {
+    command: std.sys.Command
+    child: Option<std.sys.IoChild>
+    /// When it may start again.
+    since: u64
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// `env` is added to what this program has.
+priv fn helper(program: str, args: Vec<str>, env: Vec<(str, str)>) -> Helper needs { std.sys.Env } {
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", WHILE_WE_RUN.clone(), program.clone()]
+    for a in args { command.args.push(a.clone()) }
+    let all = ["$k=$v" for (k, v) in std.sys.Env.vars() if !env.any({ e => e.0 == k })]
+    for (k, v) in env { all.push("$k=$v") }
+    command.env = .Some(all)
+    command.stdout = .Inherit
+    command.stderr = .Inherit
+    Helper { command, child: .None, since: 0 }
+}
+
+/// Keeps the programs running until somebody stops them. The first one is the server: when it ends, all end.
+priv fn supervise(move helpers: Vec<Helper>) needs { std.sys.Host } fails { Trouble } {
+    let result = try look_after(mut helpers)
+    for h in move helpers {
+        let Helper { child, .. } = move h
+        if move child is .Some(c) { std.sys.IoChild.abort(move c) }
+    }
+    match result {
+        .Ok(true) => {}
+        .Ok(false) => fail Trouble { why: "The server ended." }
+        .Err(_) => fail Trouble { why: "The programs could not be looked after." }
+    }
+}
+
+/// Keeps the helpers running. Gives whether somebody wanted them to stop.
+priv fn look_after(mut helpers: Vec<Helper>) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
+    let stopping: Option<u64> = .None
+    let wanted = false
+    loop {
+        for i in 0..helpers.len() {
+            if stopping is .Some(_) || helpers[i].child is .Some(_) || helpers[i].since > now_ms() { continue }
+            // A group of its own, so that Ctrl-C reaches only this program, which then stops the others.
+            let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: helpers[i].command.stdout.clone(), stderr: helpers[i].command.stderr.clone(), own_group: true, reset_sigpipe: true }
+            let child = std.sys.spawn_io(helpers[i].command, options)?
+            fill(mut helpers[i], move child)
+        }
+        let signal = std.sys.Signals.wait(signals, .Some(LOOK_MS * 1_000_000)) ?? .None
+        for i in 0..helpers.len() {
+            if !has_ended(mut helpers[i]) { continue }
+            helpers[i].since = now_ms() + PAUSE_MS
+            if i == 0 && stopping is .None {
+                stopping = .Some(now_ms())
+                tell(helpers, 15)
+            }
+        }
+        if signal is .Some(_) {
+            // The second time it does not wait.
+            tell(helpers, if stopping is .Some(_) { 9 } else { 15 })
+            wanted = true
+            stopping = .Some(stopping ?? now_ms())
+        }
+        if stopping is .Some(at) { if is_idle(helpers) || now_ms() > at + STOP_MS { return wanted } }
+    }
+}
+
+priv fn has_ended(mut h: Helper) -> bool needs { std.sys.Process } {
+    let held: Option<std.sys.IoChild> = std.mem.replace(mut h.child, .None)
+    let .Some(child) = move held else { return false }
+    let exit: Option<std.sys.Exit> = std.sys.IoChild.try_wait(mut child) ?? .Some(.Unknown)
+    if exit is .None {
+        fill(mut h, move child)
+        return false
+    }
+    std.sys.IoChild.abort(move child)
+    true
+}
+
+priv fn fill(mut h: Helper, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old: Option<std.sys.IoChild> = std.mem.replace(mut h.child, .Some(move child))
+    if move old is .Some(o) { std.sys.IoChild.abort(move o) }
+}
+
+priv fn tell(helpers: Vec<Helper>, signal: i32) needs { std.sys.Process } {
+    for h in helpers { if h.child is .Some(c) { std.sys.Process.kill(std.sys.IoChild.pid(c).to_u64(), signal) ?? () } }
+}
+
+priv fn is_idle(helpers: Vec<Helper>) -> bool {
+    for h in helpers { if h.child is .Some(_) { return false } }
+    true
+}
+
+priv fn is_taken(port: u16) -> bool needs { std.sys.Net } {
+    let target = std.sys.SocketAddr.parse("127.0.0.1:$port") ?? return false
+    let conn = std.sys.Net.connect(target, .None) ?? return false
+    std.sys.Net.close_quiet(move conn)
+    true
+}
+
+test "the shell in the back names the program that it stops" { assert WHILE_WE_RUN.contains(r#"kill -TERM $$ "#) && WHILE_WE_RUN.contains(r#"exec "$0" "$@""#) }

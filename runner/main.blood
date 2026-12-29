@@ -1,0 +1,68 @@
+/// Takes jobs from the server and does them, one at a time. Start several to do several.
+///
+/// It asks the server and never the other way round, so it can also run on another computer. The environment has SERVER and RUNNER_KEY.
+namespace runner
+
+/// Why a job did not work, in words for the person who waits for it.
+pub struct Trouble { pub why: str }
+
+@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub input: str }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
+
+/// The way back to the server.
+pub service Home {
+    /// Posts JSON, and gives the answer with its status. A status of 0 means that there was none.
+    fn post(path: str, body: str) -> (u16, str) from {}
+}
+
+pub layer Home.At(move address: str, move key: str): Home needs { http.Client } {
+    fn post(path: str, body: str) -> (u16, str) {
+        try {
+            let req = http.ClientRequest.post("$address$path").with_json_body(body).with_max_response_bytes(64_000_000).with_header("x-runner-key", key)?
+            let r = http.Client.execute(req)?
+            (r.status, r.text()?)
+        } catch { _ => (0, "") }
+    }
+}
+
+pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+
+const KINDS: str = "[\"none\"]"
+
+/// Works until the process ends.
+pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
+    provide { http.DnsLookup } {
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+            provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "") } { ask_for_work() }
+        }
+    }
+}
+
+priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+priv fn ask_for_work() needs { Tools } {
+    while true {
+        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$KINDS}")
+        if status != 200 {
+            // The server may just start.
+            wait(if status == 204 { 250 } else { 1000 })
+            continue
+        }
+        let job = std.json.decode<Job>(body) ?? continue
+        let done = match (try do_job(job)) {
+            .Ok(answer) => Done { job: job.id.clone(), answer }
+            .Err(e) => Done { job: job.id.clone(), trouble: e.why.clone() }
+        }
+        for _ in 0..5 {
+            if Home.post("/internal/done", std.json.encode(done)).0 != 0 { break }
+            wait(1000)
+        }
+    }
+}
+
+priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
+    match job.kind {
+        "none" => ""
+        _ => fail Trouble { why: "This runner does not know how to do that. Bring it to the version of the studio." }
+    }
+}

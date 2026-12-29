@@ -1,0 +1,113 @@
+/// The folder with the data: only one server works in it, its database is copied before the tables change, and an older
+/// program leaves alone what a newer one has changed.
+namespace server
+
+/// How long a server waits for the one before it to end, such as after a restart.
+const FOLDER_WAIT_S: i64 = 5
+/// How many copies of the database are kept.
+const MOST_BACKUPS: u64 = 3
+const BACKUP_NAME: str = "studio-"
+
+/// Why the server cannot work with its data.
+priv struct Unfit { why: str }
+
+/// Takes the folder for this server until it ends, and writes down who has it. Nothing is held where the file system has no locks.
+priv fn hold_folder(data: str, owner: str, wait_s: i64) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Unfit } {
+    std.sys.Fs.make_dir_all(data) catch { _ => fail Unfit { why: "the folder $data cannot be made" } }
+    match (try std.sys.Fs.lock_path_within("$data/studio.db", std.time.seconds(wait_s))) {
+        .Ok(lock) => {
+            std.sys.Fs.write("$data/owner", std.slice.to_vec(std.bytes.of_str(owner))) ?? ()
+            .Some(move lock)
+        }
+        .Err(e) => {
+            if e.kind == .TimedOut {
+                let who = (std.sys.Fs.read_text("$data/owner") ?? "").trim().clone()
+                fail Unfit { why: "another server${if who == "" { "" } else { ", $who," }} works in the folder $data. Stop it first, or give this one another folder with DATA" }
+            }
+            if e.kind == .Denied || e.kind == .NotPermitted { fail Unfit { why: "cannot write to the folder $data" } }
+            std.sys.Stdio.eprintln("server: the folder $data cannot be locked, so make sure that no second server uses it")
+            .None
+        }
+    }
+}
+
+/// The version of the tables in the database. 0: it has none yet.
+priv fn tables_version() -> i64 needs { sql.Db } fails { sql.Error } {
+    if sql.scalar<i64>("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'", [])? == 0 { return 0 }
+    sql.scalar<i64>("SELECT coalesce(max(version), 0) FROM schema_migrations", [])?
+}
+
+/// Brings the tables to the version of this program, and copies a database that already has data first.
+priv fn renew_tables(data: str, all: Vec<sql.Migration>) needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, Unfit } {
+    let now = tables_version()?
+    let newest = all[all.len() - 1].version
+    if now > newest { fail Unfit { why: "a newer studio has changed the data in $data: its tables have version $now, and this program knows $newest. Install the newer one again, or go back to a copy in $data/backups" } }
+    if now > 0 && now < newest {
+        sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+        back_up(data, now) catch { _ => fail Unfit { why: "the database could not be copied to $data/backups before its update. Look whether there is room" } }
+    }
+    let _ = sql.migrate(all)?
+}
+
+priv fn back_up(data: str, version: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "$data/backups"
+    std.sys.Fs.make_dir_all(folder)?
+    // It gets its name only when it is whole.
+    let _ = std.sys.Fs.copy_file("$data/studio.db", "$folder/new")?
+    std.sys.Fs.rename("$folder/new", "$folder/$BACKUP_NAME$version.db")?
+    let kept: Vec<i64> = []
+    for e in std.sys.Fs.list(folder)? { if version_of_backup(e.name) is .Some(v) { kept.push(v) } }
+    kept.sort()
+    for i in 0..kept.len() { if i + MOST_BACKUPS < kept.len() { std.sys.Fs.remove("$folder/$BACKUP_NAME${kept[i]}.db")? } }
+}
+
+priv fn version_of_backup(name: str) -> Option<i64> {
+    if !name.starts_with(BACKUP_NAME) || !name.ends_with(".db") { return .None }
+    (try std.num.parse_i64(name[BACKUP_NAME.len()..name.len() - ".db".len()])).ok()
+}
+
+/// Takes the folder and gives it back at once, or says why not.
+priv fn refusal(data: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let held = hold_folder(data, "on 127.0.0.1:9000", 0) catch { Unfit { why } => return why }
+    if move held is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    ""
+}
+
+test "only one server works in a folder, and the next one is told who has it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("folder")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let data = "${t.path()}/data"
+        let first = hold_folder(data, "on 127.0.0.1:8080", 0)?
+        let why = refusal(data)
+        if move first is .Some(l) { std.sys.Fs.Lock.release(move l) }
+        assert why.contains("on 127.0.0.1:8080")
+        assert refusal(data) == ""
+    }
+}
+
+test "the database is copied before its tables change, and an older program leaves it alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("folder")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let data = t.path()
+        let all = [sql.Migration { version: n, name: "step$n", up: if n == 1 { "CREATE TABLE boats (name TEXT NOT NULL)" } else { "CREATE TABLE t$n (id TEXT)" } } for n in [1i64, 2, 3, 4, 5, 6]]
+        provide { sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } {
+            renew_tables(data, all.slice(0, 2))?
+            assert !std.sys.Fs.exists("$data/backups")?
+            let _ = sql.exec("INSERT INTO boats (name) VALUES ('Ferry')", [])?
+            for n in 3..=6 { renew_tables(data, all.slice(0, n))? }
+            assert tables_version()? == 6
+            let names = std.sys.Fs.list("$data/backups")?.map { e => e.name.clone() }
+            names.sort()
+            assert names == ["studio-3.db", "studio-4.db", "studio-5.db"]
+            let refused = try { renew_tables(data, all.slice(0, 5))?; false } catch { Unfit { .. } => true, _ => false }
+            assert refused
+            assert tables_version()? == 6
+        }
+        provide { sql.sqlite.Open("$data/backups/studio-3.db", sql.sqlite.OpenOptions {}) } {
+            assert tables_version()? == 3
+            assert sql.scalar<str>("SELECT name FROM boats", [])? == "Ferry"
+        }
+    }
+}

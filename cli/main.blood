@@ -1,0 +1,130 @@
+/// The one program: `bloodstudio local` for one person on this computer.
+namespace cli
+
+const VERSION: str = "0.1.0"
+const PORT: str = "8090"
+
+const HELP: str = r#"Make games and videos together with AI helpers, and see what they do.
+
+  bloodstudio local [--port 8090] [--data FOLDER] [--host NAME]
+        Runs the studio for you alone on this computer, without a login.
+        --host lets in what `tailscale serve` forwards for that name.
+  bloodstudio version
+
+Settings come from the environment: NAME, CONTACT, BRAND, ORIGIN, DATA, PORT."#
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        match (try command(std.os.args())) {
+            .Ok(status) => status
+            .Err(e) => {
+                std.sys.Stdio.eprintln(e.why)
+                1
+            }
+        }
+    }
+}
+
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let rest = if args.len() > 0 { args.slice(1, args.len()) } else { [] }
+    match args.get_cloned(0) ?? "help" {
+        "local" => run_local(flags_of(rest, ["port", "data", "host"])?)?
+        "server" => return run_server()
+        "runner" => runner.work()
+        "version" | "--version" => say(VERSION)
+        "help" | "--help" | "-h" => say(HELP)
+        other => fail Trouble { why: "There is no command \"$other\".\n\n$HELP" }
+    }
+    0
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+/// `--port 9000` and `--port=9000`. A name that is not known is refused, because a mistyped one would be ignored in silence.
+priv fn flags_of(args: Vec<str>, known: Vec<str>) -> Map<str, str> fails { Trouble } {
+    let out: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while i < args.len() {
+        if !args[i].starts_with("--") { fail Trouble { why: "\"${args[i]}\" is not known here. See: bloodstudio help" } }
+        let halves = args[i][2..].clone().split("=")
+        let name = halves[0].clone()
+        if !known.contains(name) { fail Trouble { why: "There is no --$name. See: bloodstudio help" } }
+        let value = if halves.len() > 1 { args[i][name.len() + 3..].clone() } else {
+            i += 1
+            args.get_cloned(i) ?? fail Trouble { why: "--$name needs a value." }
+        }
+        out.insert(name, value)
+        i += 1
+    }
+    out
+}
+
+/// A setting: the flag, then the environment, then what is usual.
+priv fn setting(flags: Map<str, str>, flag: str, name: str, usual: str) -> str needs { std.sys.Env } { flags.get_cloned(flag) ?? std.sys.Env.var_non_empty(name) ?? usual.clone() }
+
+priv fn port_of(text: str) -> u16 fails { Trouble } {
+    let port = std.num.parse_u64(text) ?? 0
+    if port == 0 || port > 65_535 { fail Trouble { why: "A port is a number from 1 to 65535, such as --port $PORT." } }
+    port.to_u16()
+}
+
+/// The built page, beside this program or where tools/build.sh puts it.
+priv fn page_folder(program: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+    let folder = program[0..program.rfind("/") ?? 0].clone()
+    for page in [std.sys.Env.var("PAGE") ?? "", "$folder/page", "$folder/../web/dist"] { if page != "" && is_there("$page/index.html") { return page.clone() } }
+    fail Trouble { why: "The page is missing. Run sh tools/build.sh first." }
+}
+
+priv fn run_local(flags: Map<str, str>) needs { std.sys.Host } fails { Trouble } {
+    let port = port_of(setting(flags, "port", "PORT", PORT))?
+    if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one, such as --port ${if port < 60_000 { port + 10 } else { port - 10 }}." } }
+    let home = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"
+    let data = setting(flags, "data", "DATA", "$home/bloodstudio")
+    let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
+    let page = page_folder(program)?
+    let host = flags.get_cloned("host") ?? ""
+    make_private(data) catch { _ => fail Trouble { why: "The folder $data cannot be made." } }
+    let key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
+    let near = "http://localhost:$port"
+    let env: Vec<(str, str)> = [("LOCAL", "1"), ("PORT", "$port"), ("DATA", data.clone()), ("PAGE", page), ("RUNNER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("ORIGIN", if host == "" { near.clone() } else { "https://$host" }), ("LOCAL_HOST", host)]
+    let helpers: Vec<Helper> = Vec.new_linear()
+    helpers.push_linear(helper(program, ["server"], env))
+    helpers.push_linear(helper(program, ["runner"], env))
+    say("Open $near\nYour projects are in $data. Ctrl-C stops it.")
+    supervise(move helpers)?
+}
+
+/// A folder that nobody else on this computer can look into. One that is there keeps its rights.
+priv fn make_private(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(folder)? { return }
+    let cut = folder.rfind("/") ?? 0
+    if cut > 0 { std.sys.Fs.make_dir_all(folder[0..cut].clone())? }
+    std.sys.Fs.create_dir_mode(folder, 0o700)?
+}
+
+priv fn env(name: str, usual: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? usual.clone() }
+
+/// Only the program itself starts this one, with its settings in the environment.
+priv fn run_server() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let port = std.num.parse_u64(env("PORT", PORT)) ?? 0
+    let site = server.Site {
+        origin: env("ORIGIN", "http://localhost:$port"), runner_key: env("RUNNER_KEY", ""), version: VERSION, local: env("LOCAL", "") == "1", local_host: env("LOCAL_HOST", "")
+        data: env("DATA", "data"), page: env("PAGE", "web/dist"), name: env("NAME", "bloodstudio"), brand: env("BRAND", ""), contact: env("CONTACT", "")
+    }
+    if site.runner_key.len() < 32 || port == 0 || port > 65_535 {
+        std.sys.Stdio.eprintln("This part of the studio is not started by hand. See: bloodstudio help")
+        return 2
+    }
+    if server.serve(site, [127, 0, 0, 1], port.to_u16()) is .Some(why) {
+        std.sys.Stdio.eprintln("server: $why")
+        return 1
+    }
+    0
+}
+
+test "flags are read in both ways, and an unknown one is refused" {
+    let f = flags_of(["--port", "9000", "--data=/a=b"], ["port", "data"])?
+    assert f.get_cloned("port") == .Some("9000") && f.get_cloned("data") == .Some("/a=b")
+    for bad in ["--prot 1", "port", "--port"] { assert (try flags_of(bad.split(" "), ["port", "data"])) is .Err(_) }
+    for bad in ["0", "65536", "x", "-1", ""] { assert (try port_of(bad)) is .Err(_) }
+}

@@ -1,0 +1,73 @@
+/// What everything else here stands on: settings, time, chance, and the database with failures that a visitor may see.
+namespace server
+
+pub struct Site {
+    /// Where people reach the studio, such as https://studio.example.com, without a slash at the end.
+    pub origin: str
+    /// What the runner shows to be let in.
+    pub runner_key: str
+    pub version: str = ""
+    /// Whether it runs for the one person at this computer: nobody logs in, and only this computer is let in. See local.blood.
+    pub local: bool = false
+    /// Another name for this computer that local mode lets in, such as the one that `tailscale serve` forwards. Empty: none.
+    pub local_host: str = ""
+    /// The folder with the database.
+    pub data: str = "data"
+    /// The folder with the built page.
+    pub page: str = "web/dist"
+    /// What the studio is called, for people and helpers.
+    pub name: str = "bloodstudio"
+    /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours, and whose `privacy.html` and `imprint.html` are at /privacy and /imprint. Empty: none.
+    pub brand: str = ""
+    /// An address where people reach whoever runs the studio. Empty: the page shows none.
+    pub contact: str = ""
+}
+
+pub service Settings { fn site() -> Site from {} }
+
+pub layer Settings.Of(move site: Site): Settings { fn site() -> Site { site.clone() } }
+
+/// What handlers may use.
+pub bundle Shop = { sql.Db, bl.Log, Settings, Pantry, bl.ratelimit.Counter, bl.Later, bl.Live, std.sys.Clock, std.sys.Random, std.sys.Fs }
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Lower-case letters and digits, made of chance: 60 bits for 12 of them.
+priv fn new_id(len: u64) -> str needs { std.sys.Random } fails { bl.Fail } {
+    let bytes = std.sys.Random.bytes(len) ?? fail .Internal
+    let letters: [u8] = "abcdefghijkmnpqrstuvwxyz23456789"
+    let out: str = ""
+    for b in bytes { std.text.push_byte(mut out, letters[(b % 32).to_u64()]) }
+    out
+}
+
+// ── The database ──
+
+priv fn db_fail(e: sql.Error) -> bl.Fail {
+    match e {
+        .NotFound => .NotFound
+        .UniqueViolation | .ForeignKeyViolation => .Conflict
+        .Busy | .Timeout | .Connection => .ServiceUnavailable
+        _ => .Internal
+    }
+}
+
+priv fn rows<T: sql.Row>(text: str, values: [sql.Val]) -> Vec<T> needs { sql.Db } fails { bl.Fail } { sql.query_as<T>(text, values) catch { e => fail db_fail(e) } }
+
+priv fn row<T: sql.Row>(text: str, values: [sql.Val]) -> T needs { sql.Db } fails { bl.Fail } { sql.query_one<T>(text, values) catch { e => fail db_fail(e) } }
+
+priv fn maybe<T: sql.Row>(text: str, values: [sql.Val]) -> Option<T> needs { sql.Db } fails { bl.Fail } { sql.query_opt<T>(text, values) catch { e => fail db_fail(e) } }
+
+priv fn run(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.exec(text, values) catch { e => fail db_fail(e) } }
+
+/// A name in one line, neither empty nor too long.
+priv fn tidy(name: str, other: str) -> str {
+    let one = name.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim().clone()
+    let end = one.floor_char_boundary(std.num.min(one.len(), 100))
+    if one == "" { other.clone() } else { one[0..end].clone() }
+}
+
+priv fn without_end(text: str, end: str) -> str { if text.ends_with(end) { text[0..text.len() - end.len()].clone() } else { text.clone() } }
+
+/// Text for HTML, also between quotes.
+priv fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }

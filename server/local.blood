@@ -1,0 +1,33 @@
+/// The mode for one person on their own computer. Nobody logs in, not even helpers, so everything rests on who can reach the server.
+/// It listens on 127.0.0.1 only, and `is_from_here` refuses what other websites make a browser send. With a HOST it also takes what a
+/// private proxy such as `tailscale serve` forwards for that name. Whoever reaches that is the user.
+namespace server
+
+/// Whether a name such as `localhost:8090` means this computer. An address that somebody else's domain points here is not one.
+priv fn is_this_computer(host: str) -> bool { match name_of(host) { "localhost" | "127.0.0.1" | "[::1]" => true, _ => false } }
+
+/// A host without its port, in lower case.
+priv fn name_of(host: str) -> str { std.text.lower(if host.starts_with("[") { "${host.split("]")[0]}]" } else { host.split(":")[0].clone() }) }
+
+/// Whether a request was meant for this computer, and comes from a program on it or from our own page.
+priv fn is_from_here(req: bl.Req) -> bool needs { Settings } {
+    let host = req.header("host") ?? ""
+    let own = Settings.site().local_host
+    let is_named = own != "" && name_of(host) == name_of(own)
+    if !is_named && !is_this_computer(host) { return false }
+    // Tailscale marks what comes from the open internet.
+    if req.header("tailscale-funnel-request").is_some() { return false }
+    if (req.method == "GET" || req.method == "HEAD") && req.path != "/mcp" { return true }
+    let .Some(origin) = req.header("origin") else { return true }
+    origin == "${if is_named { "https" } else { "http" }}://$host" || origin == Settings.site().origin
+}
+
+test "only this computer is let in, and no other website" {
+    provide { Settings.Of(Site { origin: "http://localhost:8090", runner_key: "", local: true, local_host: "yard.net.ts.net" }) } {
+        for (host, origin, is_in) in [("localhost:8090", "http://localhost:8090", true), ("yard.net.ts.net", "https://yard.net.ts.net", true), ("localhost:8090", "https://evil.test", false), ("evil.test", "http://evil.test", false)] {
+            assert is_from_here(bl.Req.post("/api/projects", "").with_header("host", host).with_header("origin", origin)) == is_in
+        }
+        assert !is_from_here(bl.Req.get("/").with_header("host", "evil.test"))
+        assert !is_from_here(bl.Req.get("/").with_header("host", "yard.net.ts.net").with_header("tailscale-funnel-request", "1"))
+    }
+}

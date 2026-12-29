@@ -1,0 +1,46 @@
+/// The page and its files. What is not a file is one of its views, which it finds by itself.
+namespace server
+
+const POLICY: str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+/// The name in the built page, which the setting NAME replaces.
+const OUR_NAME: str = "bloodstudio"
+const ABOUT: str = "Make games and videos together with AI helpers, and see what they do."
+
+priv fn site(req: bl.Req) -> bl.Resp needs { Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
+    let Site { page, brand, local, .. } = Settings.site()
+    let is_file = req.path.contains(".")
+    let resp = if papers().contains(req.path[1..]) { bl.serve_file(brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page, brand), req.path[1..], req)? } else { view(page)? }
+    // Built files have the hash of what is in them in their names.
+    let out = resp.with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" }).with_header("content-security-policy", POLICY)
+    // It would hold for every port of the name, where the computer may serve other things without HTTPS.
+    if local { out } else { out.with_header("strict-transport-security", "max-age=31536000") }
+}
+
+priv fn view(page: str) -> bl.Resp needs { Settings, std.sys.Fs } fails { bl.Fail } {
+    let raw = std.sys.Fs.read("$page/index.html") catch { _ => fail .NotFound }
+    let Site { origin, name, .. } = Settings.site()
+    let shown = escape(name)
+    let about = "<meta name=\"description\" content=\"$ABOUT\"><meta property=\"og:title\" content=\"$shown\"><meta property=\"og:description\" content=\"$ABOUT\"><meta property=\"og:image\" content=\"${escape(origin)}/cover.jpg\">"
+    bl.Resp.html(200, std.text.from_utf8_lossy(raw).replace(OUR_NAME, shown).replace("</head>", "$about</head>"))
+}
+
+/// The pages that the law asks of whoever runs the studio, as far as they wrote them.
+priv fn papers() -> Vec<str> needs { Settings, std.sys.Fs } {
+    let brand = Settings.site().brand
+    ["privacy", "imprint"].to_vec().filter({ name => brand != "" && (std.sys.Fs.exists("$brand/$name.html") ?? false) })
+}
+
+/// The folder of a file of the page: the one in BRAND, when that has it.
+priv fn home_of_file(path: str, page: str, brand: str) -> str needs { std.sys.Fs } {
+    let is_ours = path == "/icon.svg" || path == "/cover.jpg" || path == "/brand.css"
+    if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand.clone() } else { page.clone() }
+}
+
+test "another name takes the place of ours everywhere in the page" {
+    provide { std.sys.MemFs, Settings.Of(Site { origin: "https://paint.test", runner_key: "", name: "Paint & \"Box\"" }) } {
+        std.sys.Fs.make_dir_all("page")?
+        std.sys.write_text("page/index.html", "<head><meta name=\"application-name\" content=\"bloodstudio\"><title>bloodstudio</title></head>")?
+        let html = view("page")?.body
+        assert !html.contains("bloodstudio") && html.contains("<title>Paint &amp; &quot;Box&quot;</title>")
+    }
+}

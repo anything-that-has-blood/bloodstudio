@@ -1,0 +1,9 @@
+/// The one program. It starts the server and the runner, looks after them, and stops them.
+Package {
+    name: "cli"
+    entry: "cli.main"
+    deps: [
+        Dep { name: "runner", source: .Path { path: "../runner" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "server", source: .Path { path: "../server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

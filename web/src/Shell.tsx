@@ -1,0 +1,105 @@
+import type { IconNode } from 'bloodicons/nodes'
+import { Settings as Cog } from 'bloodicons/nodes'
+import type { Element as Piece } from 'solid-js'
+import { createEffect, For, Show } from 'solid-js'
+import { NAME } from './brand'
+import { path } from './route'
+import { Icon } from './ui'
+
+export type Place = { text: string; icon: IconNode; to: string; count?: number } | 'line'
+
+/** The arrangement of each screen: the bar above, the menu on the left, the thing itself in the middle, and what one can do with it on the right. */
+export function Shell(props: {
+  title: string
+  about?: string | undefined
+  menu: Place[]
+  /** What the bar above says of the project. */
+  bar?: Piece
+  /** A list below the menu. */
+  list?: Piece
+  actions?: Piece
+  right?: Piece
+  children: Piece
+}) {
+  createEffect(
+    () => props.title,
+    (title) => {
+      document.title = title === NAME ? NAME : `${title} – ${NAME}`
+    },
+  )
+  return (
+    <div class="studio">
+      <header class="top">
+        <a class="logo" href="/">
+          <img src="/icon.svg" width="18" height="18" alt="" />
+          {NAME}
+        </a>
+        {props.bar}
+        <a class="btn plain icon push" href="/settings" aria-label="Settings" title="Settings">
+          <Icon of={Cog} />
+        </a>
+      </header>
+      <nav class="left" aria-label="Menu">
+        <ul>
+          <For each={props.menu}>
+            {(place) =>
+              place === 'line' ? (
+                <li aria-hidden="true">
+                  <hr />
+                </li>
+              ) : (
+                <li>
+                  <a href={place.to} aria-current={path() === place.to ? 'page' : undefined}>
+                    <Icon of={place.icon} size={15} />
+                    <span class="text">{place.text}</span>
+                    <Show when={place.count}>
+                      <span class="quiet small">{place.count}</span>
+                    </Show>
+                  </a>
+                </li>
+              )
+            }
+          </For>
+        </ul>
+        {props.list}
+      </nav>
+      <main class="centre">
+        <header>
+          <h1>{props.title}</h1>
+          <Show when={props.about}>
+            <span class="quiet">{props.about}</span>
+          </Show>
+          <div class="row push">{props.actions}</div>
+        </header>
+        <div class="body">{props.children}</div>
+      </main>
+      <Show when={props.right}>
+        <aside class="right" aria-label="About it">
+          {props.right}
+        </aside>
+      </Show>
+    </div>
+  )
+}
+
+/** While something loads, or why it did not and a way to try again. */
+export function Wait(props: { what: string; lost?: string; again?: () => void }) {
+  return (
+    <div class="wait">
+      <Show
+        when={props.lost}
+        fallback={
+          <p class="row" role="status">
+            <i class="spin" />
+            {props.what}
+          </p>
+        }
+      >
+        <p role="alert">{props.lost}</p>
+        <button type="button" class="btn" onClick={() => props.again?.()}>
+          Try again
+        </button>
+      </Show>
+    </div>
+  )
+}
