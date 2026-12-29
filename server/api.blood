@@ -1,23 +1,41 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, State, Projects }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Projects }
 
-priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>().get("/api/me", .Me).get("/api/state", .State).get("/api/projects", .Projects)
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/welcome", .Welcome)
+   .get("/api/state", .State).get("/api/projects", .Projects)
 
-@derive(std.Json) priv struct MeAnswer { local: bool, version: str, contact: str, papers: Vec<str> }
+@derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str> }
+@derive(std.Json) priv struct PasswordBody { password: str, secret: str = "" }
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
 @derive(std.Json) priv struct StateAnswer { runner: i64 }
 @derive(std.Json, sql.Row) pub struct Project { pub id: str, pub name: str, pub kind: str, pub folder: str, pub created: i64, pub opened: i64 }
 
-priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
     // Another website can make a browser send a form, but not JSON.
     if !req.is_safe() { bl.require_content_type(req, ["application/json"])? }
+    let is_open = match route { .Me | .LogIn | .Welcome => true, _ => false }
+    if !is_open { need_owner(req)? }
     match route {
+        .LogIn => {
+            need_calm("login", visitor_of(req), 8, 4)?
+            log_in(req.json<PasswordBody>()?.password)?
+        }
+        .Welcome => {
+            need_calm("welcome", visitor_of(req), 8, 4)?
+            let body = req.json<PasswordBody>()?
+            welcome(body.secret, body.password)?
+        }
+        .LogOut => {
+            if req.session is .Some(s) { bl.Sessions.destroy(s.id)? }
+            bl.Resp.empty(204).without_session()
+        }
         .Me => {
             let site = Settings.site()
-            bl.Resp.json(200, MeAnswer { local: site.local, version: site.version.clone(), contact: site.contact.clone(), papers: papers() })
+            bl.Resp.json(200, MeAnswer { inside: is_inside(req), csrf: if req.session is .Some(s) { bl.csrf_token(s) } else { "" }, local: site.local, version: site.version.clone(), contact: site.contact.clone(), papers: papers() })
         }
         .State => {
             let seen = Presence.seen()

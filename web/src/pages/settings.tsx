@@ -1,9 +1,9 @@
 import { For, Show } from 'solid-js'
-import type { Me, State } from '../api'
+import { type Me, post, type State } from '../api'
 import { NAME, SOURCE } from '../brand'
 import { load } from '../load'
 import { Shell } from '../Shell'
-import { type Look, look, setLook } from '../ui'
+import { Act, type Look, look, setLook, Trouble, useWork } from '../ui'
 import { HOME } from './home'
 
 /** After so many milliseconds without a question, the runner is not there. */
@@ -15,6 +15,7 @@ const LOOKS: [Look, string][] = [
 ]
 
 export function Settings(props: { me: Me }) {
+  const leaving = useWork()
   const state = load<State>('/state', 2000)
   const works = () => {
     const now = state.now()
@@ -51,7 +52,7 @@ export function Settings(props: { me: Me }) {
             <dt>Version</dt>
             <dd>{props.me.version}</dd>
             <dt>Who can use it</dt>
-            <dd>{props.me.local ? 'You, on this computer' : 'Whoever has a login'}</dd>
+            <dd>{props.me.local ? 'You, on this computer' : 'You, with your password'}</dd>
             <dt>Program</dt>
             <dd>
               <a href={SOURCE}>The source of {NAME}</a>
@@ -76,6 +77,20 @@ export function Settings(props: { me: Me }) {
             </For>
           </dl>
         </section>
+        <Show when={!props.me.local}>
+          <section>
+            <Act
+              of={leaving}
+              text="Log out"
+              now="Logging out"
+              do={async () => {
+                await post('/logout')
+                location.assign('/')
+              }}
+            />
+            <Trouble of={leaving} />
+          </section>
+        </Show>
       </div>
     </Shell>
   )

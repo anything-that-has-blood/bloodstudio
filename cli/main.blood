@@ -1,4 +1,4 @@
-/// The one program: `bloodstudio local` for one person on this computer.
+/// The one program: `bloodstudio local` for one person on this computer, `bloodstudio serve` for a server.
 namespace cli
 
 const VERSION: str = "0.1.0"
@@ -9,9 +9,13 @@ const HELP: str = r#"Make games and videos together with AI helpers, and see wha
   bloodstudio local [--port 8090] [--data FOLDER] [--host NAME]
         Runs the studio for you alone on this computer, without a login.
         --host lets in what `tailscale serve` forwards for that name.
+  bloodstudio serve [--address 127.0.0.1] [--port 8090] [--data FOLDER]
+        Runs it for you on a server, with a password. Put a proxy with HTTPS in front of it.
+  bloodstudio password [--data FOLDER]
+        Gives a link to choose the password again, when you forgot it.
   bloodstudio version
 
-Settings come from the environment: NAME, CONTACT, BRAND, ORIGIN, DATA, PORT."#
+Settings come from the environment: NAME, CONTACT, BRAND, ORIGIN, PROXY, DATA, ADDRESS, PORT."#
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -28,7 +32,13 @@ pub fn main() -> u8 {
 priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
     let rest = if args.len() > 0 { args.slice(1, args.len()) } else { [] }
     match args.get_cloned(0) ?? "help" {
-        "local" => run_local(flags_of(rest, ["port", "data", "host"])?)?
+        "local" => run_studio(flags_of(rest, ["port", "data", "host"])?, true)?
+        "serve" => run_studio(flags_of(rest, ["port", "data", "address"])?, false)?
+        "password" => {
+            let data = data_folder(flags_of(rest, ["data"])?)
+            if !is_there("$data/studio.db") { fail Trouble { why: "There is no studio in $data. Name its folder with --data." } }
+            say(server.new_password_link(data, env("ORIGIN", "http://localhost:${env("PORT", PORT)}")) ?? fail Trouble { why: "The database in $data did not answer. Try again." })
+        }
         "server" => return run_server()
         "runner" => runner.work()
         "version" | "--version" => say(VERSION)
@@ -75,23 +85,43 @@ priv fn page_folder(program: str) -> str needs { std.sys.Fs, std.sys.Env } fails
     fail Trouble { why: "The page is missing. Run sh tools/build.sh first." }
 }
 
-priv fn run_local(flags: Map<str, str>) needs { std.sys.Host } fails { Trouble } {
+priv fn data_folder(flags: Map<str, str>) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"
+    setting(flags, "data", "DATA", "$home/bloodstudio")
+}
+
+/// `local` has no login and is for this computer only. `serve` has one, and may listen for others.
+priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fails { Trouble } {
     let port = port_of(setting(flags, "port", "PORT", PORT))?
     if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one, such as --port ${if port < 60_000 { port + 10 } else { port - 10 }}." } }
-    let home = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"
-    let data = setting(flags, "data", "DATA", "$home/bloodstudio")
+    let data = data_folder(flags)
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
     let page = page_folder(program)?
     let host = flags.get_cloned("host") ?? ""
+    let address = if local { "127.0.0.1" } else { setting(flags, "address", "ADDRESS", "127.0.0.1") }
+    if address_of(address) is .None { fail Trouble { why: "--address is a number such as 127.0.0.1, or 0.0.0.0 for all." } }
     make_private(data) catch { _ => fail Trouble { why: "The folder $data cannot be made." } }
     let key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
     let near = "http://localhost:$port"
-    let env: Vec<(str, str)> = [("LOCAL", "1"), ("PORT", "$port"), ("DATA", data.clone()), ("PAGE", page), ("RUNNER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("ORIGIN", if host == "" { near.clone() } else { "https://$host" }), ("LOCAL_HOST", host)]
+    let origin = if !local { env("ORIGIN", near) } else if host == "" { near.clone() } else { "https://$host" }
+    let env: Vec<(str, str)> = [("LOCAL", if local { "1" } else { "" }), ("ADDRESS", address), ("PORT", "$port"), ("DATA", data.clone()), ("PAGE", page), ("RUNNER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("ORIGIN", origin.clone()), ("LOCAL_HOST", host)]
     let helpers: Vec<Helper> = Vec.new_linear()
     helpers.push_linear(helper(program, ["server"], env))
     helpers.push_linear(helper(program, ["runner"], env))
-    say("Open $near\nYour projects are in $data. Ctrl-C stops it.")
+    say("Open $origin\nThe projects are in $data. Ctrl-C stops it.")
     supervise(move helpers)?
+}
+
+priv fn address_of(text: str) -> Option<[u8; 4]> {
+    let parts = text.split(".")
+    if parts.len() != 4 { return .None }
+    let out: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        let part = std.num.parse_u64(parts[i]) ?? return .None
+        if part > 255 { return .None }
+        out[i] = part.to_u8()
+    }
+    .Some(out)
 }
 
 /// A folder that nobody else on this computer can look into. One that is there keeps its rights.
@@ -109,13 +139,13 @@ priv fn run_server() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let port = std.num.parse_u64(env("PORT", PORT)) ?? 0
     let site = server.Site {
         origin: env("ORIGIN", "http://localhost:$port"), runner_key: env("RUNNER_KEY", ""), version: VERSION, local: env("LOCAL", "") == "1", local_host: env("LOCAL_HOST", "")
-        data: env("DATA", "data"), page: env("PAGE", "web/dist"), name: env("NAME", "bloodstudio"), brand: env("BRAND", ""), contact: env("CONTACT", "")
+        data: env("DATA", "data"), page: env("PAGE", "web/dist"), name: env("NAME", "bloodstudio"), brand: env("BRAND", ""), contact: env("CONTACT", ""), proxy: env("PROXY", "none")
     }
     if site.runner_key.len() < 32 || port == 0 || port > 65_535 {
         std.sys.Stdio.eprintln("This part of the studio is not started by hand. See: bloodstudio help")
         return 2
     }
-    if server.serve(site, [127, 0, 0, 1], port.to_u16()) is .Some(why) {
+    if server.serve(site, address_of(env("ADDRESS", "")) ?? [127, 0, 0, 1], port.to_u16()) is .Some(why) {
         std.sys.Stdio.eprintln("server: $why")
         return 1
     }

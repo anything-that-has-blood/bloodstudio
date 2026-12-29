@@ -10,3 +10,4 @@ blood test
 sh tools/build.sh --dev
 (cd tools/try && npm ci --no-audit --no-fund)
 node tools/try/shell.mjs
+node tools/try/login.mjs

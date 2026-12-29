@@ -14,6 +14,9 @@ export const root = resolve(import.meta.dirname, '../..')
 export const pictures = join(root, 'dist/try')
 mkdirSync(pictures, { recursive: true })
 
+/** The program that people get. */
+export const program = process.env.PROGRAM ?? join(root, 'bin/bloodstudio')
+
 const ends = []
 /** What has to happen at the end, also after a failure. */
 export const atEnd = (run) => ends.push(run)
@@ -32,7 +35,7 @@ export const until = async (ask, what, ms = 15_000) => {
   assert.fail(`${what}: ${JSON.stringify(got)}`)
 }
 
-const freePort = () =>
+export const freePort = () =>
   new Promise((done) => {
     const server = createServer().listen(0, '127.0.0.1', () => {
       const { port } = server.address()
@@ -46,11 +49,11 @@ export const folder = (name) => {
   return made
 }
 
-/** Starts `bloodstudio local` as people do. Gives its address and a way to end it. */
-export const start = async ({ data = folder('data'), env = {}, args = [], port } = {}) => {
+/** Starts `bloodstudio local` or `serve` as people do. Gives its address and a way to end it. */
+export const start = async ({ mode = 'local', data = folder('data'), env = {}, args = [], port } = {}) => {
   if (process.env.STUDIO) return { home: process.env.STUDIO, data: '', said: () => '', stop: async () => {} }
   const at = port ?? (await freePort())
-  const child = spawn(join(root, 'bin/bloodstudio'), ['local', '--port', String(at), '--data', data, ...args], {
+  const child = spawn(program, [mode, '--port', String(at), '--data', data, ...args], {
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -70,7 +73,7 @@ export const start = async ({ data = folder('data'), env = {}, args = [], port }
 }
 
 const kept = '/opt/pw-browsers/chromium-*/chrome-linux*/chrome'
-const program = () =>
+const chrome = () =>
   process.env.CHROME_BIN ??
   [...globSync(kept), ...globSync(`${process.env.HOME}/.cache/ms-playwright/chromium-*/*/chrome`), '/usr/bin/google-chrome', '/usr/bin/chromium'].find((path) => existsSync(path))
 
@@ -82,7 +85,7 @@ const troubles = []
 /** A page of a new visitor. What goes wrong in it fails the walk. */
 export const visit = async ({ width = 1440, height = 900, dark = true, ...more } = {}) => {
   if (!browser) {
-    browser = await chromium.launch({ executablePath: program(), args: SOFTWARE })
+    browser = await chromium.launch({ executablePath: chrome(), args: SOFTWARE })
     atEnd(() => browser.close())
   }
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? 'dark' : 'light', ...more })

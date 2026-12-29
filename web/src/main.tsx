@@ -1,40 +1,50 @@
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { render } from '@solidjs/web'
-import { createMemo, Match, Show, Switch } from 'solid-js'
-import type { Me } from './api'
+import { createEffect, createMemo, Match, Show, Switch } from 'solid-js'
+import { type Me, trust } from './api'
 import './look.css'
 import { load } from './load'
 import { Home } from './pages/home'
 import { Settings } from './pages/settings'
+import { Sign } from './pages/sign'
 import { path } from './route'
 import { Wait } from './Shell'
 import { Menus, Toasts } from './ui'
 
 function App() {
   const me = load<Me>('/me')
+  createEffect(
+    () => me.now()?.csrf ?? '',
+    (token) => trust(token),
+  )
   const at = createMemo(() => path().split('/').filter(Boolean))
   const first = () => at()[0] ?? ''
   return (
     <>
       <Show when={me.now()} fallback={<Wait what="Loading" lost={me.lost()} again={me.again} />}>
         {(who) => (
-          <Switch
-            fallback={
-              <div class="wait">
-                <p>
-                  There is nothing here. <a href="/">Go to your projects</a>
-                </p>
-              </div>
-            }
+          <Show
+            when={who().inside && first() !== 'welcome'}
+            fallback={<Sign secret={first() === 'welcome' ? (at()[1] ?? '') : ''} />}
           >
-            <Match when={first() === ''}>
-              <Home />
-            </Match>
-            <Match when={first() === 'settings'}>
-              <Settings me={who()} />
-            </Match>
-          </Switch>
+            <Switch
+              fallback={
+                <div class="wait">
+                  <p>
+                    There is nothing here. <a href="/">Go to your projects</a>
+                  </p>
+                </div>
+              }
+            >
+              <Match when={first() === ''}>
+                <Home />
+              </Match>
+              <Match when={first() === 'settings'}>
+                <Settings me={who()} />
+              </Match>
+            </Switch>
+          </Show>
         )}
       </Show>
       <Menus />

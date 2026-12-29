@@ -3,17 +3,17 @@ namespace server
 
 const MOST_BODY: u64 = 32_000_000
 
-pub layer App: bl.Web needs { Shop, Presence } {
+pub layer App: bl.Web needs { Shop, Presence, bl.Sessions } {
     fn respond(req: bl.Req) -> bl.Resp {
         // The runner asks several times a second. Nobody wants to read that.
         if req.path.starts_with("/internal/") { return bl.recover(try internal(req)) }
         if req.path == "/health" { return bl.Resp.text(200, "ok") }
         if Settings.site().local && !is_from_here(req) { return bl.Resp.text(403, "This studio runs for one person, on their own computer only.") }
-        bl.secure_headers(req) { req => bl.recover(try answer(req)) }
+        bl.secure_headers(req) { req => bl.sessions(req) { req => bl.recover(try answer(req)) } }
     }
 }
 
-priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     if req.path.starts_with("/api/") { return api(req)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     site(req)?
@@ -35,10 +35,11 @@ pub fn serve(site: Site, address: [u8; 4], port: u16) -> Option<str> needs { std
 priv fn listen(site: Site, address: [u8; 4], port: u16) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, Unfit } {
     let topics = http.SseHubConfig { max_topics_per_conn: 4 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
-    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/studio.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Pantry.Memory, Presence.Memory } {
+    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/studio.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Pantry.Memory, Presence.Memory, SqlSessions } {
         renew_tables(site.data, migrations())?
         // A runner that was cut off begins its job again.
         let _ = sql.exec("UPDATE jobs SET state = 'waiting' WHERE state = 'running'", [])?
+        if !site.local && (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("Nobody has chosen a password yet. This link does it. It works once, for a day:\n  $link") }
         provide { App } { bl.server.serve_later_on(address, port, limits)? }
     }
 }

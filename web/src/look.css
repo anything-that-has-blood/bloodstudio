@@ -587,3 +587,32 @@ dialog.sheet h2 {
 .settings .facts {
   width: 100%;
 }
+
+.sign {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 16px;
+}
+
+.sign form {
+  display: grid;
+  gap: 12px;
+  width: min(320px, 100%);
+}
+
+.sign h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.sign label {
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+}

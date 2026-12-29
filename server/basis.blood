@@ -11,6 +11,8 @@ pub struct Site {
     pub local: bool = false
     /// Another name for this computer that local mode lets in, such as the one that `tailscale serve` forwards. Empty: none.
     pub local_host: str = ""
+    /// Which header names a visitor: `cloudflare`, `forwarded` or `none`. Only the proxy in front knows it, so without one all visitors count as one.
+    pub proxy: str = "none"
     /// The folder with the database.
     pub data: str = "data"
     /// The folder with the built page.
@@ -41,6 +43,12 @@ priv fn new_id(len: u64) -> str needs { std.sys.Random } fails { bl.Fail } {
     out
 }
 
+/// A secret for a link.
+priv fn new_secret() -> str needs { std.sys.Random } fails { bl.Fail } { new_id(40)? }
+
+/// Secrets are kept only as this. It cannot be turned back.
+priv fn hash_of(secret: str) -> str { std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256("studio", secret))) }
+
 // ── The database ──
 
 priv fn db_fail(e: sql.Error) -> bl.Fail {
@@ -59,6 +67,8 @@ priv fn row<T: sql.Row>(text: str, values: [sql.Val]) -> T needs { sql.Db } fail
 priv fn maybe<T: sql.Row>(text: str, values: [sql.Val]) -> Option<T> needs { sql.Db } fails { bl.Fail } { sql.query_opt<T>(text, values) catch { e => fail db_fail(e) } }
 
 priv fn run(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.exec(text, values) catch { e => fail db_fail(e) } }
+
+priv fn count(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.scalar<i64>(text, values) catch { e => fail db_fail(e) } }
 
 /// A name in one line, neither empty nor too long.
 priv fn tidy(name: str, other: str) -> str {

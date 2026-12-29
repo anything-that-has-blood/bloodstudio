@@ -1,4 +1,11 @@
-export type Me = { local: boolean; version: string; contact: string; papers: ('privacy' | 'imprint')[] }
+export type Me = {
+  inside: boolean
+  csrf: string
+  local: boolean
+  version: string
+  contact: string
+  papers: ('privacy' | 'imprint')[]
+}
 export type Project = {
   id: string
   name: string
@@ -38,6 +45,11 @@ const said = (status: number, text: string): string => {
 
 const PATIENCE = 30_000
 
+let csrf = ''
+export const trust = (token: string) => {
+  csrf = token
+}
+
 /** Asks the server. What comes back is what the server's own types say. */
 export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
   const stop = AbortSignal.timeout(PATIENCE)
@@ -46,7 +58,7 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
       signal: stop,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })

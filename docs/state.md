@@ -8,7 +8,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | Row | What a person can do | Proof | State |
 | --- | --- | --- | --- |
 | 0.1 | Start the studio with one command and see the shell of the design | `sh tools/check.sh` | **proven** 2026-12-29 |
-| 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | open |
+| 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | **proven** 2026-12-29 |
 | 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | open |
 | 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | open |
 | 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | open |
