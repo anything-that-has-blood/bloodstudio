@@ -97,6 +97,14 @@ await walk({
     assert.equal((await it.end).code, 143)
     assert(!it.lines().some((l) => l.type === 'result'))
   },
+  'an interrupt ends it with a last line that says so': async () => {
+    const it = ask([...LINES, 'Wait long'])
+    await until(() => said(it).length, 'it does not begin')
+    it.child.kill('SIGINT')
+    assert.equal((await it.end).code, 0)
+    const last = it.lines().at(-1)
+    assert.deepEqual([last.type, last.subtype, last.is_error], ['result', 'error_during_execution', true])
+  },
   'it works without end when the script says so': async () => {
     const it = ask([...LINES, 'Work without end'])
     await until(() => said(it).length > 20, 'it stops by itself')

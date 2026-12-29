@@ -66,4 +66,4 @@ Nothing waits for these.
 One line for each thing that the next agent must know and cannot see in the code.
 
 - The false helper is a command `claude` that `falseHelper` in `tools/try/kit.mjs` makes. The words of the wish choose its script, so it needs no settings in its environment. (0.3)
-- `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. When told to end it gives 143. (0.3)
+- `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. SIGTERM ends it with 143 and no last line, SIGINT with 0 and a last line of `error_during_execution`. (0.3)

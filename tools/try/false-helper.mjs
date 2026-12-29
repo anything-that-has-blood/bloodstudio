@@ -44,13 +44,22 @@ const tell = (line) => process.stdout.write(`${JSON.stringify({ ...line, session
 
 let deaf = false
 let running
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, () => {
-    if (deaf) return
-    running?.kill('SIGKILL')
-    process.exit(signal === 'SIGTERM' ? 143 : 130)
-  })
+const leave = async (code) => {
+  await new Promise((done) => process.stdout.write('', done))
+  process.exit(code)
 }
+process.on('SIGTERM', () => {
+  if (deaf) return
+  running?.kill('SIGKILL')
+  leave(143)
+})
+process.on('SIGINT', () => {
+  if (deaf) return
+  running?.kill('SIGKILL')
+  tell({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] }, parent_tool_use_id: null })
+  tell({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [], stop_reason: null, num_turns: 1, duration_ms: 0, duration_api_ms: 0, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] })
+  leave(0)
+})
 
 // Messages wait here until a turn begins with them or a step hears them.
 const messages = []
@@ -129,10 +138,7 @@ const turn = async (words) => {
       if ((await next()) === undefined) refuse('the false helper waits for a message, and its input is closed')
     } else if (step.again) at = -1
     else if (step.deaf) deaf = true
-    else if (step.crash) {
-      await new Promise((done) => process.stdout.write('', done))
-      process.exit(step.crash)
-    }
+    else if (step.crash) await leave(step.crash)
     else {
       const [name, input, work] = tool(step)
       const id = `toolu_${randomUUID()}`
