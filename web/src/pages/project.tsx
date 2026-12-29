@@ -1,0 +1,308 @@
+import { Folder, Hammer, LayoutDashboard, RotateCw } from 'bloodicons/nodes'
+import type { Element as Piece } from 'solid-js'
+import { createMemo, For, Match, Show, Switch } from 'solid-js'
+import { type Part, post, remove, type Whole } from '../api'
+import { HELPERS, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
+import { go, path } from '../route'
+import { type Place, Shell, Wait } from '../Shell'
+import { Act, Icon, Trouble, useWork } from '../ui'
+import { PartPage } from './part'
+
+export function ProjectPage(props: { id: string }) {
+  const project = open(props.id)
+  const at = createMemo(() => path().split('/').slice(3).filter(Boolean).map(decodeURIComponent))
+  const part = createMemo(() => (at()[0] === 'part' ? nameOf(project.now(), at()[1] ?? '') : undefined))
+  return (
+    <Show
+      when={project.now()?.id}
+      fallback={
+        <Shell title="Project" menu={[]}>
+          <Wait what="Opening the project" lost={project.lost()} again={project.again} />
+        </Shell>
+      }
+    >
+      <Switch fallback={<Nothing of={project} />}>
+        <Match when={at().length === 0}>
+          <Overview of={project} />
+        </Match>
+        <Match when={at()[0] === 'part' && part()?.id}>
+          <PartPage of={project} part={part() as Part} at={at().slice(2)} />
+        </Match>
+        <Match when={at()[0] === 'made'}>
+          <Made of={project} />
+        </Match>
+        <Match when={at().length === 1 && kindOf(at()[0] ?? '')?.kind}>
+          {(kind) => <Kind of={project} kind={kind()} />}
+        </Match>
+      </Switch>
+    </Show>
+  )
+}
+
+const busy = (p: Whole | undefined) => p?.versions.filter((v) => v.state === 'making') ?? []
+
+export const menuOf = (project: Project): Place[] => {
+  const p = project.now()
+  const home = `/p/${project.id}`
+  const kinds = KINDS.map((k) => ({ ...k, count: p?.parts.filter((one) => one.kind === k.kind).length ?? 0 })).filter(
+    (k) => k.count > 0,
+  )
+  return [
+    { text: 'Overview', icon: LayoutDashboard, to: home },
+    'line',
+    ...kinds.map((k) => ({ text: k.many, icon: k.icon, to: `${home}/${k.kind}`, count: k.count })),
+    'line',
+    { text: 'Being made', icon: Hammer, to: `${home}/made`, count: busy(p).length },
+  ]
+}
+
+/** What the bar above says: which project, and what is going on in it. */
+export function Bar(props: { of: Project }) {
+  const p = () => props.of.now()
+  const made = createMemo(() => busy(p()))
+  return (
+    <>
+      <span class="quiet" aria-hidden="true">
+        /
+      </span>
+      <a class="btn plain" href={`/p/${props.of.id}`}>
+        {p()?.name}
+      </a>
+      <Show when={props.of.lost()}>
+        <span class="wrong" role="alert">
+          {props.of.lost()}
+        </span>
+      </Show>
+      <Show when={made()[0]}>
+        {(first) => (
+          <a class="btn plain push busy" href={partAt(props.of.id, first().part, first().id)}>
+            <Icon of={Hammer} />
+            {made().length > 1
+              ? `${made().length} parts are being made`
+              : `${nameOf(p(), first().part)?.name}, being made`}
+          </a>
+        )}
+      </Show>
+    </>
+  )
+}
+
+/** A picture of a part, or a quiet place for one that has none yet. */
+export function Portrait(props: { of: Project; part: string; picture?: string }) {
+  const name = () => props.picture || props.of.portrait(props.part)
+  return (
+    <Show when={name()} fallback={<span class="portrait" />}>
+      <img class="portrait" src={pictureAt(name())} alt="" loading="lazy" />
+    </Show>
+  )
+}
+
+/** The other parts of the same kind, below the menu. */
+export function PartList(props: { of: Project; kind: string }) {
+  const parts = createMemo(() => props.of.now()?.parts.filter((p) => p.kind === props.kind) ?? [])
+  return (
+    <section class="parts">
+      <h2 class="quiet small">{kindOf(props.kind)?.many}</h2>
+      <ul>
+        <For each={parts()} keyed={(p) => p.id}>
+          {(p) => (
+            <li>
+              <a
+                href={partAt(props.of.id, p().id)}
+                aria-current={path().startsWith(partAt(props.of.id, p().id)) ? 'page' : undefined}
+              >
+                <Portrait of={props.of} part={p().id} />
+                <span class="text">{p().name}</span>
+                <State of={wants(props.of.versions(p().id))} />
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+    </section>
+  )
+}
+
+export function State(props: { of: '' | 'busy' | 'wants' }) {
+  return (
+    <Show when={props.of}>
+      <i
+        class={`dot ${props.of}`}
+        role="img"
+        aria-label={props.of === 'busy' ? 'being made' : 'a version waits for you'}
+      />
+    </Show>
+  )
+}
+
+function Frame(props: { of: Project; title: string; about?: string; actions?: Piece; right?: Piece; children: Piece }) {
+  return (
+    <Shell
+      title={props.title}
+      about={props.about}
+      menu={menuOf(props.of)}
+      bar={<Bar of={props.of} />}
+      actions={props.actions}
+      right={props.right}
+    >
+      {props.children}
+    </Shell>
+  )
+}
+
+function Cards(props: { of: Project; parts: Part[] }) {
+  return (
+    <ul class="cards">
+      <For each={props.parts} keyed={(p) => p.id}>
+        {(p) => (
+          <li>
+            <a href={partAt(props.of.id, p().id)}>
+              <Portrait of={props.of} part={p().id} />
+              <span class="row">
+                <strong>{p().name}</strong>
+                <State of={wants(props.of.versions(p().id))} />
+              </span>
+              <span class="quiet small">{p().about || kindOf(p().kind)?.one}</span>
+            </a>
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}
+
+const HOW: Record<string, string> = {
+  bring: 'Looking at the files of the game',
+  look: 'Building the game and taking pictures of its parts',
+  parts: 'Writing down what the parts are',
+  put: 'Trying a version in the game',
+  numbers: 'Writing numbers into the game',
+  ask: 'A helper works',
+  allow: 'Bringing a change back',
+}
+
+function Overview(props: { of: Project }) {
+  const looking = useWork()
+  const p = () => props.of.now() as Whole
+  const work = createMemo(() => p().work.find((w) => w.state === 'running') ?? p().work[0])
+  return (
+    <Frame
+      of={props.of}
+      title={p().name}
+      about="The game and all of its parts"
+      actions={
+        <Act
+          of={looking}
+          text="Look at the files again"
+          now="Looking"
+          icon={RotateCw}
+          do={() => post(`/projects/${props.of.id}/again`)}
+        />
+      }
+    >
+      <div class="stack wide">
+        <Trouble of={looking} />
+        <Show when={p().trouble}>
+          <p class="note" role="alert">
+            {p().trouble}
+          </p>
+        </Show>
+        <Show when={work()}>
+          {(w) => (
+            <p class="row quiet" role="status">
+              <i class="spin" />
+              {HOW[w().kind] ?? 'Working'}
+            </p>
+          )}
+        </Show>
+        <For each={KINDS.filter((k) => p().parts.some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
+          {(k) => (
+            <section class="stack">
+              <h2>{k().many}</h2>
+              <Cards of={props.of} parts={p().parts.filter((one) => one.kind === k().kind)} />
+            </section>
+          )}
+        </For>
+        <div class="row quiet small">
+          <Icon of={Folder} />
+          <span class="mono">{p().folder}</span>
+          <Act
+            of={looking}
+            what="forget"
+            class="btn plain"
+            text="Take it off the list"
+            now="Taking it off"
+            sure={`Take ${p().name} off the list? The studio forgets its versions. The folder stays as it is.`}
+            do={async () => {
+              await remove(`/projects/${props.of.id}`)
+              go('/')
+            }}
+          />
+        </div>
+      </div>
+    </Frame>
+  )
+}
+
+function Kind(props: { of: Project; kind: string }) {
+  const parts = createMemo(() => props.of.now()?.parts.filter((p) => p.kind === props.kind) ?? [])
+  return (
+    <Frame of={props.of} title={kindOf(props.kind)?.many ?? ''} about="Open one to see it alone">
+      <Cards of={props.of} parts={parts()} />
+    </Frame>
+  )
+}
+
+function Made(props: { of: Project }) {
+  const all = createMemo(() => props.of.now()?.versions.filter((v) => v.kind === 'ask' && v.state !== 'out') ?? [])
+  const list = (text: string, of: () => ReturnType<typeof all>) => (
+    <Show when={of().length > 0}>
+      <section class="stack">
+        <h2>{text}</h2>
+        <ul class="lines">
+          <For each={of()} keyed={(v) => v.id}>
+            {(v) => (
+              <li>
+                <a class="row" href={partAt(props.of.id, v().part, v().id)}>
+                  <Portrait of={props.of} part={v().part} picture={v().picture} />
+                  <strong>{nameOf(props.of.now(), v().part)?.name}</strong>
+                  <span class="quiet cut">{v().words}</span>
+                  <span class="quiet small push">{HELPERS[v().helper]}</span>
+                </a>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  )
+  return (
+    <Frame of={props.of} title="Being made" about="What helpers do, and what they did">
+      <Show
+        when={all().length > 0}
+        fallback={
+          <div class="empty">
+            <h2>No helper has worked here yet</h2>
+            <p class="quiet">Open a part and ask for a change. You then see a picture of each step.</p>
+          </div>
+        }
+      >
+        <div class="stack wide">
+          {list('Now', () => all().filter((v) => v.state === 'making'))}
+          {list('They wait for you', () => all().filter((v) => v.state === 'new' || v.state === 'broken'))}
+          {list('In the game', () => all().filter((v) => v.state === 'in' || v.state === 'was in'))}
+        </div>
+      </Show>
+    </Frame>
+  )
+}
+
+function Nothing(props: { of: Project }) {
+  return (
+    <Frame of={props.of} title="Not here">
+      <p>
+        This part does not exist, or not any more. <a href={`/p/${props.of.id}`}>Go to the overview</a>
+      </p>
+    </Frame>
+  )
+}

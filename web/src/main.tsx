@@ -6,6 +6,7 @@ import { type Me, trust } from './api'
 import './look.css'
 import { load } from './load'
 import { Home } from './pages/home'
+import { ProjectPage } from './pages/project'
 import { Settings } from './pages/settings'
 import { Sign } from './pages/sign'
 import { path } from './route'
@@ -39,6 +40,9 @@ function App() {
             >
               <Match when={first() === ''}>
                 <Home />
+              </Match>
+              <Match when={first() === 'p' && at()[1]} keyed>
+                {(id) => <ProjectPage id={id} />}
               </Match>
               <Match when={first() === 'settings'}>
                 <Settings me={who()} />

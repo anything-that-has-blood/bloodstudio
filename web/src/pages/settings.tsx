@@ -1,9 +1,10 @@
-import { For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import { type Me, post, type State } from '../api'
 import { NAME, SOURCE } from '../brand'
 import { load } from '../load'
+import { HELPERS } from '../project'
 import { Shell } from '../Shell'
-import { Act, type Look, look, setLook, Trouble, useWork } from '../ui'
+import { Act, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
 import { HOME } from './home'
 
 /** After so many milliseconds without a question, the runner is not there. */
@@ -46,6 +47,7 @@ export function Settings(props: { me: Me }) {
             </Show>
           </p>
         </section>
+        <Helper />
         <section>
           <h2>About</h2>
           <dl class="facts">
@@ -93,5 +95,91 @@ export function Settings(props: { me: Me }) {
         </Show>
       </div>
     </Shell>
+  )
+}
+
+const GET: [string, string][] = [
+  ['Claude Code', 'https://code.claude.com/docs/en/setup'],
+  ['Codex', 'https://developers.openai.com/codex/cli'],
+]
+
+/** Who changes the parts when somebody asks. */
+function Helper() {
+  const saving = useWork()
+  const state = load<State>('/state')
+  const [model, setModel] = createSignal<string>()
+  const save = async (helper: string, name: string) => {
+    await post('/choices', { helper, model: name })
+    await state.again()
+    tell('It counts from the next change on.')
+  }
+  return (
+    <section>
+      <h2>The helper</h2>
+      <p class="quiet">
+        It changes a part when you ask. It works on this computer, with the account that is signed in there.
+      </p>
+      <Show when={state.now()}>
+        {(now) => (
+          <Show
+            when={now().helpers.length > 0}
+            fallback={
+              <p>
+                There is none yet. Install{' '}
+                <For each={GET}>
+                  {([name, to], i) => (
+                    <>
+                      {i() > 0 ? ' or ' : ''}
+                      <a href={to} target="_blank" rel="noreferrer">
+                        {name}
+                      </a>
+                    </>
+                  )}
+                </For>
+                , sign in there, and start the studio again.
+              </p>
+            }
+          >
+            <fieldset class="pick" aria-label="Which helper">
+              <For each={now().helpers}>
+                {(h) => (
+                  <button
+                    type="button"
+                    aria-pressed={now().helper === h ? 'true' : 'false'}
+                    disabled={saving.busy() !== ''}
+                    onClick={() => saving.run(() => save(h, ''))}
+                  >
+                    {HELPERS[h] ?? h}
+                  </button>
+                )}
+              </For>
+            </fieldset>
+            <form
+              class="row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                saving.run(() => save(now().helper, (model() ?? now().model).trim()), 'model')
+              }}
+            >
+              <input
+                class="input fit"
+                aria-label="Model"
+                placeholder="Model: its usual one"
+                value={model() ?? now().model}
+                onInput={(e) => setModel(e.currentTarget.value)}
+              />
+              <Act
+                of={saving}
+                what="model"
+                text="Save"
+                now="Saving"
+                disabled={(model() ?? now().model) === now().model}
+              />
+            </form>
+            <Trouble of={saving} />
+          </Show>
+        )}
+      </Show>
+    </section>
   )
 }

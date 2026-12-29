@@ -9,6 +9,8 @@ pub layer App: bl.Web needs { Shop, Presence, bl.Sessions } {
         if req.path.starts_with("/internal/") { return bl.recover(try internal(req)) }
         if req.path == "/health" { return bl.Resp.text(200, "ok") }
         if Settings.site().local && !is_from_here(req) { return bl.Resp.text(403, "This studio runs for one person, on their own computer only.") }
+        // The frame of a game has no login, and its address is a secret.
+        if req.path.starts_with("/look/") { return bl.recover(try game_page(req)) }
         bl.secure_headers(req) { req => bl.sessions(req) { req => bl.recover(try answer(req)) } }
     }
 }
@@ -16,6 +18,7 @@ pub layer App: bl.Web needs { Shop, Presence, bl.Sessions } {
 priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     if req.path.starts_with("/api/") { return api(req)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+    if req.path.starts_with("/pictures/") { need_owner(req)?; return picture(req)? }
     site(req)?
 }
 
@@ -37,8 +40,8 @@ priv fn listen(site: Site, address: [u8; 4], port: u16) needs { std.sys.Host, st
     let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
     provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/studio.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Pantry.Memory, Presence.Memory, SqlSessions } {
         renew_tables(site.data, migrations())?
-        // A runner that was cut off begins its job again.
-        let _ = sql.exec("UPDATE jobs SET state = 'waiting' WHERE state = 'running'", [])?
+        // Its runners ended too.
+        for j in sql.query_as<JobRow>("$JOB state = 'running'", [])? { lose(j) ?? () }
         if !site.local && (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("Nobody has chosen a password yet. This link does it. It works once, for a day:\n  $link") }
         provide { App } { bl.server.serve_later_on(address, port, limits)? }
     }

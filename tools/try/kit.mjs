@@ -1,7 +1,7 @@
 // What all walks through the studio need: the program with an empty folder, a browser, pictures, and an end.
 //
 //   STUDIO=http://localhost:8080   uses one that runs already, such as the image
-//   CHROME_BIN=/path               names the browser
+//   TRY_CHROME=/path               names the browser
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -45,7 +45,7 @@ export const freePort = () =>
 
 export const folder = (name) => {
   const made = mkdtempSync(join(tmpdir(), `studio-${name}-`))
-  atEnd(() => rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
+  atEnd(() => rmSync(made, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }))
   return made
 }
 
@@ -84,10 +84,11 @@ export const start = async ({ mode = 'local', data = folder('data'), env = {}, a
   return { home, data, port: at, pid: child.pid, said: () => said, stop }
 }
 
-const kept = '/opt/pw-browsers/chromium-*/chrome-linux*/chrome'
+/** The small Chrome that Playwright brings. Without a graphics card a whole Chrome shows nothing of a game: its pictures come later and later. */
+const shell = 'chromium_headless_shell-*/*/{chrome-headless-shell,headless_shell}'
 const chrome = () =>
-  process.env.CHROME_BIN ??
-  [...globSync(kept), ...globSync(`${process.env.HOME}/.cache/ms-playwright/chromium-*/*/chrome`), '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => existsSync(path))
+  process.env.TRY_CHROME ??
+  [...globSync(`/opt/pw-browsers/${shell}`), ...globSync(`${process.env.HOME}/.cache/ms-playwright/${shell}`), process.env.CHROME_BIN, '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path))
 
 /** Lets a computer without a graphics card draw with WebGPU, slowly. */
 const SOFTWARE = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
@@ -166,11 +167,12 @@ export const walk = async (steps) => {
       console.log(`ok   ${name} (${Math.round(performance.now() - begin)} ms)`)
     } catch (error) {
       console.log(`BAD  ${name}\n${error.stack}`)
+      for (const page of (browser?.contexts() ?? []).flatMap((c) => c.pages()).filter((p) => p.url() !== 'about:blank')) await shoot(page, 'bad').catch(() => {})
       bad = true
       break
     }
   }
-  for (const run of ends.reverse()) await Promise.resolve(run()).catch((error) => console.log(`at the end: ${error.message}`))
+  for (const run of ends.reverse()) await Promise.resolve().then(run).catch((error) => console.log(`at the end: ${error.message}`))
   console.log(bad ? 'It does not work.' : 'All of it works.')
   process.exit(bad ? 1 : 0)
 }

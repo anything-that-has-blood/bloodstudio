@@ -1,0 +1,1022 @@
+import {
+  ArrowUp,
+  Check,
+  Columns2,
+  Lock,
+  Maximize2,
+  Pause,
+  Pencil,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  SkipForward,
+} from 'bloodicons/nodes'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
+import { load } from '../load'
+import { HELPERS, helperName, kindOf, type Project, partAt, pictureAt, span } from '../project'
+import { go } from '../route'
+import { Shell } from '../Shell'
+import { type Game, type Knob, Stage, useGame } from '../Stage'
+import { Act, Icon, Sheet, Trouble, tell, useWork, type Work } from '../ui'
+import { Compare } from './compare'
+import { Bar, menuOf, PartList } from './project'
+
+/** The game as it is counts as a version, too. */
+export type Shown = {
+  id: string
+  name: string
+  state: string
+  page: string
+  address: string
+  picture: string
+  version?: Version | undefined
+}
+
+const STATES: Record<Version['state'], string> = {
+  making: 'Being made',
+  new: 'New',
+  'going in': 'Going into the game',
+  in: 'In the game',
+  'was in': 'Was in the game',
+  out: 'Thrown away',
+  broken: 'Does not work',
+}
+
+/** All that one can look at for a part, the newest first. */
+export const shownOf = (project: Project, part: Part): Shown[] => {
+  const p = project.now() as Whole
+  const all = project.versions(part.id)
+  const inside = all.find((v) => v.state === 'in')
+  const game: Shown = {
+    id: 'game',
+    name: 'In the game',
+    state: inside ? inside.words : 'As it is now',
+    page: p.page,
+    address: part.address,
+    picture: project.portrait(part.id),
+    version: inside,
+  }
+  const rest = all
+    .filter((v) => v.state !== 'in')
+    .map((v) => ({
+      id: v.id,
+      name: `Version ${v.number}`,
+      state: v.state === 'new' ? v.words : STATES[v.state],
+      page: v.page,
+      address: v.address,
+      picture: v.picture,
+      version: v,
+    }))
+  return [...rest, game]
+}
+
+export function PartPage(props: { of: Project; part: Part; at: string[] }) {
+  const all = createMemo(() => shownOf(props.of, props.part))
+  const picked = createMemo(() => {
+    const id = props.at[0]
+    const same = id && all().find((s) => s.id === id || s.version?.id === id)
+    if (same) return same
+    // Without a wish: what waits for the person, and else the game.
+    return (
+      all().find((s) => s.version && ['making', 'going in', 'new'].includes(s.version.state)) ?? (all().at(-1) as Shown)
+    )
+  })
+  const compared = createMemo(() => (props.at[1] === 'with' ? all().find((s) => s.id === props.at[2]) : undefined))
+  const making = () => picked().version?.state === 'making'
+  return (
+    <Show
+      when={compared()}
+      fallback={
+        <Show when={making()} fallback={<Look of={props.of} part={props.part} all={all()} now={picked()} />}>
+          <Making of={props.of} part={props.part} v={picked().version as Version} />
+        </Show>
+      }
+    >
+      {(other) => <Compare of={props.of} part={props.part} left={other()} right={picked()} />}
+    </Show>
+  )
+}
+
+const about = (part: Part, now: Shown) => {
+  const kind = kindOf(part.kind)?.one ?? 'Part'
+  if (now.id === 'game') return `${kind}, as it is in the game`
+  return `${kind}, ${now.name.toLowerCase()}, ${STATES[now.version?.state ?? 'new'].toLowerCase()}`
+}
+
+/** One version of a part: play it, change its numbers, and decide. */
+function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
+  const game = useGame()
+  const deciding = useWork()
+  const v = () => props.now.version
+  const isNew = () => props.now.id !== 'game' && v()?.state === 'new'
+  const other = () => props.all.find((s) => s.id !== props.now.id && s.page)
+  const compare = () => {
+    const to = props.now.id === 'game' ? other() : props.all.at(-1)
+    return to && partAt(props.of.id, props.part.id, `${props.now.id}/with/${to.id}`)
+  }
+  return (
+    <Shell
+      title={props.part.name}
+      about={about(props.part, props.now)}
+      menu={menuOf(props.of)}
+      bar={<Bar of={props.of} />}
+      list={<PartList of={props.of} kind={props.part.kind} />}
+      actions={
+        <>
+          <Show when={isNew() || v()?.state === 'broken'}>
+            <Act
+              of={deciding}
+              what="out"
+              text="Throw it away"
+              now="Throwing it away"
+              do={async () => {
+                const gone = v() as Version
+                await post(`/versions/${gone.id}/out`)
+                tell(`Version ${gone.number} is thrown away.`, {
+                  text: 'Bring it back',
+                  do: async () => {
+                    await post(`/versions/${gone.id}/back`)
+                    go(partAt(props.of.id, props.part.id, gone.id))
+                  },
+                })
+                go(partAt(props.of.id, props.part.id))
+              }}
+            />
+          </Show>
+          <Show when={other() && compare()}>
+            {(to) => (
+              <a class="btn" href={to()}>
+                Compare
+              </a>
+            )}
+          </Show>
+          <Show when={isNew() || v()?.state === 'going in'}>
+            <Act
+              of={deciding}
+              what="in"
+              class="btn main"
+              text={v()?.state === 'going in' ? 'Going into the game' : 'Put it in the game'}
+              now="Putting it in"
+              disabled={!v()?.ready || v()?.state === 'going in'}
+              do={() => post(`/versions/${(v() as Version).id}/put`)}
+            />
+          </Show>
+        </>
+      }
+      right={<Right of={props.of} part={props.part} now={props.now} game={game} />}
+    >
+      <div class="look">
+        <Trouble of={deciding} />
+        <Show when={v()?.trouble}>
+          <p class="note" role="alert">
+            {v()?.trouble}
+          </p>
+        </Show>
+        <Show when={v()?.state === 'going in'}>
+          <p class="row quiet" role="status">
+            <i class="spin" />
+            The game is built with this version, and its own checks run. Then it goes in.
+          </p>
+        </Show>
+        <Theatre
+          of={props.of}
+          now={props.now}
+          game={game}
+          title={`${props.part.name}, ${props.now.name.toLowerCase()}`}
+          compare={compare()}
+        />
+        <Show when={(v()?.held.length ?? 0) > 0}>
+          <HeldBack v={v() as Version} />
+        </Show>
+        <Show when={(v()?.steps.length ?? 0) > 0}>
+          <section class="stack">
+            <h2>How it came about</h2>
+            <Strip steps={(v() as Version).steps} begun={(v() as Version).begun} />
+          </section>
+        </Show>
+        <Versions of={props.of} part={props.part} all={props.all} now={props.now} />
+      </div>
+    </Shell>
+  )
+}
+
+const PACES: [string, string][] = [
+  ['0.25', '1/4'],
+  ['0.5', '1/2'],
+  ['1', '1'],
+]
+
+/** The game, and what one does with its time. */
+function Theatre(props: { of: Project; now: Shown; game: Game; title: string; compare?: string | undefined }) {
+  let stage!: HTMLDivElement
+  return (
+    <section class="theatre" aria-label="The part alone">
+      <div class="stage" ref={stage}>
+        <Show
+          when={props.now.page}
+          fallback={
+            <p class="over" role="status">
+              <i class="spin" /> The game is being built
+            </p>
+          }
+        >
+          {(page) => <Stage of={props.game} page={page()} address={props.now.address} title={props.title} />}
+        </Show>
+        <Show when={props.now.page && !props.game.there()}>
+          <Show when={props.now.picture}>
+            <img class="cover" src={pictureAt(props.now.picture)} alt="" />
+          </Show>
+          <p class="over" role="status" data-over-picture="">
+            <i class="spin" /> It begins in a moment
+          </p>
+        </Show>
+      </div>
+      <Clock games={[props.game]}>
+        <Show when={props.compare}>
+          {(to) => (
+            <a
+              class="btn plain icon"
+              href={to()}
+              aria-label="Compare with another version"
+              title="Compare with another version"
+            >
+              <Icon of={Columns2} />
+            </a>
+          )}
+        </Show>
+        <button
+          type="button"
+          class="btn plain icon"
+          aria-label="Fill the screen"
+          title="Fill the screen"
+          onClick={() => stage.requestFullscreen()}
+        >
+          <Icon of={Maximize2} />
+        </button>
+      </Clock>
+    </section>
+  )
+}
+
+/** Play, stand still, begin again and go slower, for one game or for two at once. */
+export function Clock(props: { games: Game[]; children?: unknown }) {
+  const [pace, setPace] = createSignal('1')
+  const say = (words: string) => {
+    for (const game of props.games) game.say(words)
+  }
+  const still = () => props.games[0]?.told()?.still ?? false
+  const off = () => !props.games.every((g) => g.there())
+  return (
+    <div class="row clock">
+      <button
+        type="button"
+        class="btn plain icon"
+        disabled={off()}
+        aria-label={still() ? 'Go on' : 'Stand still'}
+        title={still() ? 'Go on' : 'Stand still'}
+        onClick={() => say(still() ? 'still no' : 'still')}
+      >
+        <Icon of={still() ? Play : Pause} />
+      </button>
+      <button
+        type="button"
+        class="btn plain icon"
+        disabled={off()}
+        aria-label="One step on"
+        title="One step on"
+        onClick={() => say('step')}
+      >
+        <Icon of={SkipForward} />
+      </button>
+      <button
+        type="button"
+        class="btn plain icon"
+        disabled={off()}
+        aria-label="From the beginning"
+        title="From the beginning"
+        onClick={() => say('again')}
+      >
+        <Icon of={RotateCcw} />
+      </button>
+      <span class="quiet small push">Speed</span>
+      <fieldset class="pick" aria-label="Speed">
+        <For each={PACES}>
+          {([to, text]) => (
+            <button
+              type="button"
+              disabled={off()}
+              aria-pressed={pace() === to ? 'true' : 'false'}
+              onClick={() => {
+                setPace(to)
+                say(`pace ${to}`)
+              }}
+            >
+              {text}
+            </button>
+          )}
+        </For>
+      </fieldset>
+      {props.children as never}
+    </div>
+  )
+}
+
+function Versions(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
+  return (
+    <section class="versions stack">
+      <h2>Versions</h2>
+      <ul class="strip">
+        <For each={props.all} keyed={(s) => s.id}>
+          {(s) => (
+            <li>
+              <a
+                href={partAt(props.of.id, props.part.id, s().id)}
+                aria-current={s().id === props.now.id ? 'true' : undefined}
+              >
+                <Show when={s().picture} fallback={<span class="shot" />}>
+                  <img class="shot" src={pictureAt(s().picture)} alt="" />
+                </Show>
+                <span class="row">
+                  <strong>{s().name}</strong>
+                  <Show when={s().id !== 'game' && s().version?.state === 'new'}>
+                    <i class="dot wants" role="img" aria-label="waits for you" />
+                  </Show>
+                </span>
+                <span class="quiet small cut">{s().state}</span>
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+    </section>
+  )
+}
+
+/** One picture for each step of a helper. */
+function Strip(props: { steps: Step[]; begun: number; picked?: number | undefined; pick?: (id: number) => void }) {
+  return (
+    <ol class="strip film">
+      <For each={props.steps} keyed={(s) => s.id}>
+        {(s) => (
+          <li>
+            <button
+              type="button"
+              aria-pressed={props.picked === s().id ? 'true' : 'false'}
+              disabled={!props.pick}
+              onClick={() => props.pick?.(s().id)}
+            >
+              <Show when={s().picture} fallback={<span class="shot" />}>
+                <img class="shot" src={pictureAt(s().picture)} alt="" />
+              </Show>
+              <strong>{span(s().at - props.begun)}</strong>
+              <span class={`small cut ${s().trouble ? 'wrong' : 'quiet'}`}>
+                {s().trouble ? 'Does not build yet' : s().words || 'A step'}
+              </span>
+            </button>
+          </li>
+        )}
+      </For>
+    </ol>
+  )
+}
+
+/** What a helper changed without being asked. It is out until the person lets it in. */
+function HeldBack(props: { v: Version }) {
+  const deciding = useWork()
+  const [asked, setAsked] = createSignal(false)
+  const open = createMemo(() => props.v.held.filter((h) => h.state === 'held'))
+  const done = createMemo(() => props.v.held.filter((h) => h.state !== 'held'))
+  return (
+    <section class="held" aria-label="Held back">
+      <For each={open()} keyed={(h) => h.id}>
+        {(h) => (
+          <div class="row">
+            <Icon of={ShieldAlert} size={16} />
+            <div>
+              <strong>Held back after {span(h().at - props.v.begun)}</strong>
+              <p>
+                It began to change {h().what === 'the file' ? '' : `${h().what} in `}
+                <span class="mono">{h().file}</span>. You did not ask for that.
+              </p>
+            </div>
+            <div class="row push">
+              <Act
+                of={deciding}
+                what={`${h().id} in`}
+                text="Allow it"
+                now="Allowing"
+                do={() => post(`/held/${h().id}`, { allow: true })}
+              />
+              <Act
+                of={deciding}
+                what={`${h().id} out`}
+                text="Keep it out"
+                now="Keeping it out"
+                do={() => post(`/held/${h().id}`, { allow: false })}
+              />
+            </div>
+          </div>
+        )}
+      </For>
+      <Trouble of={deciding} />
+      <Show when={done().length > 0}>
+        <button
+          type="button"
+          class="btn plain"
+          aria-expanded={asked() ? 'true' : 'false'}
+          onClick={() => setAsked(!asked())}
+        >
+          {done().length === 1 ? 'One change was decided' : `${done().length} changes were decided`}
+        </button>
+        <Show when={asked()}>
+          <ul>
+            <For each={done()} keyed={(h) => h.id}>
+              {(h) => (
+                <li class="quiet small">
+                  {h().state === 'allowed' ? 'Let in: ' : 'Kept out: '}
+                  {h().what} in <span class="mono">{h().file}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </Show>
+    </section>
+  )
+}
+
+// ── The right side ──
+
+function Right(props: { of: Project; part: Part; now: Shown; game: Game }) {
+  return (
+    <>
+      <Settings of={props.of} part={props.part} now={props.now} game={props.game} />
+      <Show when={props.game.told()?.facts}>
+        <section>
+          <h2>What it says</h2>
+          <p class="quiet">{props.game.told()?.facts}</p>
+        </section>
+      </Show>
+      <Show when={(props.game.told()?.faults.length ?? 0) > 0}>
+        <section>
+          <h2>What went wrong in it</h2>
+          <For each={props.game.told()?.faults ?? []}>{(f) => <p class="wrong">{f}</p>}</For>
+        </section>
+      </Show>
+      <Show when={props.now.version?.kept.length}>
+        <Numbers v={props.now.version as Version} />
+      </Show>
+      <Show when={props.now.version?.told}>
+        <section>
+          <h2>What the helper says</h2>
+          <p class="quiet">{props.now.version?.told}</p>
+        </section>
+      </Show>
+      <Ask of={props.of} part={props.part} now={props.now} />
+      <MadeOf of={props.of} part={props.part} />
+    </>
+  )
+}
+
+/** Where the numbers of a version went. */
+function Numbers(props: { v: Version }) {
+  return (
+    <section>
+      <h2>What is different</h2>
+      <dl class="facts">
+        <For each={props.v.kept}>
+          {(k) => (
+            <>
+              <dt>{k.name}</dt>
+              <dd>
+                {k.from_} → {k.to}
+                <Show when={!k.in_game}>
+                  <span class="quiet"> only here, not in the game</span>
+                </Show>
+              </dd>
+            </>
+          )}
+        </For>
+      </dl>
+      <Show when={props.v.kept.every((k) => !k.in_game)}>
+        <p class="quiet">The game itself has no such number. Ask a helper to give it one.</p>
+      </Show>
+    </section>
+  )
+}
+
+const short = (value: string) => {
+  const n = Number(value)
+  return value !== '' && Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : value
+}
+
+/** The sliders of the part. The game follows at once, and only a click keeps them. */
+function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
+  const keeping = useWork()
+  const knobs = () => props.game.told()?.knobs ?? []
+  const names = createMemo(() => knobs().map((k) => `${k.kind} ${k.name}`), {
+    equals: (a: string[] | undefined, b: string[]) => a?.join('\n') === b.join('\n'),
+  })
+  /** What the address of this version says already is no change. */
+  const given = createMemo(
+    () =>
+      new Map(
+        (props.now.address.split('?')[1] ?? '')
+          .split('&')
+          .filter(Boolean)
+          .map((one) => one.split('=').map(decodeURIComponent) as [string, string]),
+      ),
+  )
+  const changed = createMemo(() =>
+    knobs().filter((k) => k.kind !== 'press' && short(k.value) !== short(given().get(k.name) ?? k.first)),
+  )
+  const back = () => {
+    for (const k of changed()) props.game.say(`set ${k.name} ${given().get(k.name) ?? k.first}`)
+  }
+  const keep = async () => {
+    const values = changed().map((k) => ({ name: k.name, value: short(k.value) }))
+    const made = await post<{ id: string }>(
+      `/projects/${props.of.id}/parts/${encodeURIComponent(props.part.id)}/keep`,
+      {
+        from: props.now.id === 'game' ? '' : props.now.id,
+        values,
+        words: values.map((v) => `${v.name} ${v.value}`).join(', '),
+      },
+    )
+    await props.of.again()
+    go(partAt(props.of.id, props.part.id, made.id))
+  }
+  return (
+    <section>
+      <div class="row">
+        <h2>Settings</h2>
+        <Show when={changed().length > 0}>
+          <button type="button" class="btn plain push" onClick={back}>
+            Back to {props.now.id === 'game' ? 'the game' : props.now.name.toLowerCase()}
+          </button>
+        </Show>
+      </div>
+      <Show
+        when={names().length > 0}
+        fallback={
+          <p class="quiet">
+            {props.game.there()
+              ? 'This part has no sliders. Ask a helper to give it some.'
+              : 'They come with the game.'}
+          </p>
+        }
+      >
+        <div class="knobs">
+          <For each={names()} keyed={(n) => n}>
+            {(n) => <Slider knob={() => knobs().find((k) => `${k.kind} ${k.name}` === n())} say={props.game.say} />}
+          </For>
+        </div>
+      </Show>
+      <Show when={changed().length > 0}>
+        <div class="stack">
+          <Act of={keeping} class="btn" text="Keep as a version" now="Keeping" icon={Check} do={keep} />
+          <Trouble of={keeping} />
+        </div>
+      </Show>
+    </section>
+  )
+}
+
+function Slider(props: { knob: () => Knob | undefined; say: (words: string) => void }) {
+  const first = untrack(props.knob) as Knob
+  const now = () => props.knob() ?? first
+  // While somebody drags, the hand counts and not what the game told a moment ago.
+  const [held, setHeld] = createSignal<string>()
+  const value = () => held() ?? now().value
+  const set = (to: string) => props.say(`set ${first.name} ${to}`)
+  const name = first.name.slice(0, 1).toUpperCase() + first.name.slice(1)
+  const fine = Math.max((first.high - first.low) / 200, 0.001)
+  if (first.kind === 'press')
+    return (
+      <button type="button" class="btn" onClick={() => props.say(`press ${first.name}`)}>
+        {name}
+      </button>
+    )
+  if (first.kind === 'yes')
+    return (
+      <label class="row">
+        <input
+          type="checkbox"
+          checked={now().value === 'yes' || now().value === 'true'}
+          onChange={(e) => set(e.currentTarget.checked ? 'yes' : 'no')}
+        />
+        {name}
+      </label>
+    )
+  if (first.kind === 'choice')
+    return (
+      <label class="stack">
+        {name}
+        <select class="input" onChange={(e) => set(e.currentTarget.value)}>
+          <For each={first.all}>
+            {(one) => (
+              <option value={one} selected={one === now().value}>
+                {one}
+              </option>
+            )}
+          </For>
+        </select>
+      </label>
+    )
+  return (
+    <label class="slider">
+      <span class="row">
+        <span>{name}</span>
+        <output class="push quiet">{short(value())}</output>
+      </span>
+      <input
+        type="range"
+        aria-label={name}
+        min={first.low}
+        max={first.high}
+        step={fine}
+        value={value()}
+        style={{ '--at': `${((Number(value()) - first.low) / (first.high - first.low || 1)) * 100}%` }}
+        onInput={(e) => {
+          setHeld(e.currentTarget.value)
+          set(e.currentTarget.value)
+        }}
+        onChange={() => setTimeout(() => setHeld(undefined), 300)}
+      />
+      <span class="row quiet small">
+        <span>{short(String(first.low))}</span>
+        <span class="push">{short(String(first.high))}</span>
+      </span>
+    </label>
+  )
+}
+
+const MINUTES = [5, 10, 20, 40, 60]
+let lastMinutes = 20
+
+function Ask(props: { of: Project; part: Part; now: Shown }) {
+  const asking = useWork()
+  const state = load<State>('/state')
+  const [words, setWords] = createSignal('')
+  const [minutes, setMinutes] = createSignal(lastMinutes)
+  const none = () => state.now() && !state.now()?.helper
+  const send = async () => {
+    const made = await post<{ id: string }>(`/projects/${props.of.id}/parts/${encodeURIComponent(props.part.id)}/ask`, {
+      from: props.now.id === 'game' ? '' : props.now.id,
+      words: words(),
+      minutes: minutes(),
+    })
+    setWords('')
+    await props.of.again()
+    go(partAt(props.of.id, props.part.id, made.id))
+  }
+  return (
+    <section>
+      <h2>Ask for a change</h2>
+      <form
+        class="ask"
+        onSubmit={(e) => {
+          e.preventDefault()
+          asking.run(send)
+        }}
+      >
+        <textarea
+          rows={3}
+          aria-label="What should be different?"
+          placeholder="What should be different?"
+          value={words()}
+          onInput={(e) => setWords(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) asking.run(send)
+          }}
+        />
+        <div class="row">
+          <a class="quiet small" href="/settings">
+            {none() ? 'No helper yet' : HELPERS[state.now()?.helper ?? '']}
+          </a>
+          <select
+            class="plain push"
+            aria-label="How long it may take"
+            onChange={(e) => {
+              lastMinutes = Number(e.currentTarget.value)
+              setMinutes(lastMinutes)
+            }}
+          >
+            <For each={MINUTES}>
+              {(m) => (
+                <option value={m} selected={m === minutes()}>
+                  {m} min
+                </option>
+              )}
+            </For>
+          </select>
+          <button
+            type="submit"
+            class="btn main icon"
+            aria-label="Ask"
+            title="Ask"
+            disabled={asking.busy() !== '' || words().trim() === ''}
+          >
+            <Show when={asking.busy()} fallback={<Icon of={ArrowUp} />}>
+              <i class="spin" />
+            </Show>
+          </button>
+        </div>
+      </form>
+      <Trouble of={asking} />
+      <p class="quiet small">
+        <Show when={none()} fallback="It makes a new version of this part. Nothing else changes.">
+          There is no helper on this computer. <a href="/settings">The settings say how to get one.</a>
+        </Show>
+      </p>
+    </section>
+  )
+}
+
+/** Which files and pieces of code belong to the part. A person can correct it. */
+function MadeOf(props: { of: Project; part: Part }) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <section>
+      <div class="row">
+        <h2>What it is made of</h2>
+        <button
+          type="button"
+          class="btn plain icon push"
+          aria-label="Correct what it is made of"
+          title="Correct what it is made of"
+          onClick={() => setOpen(true)}
+        >
+          <Icon of={Pencil} />
+        </button>
+      </div>
+      <Owns owns={props.part.owns} />
+      <Show when={open()}>
+        <Correct of={props.of} part={props.part} close={() => setOpen(false)} />
+      </Show>
+    </section>
+  )
+}
+
+/** Pieces of code under the name of their file. */
+function Owns(props: { owns: string[] }) {
+  const files = createMemo(() => {
+    const all = new Map<string, string[]>()
+    for (const o of props.owns) {
+      const [file = '', piece] = o.split('#')
+      all.set(file, [...(all.get(file) ?? []), ...(piece ? [piece] : [])])
+    }
+    return [...all]
+  })
+  return (
+    <ul class="owns">
+      <For each={files()}>
+        {([file, pieces]) => (
+          <li>
+            <span class="mono">{file}</span>
+            <Show when={pieces.length > 0}>
+              <span class="quiet small">{pieces.join(', ')}</span>
+            </Show>
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}
+
+function Correct(props: { of: Project; part: Part; close: () => void }) {
+  const saving = useWork()
+  const [name, setName] = createSignal(untrack(() => props.part.name))
+  const [owns, setOwns] = createSignal<string[]>(untrack(() => [...props.part.owns]))
+  const turn = (one: string, on: boolean) => setOwns(on ? [...owns(), one] : owns().filter((o) => o !== one))
+  const save = async () => {
+    await patch(`/projects/${props.of.id}/parts/${encodeURIComponent(props.part.id)}`, { name: name(), owns: owns() })
+    tell('It is written down in the project.')
+    props.close()
+  }
+  const box = (one: string, text: string) => (
+    <label class="row">
+      <input type="checkbox" checked={owns().includes(one)} onChange={(e) => turn(one, e.currentTarget.checked)} />
+      <span class="mono">{text}</span>
+    </label>
+  )
+  return (
+    <Sheet title={`What ${props.part.name} is made of`} wide close={props.close}>
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          saving.run(save)
+        }}
+      >
+        <p class="quiet">A helper may change only what is ticked here. All else in the game stays as it is.</p>
+        <label class="stack">
+          Name
+          <input class="input" value={name()} maxlength={100} onInput={(e) => setName(e.currentTarget.value)} />
+        </label>
+        <div class="choices">
+          <For each={props.of.now()?.code ?? []}>
+            {(c) => (
+              <details open={owns().some((o) => o === c.file || o.startsWith(`${c.file}#`))}>
+                <summary class="mono">{c.file}</summary>
+                {box(c.file, 'the whole file')}
+                <For each={c.names}>{(n) => box(`${c.file}#${n}`, n)}</For>
+              </details>
+            )}
+          </For>
+        </div>
+        <Trouble of={saving} />
+        <div class="row">
+          <Act of={saving} class="btn main push" text="Save" now="Saving" />
+        </div>
+      </form>
+    </Sheet>
+  )
+}
+
+// ── While a helper works ──
+
+function Making(props: { of: Project; part: Part; v: Version }) {
+  const working = useWork()
+  const [picked, setPicked] = createSignal<number>()
+  const [saying, setSaying] = createSignal(false)
+  const [now, setNow] = createSignal(Date.now())
+  const timer = setInterval(() => setNow(Date.now()), 1000)
+  onCleanup(() => clearInterval(timer))
+  const time = () => now() + props.of.ahead()
+  const step = createMemo(
+    () => props.v.steps.find((s) => s.id === picked()) ?? props.v.steps.findLast((s) => s.picture),
+  )
+  const whole = () => props.v.until - props.v.begun
+  const gone = () => Math.min(Math.max(time() - props.v.begun, 0), whole())
+  const waits = () => props.of.now()?.work.find((w) => w.about === props.v.id)?.state === 'waiting'
+  createEffect(
+    () => props.v.steps.length,
+    () => setPicked(undefined),
+  )
+  return (
+    <Shell
+      title={props.part.name}
+      about={`Version ${props.v.number}, being made by ${helperName(props.v.helper)}`}
+      menu={menuOf(props.of)}
+      bar={<Bar of={props.of} />}
+      list={<PartList of={props.of} kind={props.part.kind} />}
+      actions={
+        <>
+          <button type="button" class="btn" onClick={() => setSaying(true)}>
+            Say something
+          </button>
+          <Act
+            of={working}
+            what="stop"
+            class="btn main"
+            text="Stop and show me"
+            now="Stopping"
+            do={() => post(`/versions/${props.v.id}/stop`)}
+          />
+        </>
+      }
+      right={
+        <>
+          <section>
+            <h2>What you asked</h2>
+            <p class="quiet">{props.v.words}</p>
+          </section>
+          <section>
+            <div class="row">
+              <h2>Time</h2>
+              <Act
+                of={working}
+                what="time"
+                class="btn plain push"
+                text="Add 10 minutes"
+                now="Adding"
+                do={() => post(`/versions/${props.v.id}/time`, { minutes: 10 })}
+              />
+            </div>
+            <p>
+              {span(gone())} of {Math.round(whole() / 60_000)} minutes
+            </p>
+            <progress max={whole()} value={gone()} aria-label="Time" />
+            <p class="quiet small">Then it stops and shows you what it has.</p>
+          </section>
+          <section>
+            <h2>It may change</h2>
+            <Owns owns={props.part.owns} />
+          </section>
+          <section>
+            <h2>It leaves alone</h2>
+            <p class="row quiet">
+              <Icon of={Lock} size={14} />
+              Everything else in the game
+            </p>
+          </section>
+          <Show when={props.v.told}>
+            <section>
+              <h2>What it does now</h2>
+              <p class="quiet">{props.v.told}</p>
+            </section>
+          </Show>
+        </>
+      }
+    >
+      <div class="look">
+        <Trouble of={working} />
+        <section class="theatre" aria-label="The newest picture">
+          <div class="stage">
+            <Show
+              when={step()?.picture || props.of.portrait(props.part.id)}
+              fallback={<p class="over quiet">There is no picture yet</p>}
+            >
+              {(name) => (
+                <img
+                  class="cover"
+                  src={pictureAt(name())}
+                  alt={
+                    step()
+                      ? `The part after ${span((step() as Step).at - props.v.begun)}`
+                      : 'The part as it is in the game'
+                  }
+                />
+              )}
+            </Show>
+            <Show when={!step()}>
+              <p class="over" role="status" data-over-picture="">
+                <i class="spin" />{' '}
+                {waits()
+                  ? 'It begins when another helper is done'
+                  : 'It works. The first picture comes with its first step'}
+              </p>
+            </Show>
+          </div>
+        </section>
+        <Show when={props.v.held.length > 0}>
+          <HeldBack v={props.v} />
+        </Show>
+        <Show when={props.v.steps.length > 0}>
+          <Strip steps={props.v.steps} begun={props.v.begun} picked={step()?.id} pick={setPicked} />
+        </Show>
+        <Ideas of={props.of} part={props.part.id} />
+      </div>
+      <Show when={saying()}>
+        <Say v={props.v} work={working} close={() => setSaying(false)} />
+      </Show>
+    </Shell>
+  )
+}
+
+function Ideas(props: { of: Project; part: string }) {
+  const all = createMemo(() => props.of.now()?.ideas.filter((i) => i.part === props.part) ?? [])
+  return (
+    <Show when={all().length > 0}>
+      <section class="stack">
+        <h2>Ideas it had, kept for you</h2>
+        <ul class="lines">
+          <For each={all()} keyed={(i) => i.id}>
+            {(i) => <li>{i().words}</li>}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  )
+}
+
+function Say(props: { v: Version; work: Work; close: () => void }) {
+  const [words, setWords] = createSignal('')
+  const send = async () => {
+    await post(`/versions/${props.v.id}/say`, { words: words() })
+    tell('The helper hears it in a moment.')
+    props.close()
+  }
+  return (
+    <Sheet title="Say something to the helper" close={props.close}>
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          props.work.run(send, 'say')
+        }}
+      >
+        <textarea
+          class="input"
+          rows={4}
+          aria-label="What you want to say"
+          value={words()}
+          onInput={(e) => setWords(e.currentTarget.value)}
+        />
+        <Trouble of={props.work} />
+        <div class="row">
+          <Act
+            of={props.work}
+            what="say"
+            class="btn main push"
+            text="Send"
+            now="Sending"
+            disabled={words().trim() === ''}
+          />
+        </div>
+      </form>
+    </Sheet>
+  )
+}

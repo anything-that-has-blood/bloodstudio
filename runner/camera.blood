@@ -1,0 +1,122 @@
+/// Takes pictures of a game with Chromium, which draws it here without a graphics card. Turns of 1/60 s make the same moment give the same picture.
+namespace runner
+
+/// Chrome reads from 3 and writes to 4, so nobody else on this computer can speak to it. Between two messages is a zero.
+const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
+/// The game lays itself out for a window of this size, and draws half as many points in each direction: four times less work.
+const WIDE: u32 = 1280
+const HIGH: u32 = 720
+/// Turns of 1/60 s, a picture of the last one, and nothing drawn before it that nobody sees.
+const HOW: str = "BLOODBIT_PICTURE=page&BLOODBIT_WINDOW=1&BLOODBIT_SPARING=1&BLOODBIT_SAMPLES=1"
+/// A picture takes about 7 s. One that takes so long will never come.
+const PATIENCE: u64 = 90 * A_SECOND
+/// Draws WebGPU on the processor.
+const SOFTWARE: Vec<str> = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+/// The picture of the game as WebP, which is a tenth of a PNG. Also says why there is none.
+const ASK: str = r#"(async () => {
+    if (document.documentElement.dataset.state === "failed") return "error: " + document.querySelector('#message').textContent;
+    if (!globalThis.lastPicture) return "";
+    const drawn = await createImageBitmap(await (await fetch(lastPicture)).blob());
+    const small = new OffscreenCanvas(drawn.width, drawn.height);
+    small.getContext("2d", { willReadFrequently: true }).drawImage(drawn, 0, 0);
+    const bytes = new Uint8Array(await (await small.convertToBlob({ type: "image/webp", quality: 0.86 })).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(text);
+})()"#
+
+linear struct Chrome { child: std.sys.IoChild, heard: std.bytes.Bytes, seen: u64, last: u64, session: str }
+
+/// Finds Chrome where the usual systems have it.
+priv fn chrome_program() -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    if std.sys.Env.var_non_empty("CHROME_BIN") is .Some(p) { return p }
+    for p in ["/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"] { if std.sys.Fs.exists(p) ?? false { return p.clone() } }
+    fail Trouble { why: "There is no Chrome or Chromium here, which takes the pictures. Install one, or name it in CHROME_BIN." }
+}
+
+priv fn open_chrome(profile: str, address: str) -> Chrome needs { Tools } fails { Trouble } {
+    std.sys.Fs.remove_tree(profile) ?? ()
+    let command = std.sys.command("/bin/sh")
+    // It finds the server of the studio and no other address.
+    let host = (address.split("://")[1].split("/"))[0].split(":")[0].clone()
+    command.args = ["-c", PIPES.clone(), chrome_program()?, "--headless=new", "--no-first-run", "--disable-extensions", "--no-sandbox", "--disable-dev-shm-usage", "--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE $host", "--remote-debugging-pipe", "--user-data-dir=$profile"]
+    for w in SOFTWARE { command.args.push(w.clone()) }
+    command.args.push("about:blank")
+    command.env = .Some(given_env([]))
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
+    Chrome { child: move child, heard: std.bytes.Bytes.new(), seen: 0, last: 0, session: "" }
+}
+
+priv fn close_chrome(move c: Chrome, profile: str) needs { std.sys.Fs, std.sys.Process } {
+    let Chrome { child, .. } = move c
+    std.sys.IoChild.abort(move child)
+    std.sys.Fs.remove_tree(profile) ?? ()
+}
+
+/// Asks for one thing and waits for its answer, as JSON.
+fn Chrome.ask(mut c: Chrome, method: str, params: str, until: u64) -> str needs { std.sys.Clock } fails { Trouble } {
+    c.last += 1
+    let session = if c.session == "" { "" } else { ",\"sessionId\":\"${c.session}\"" }
+    let text = "{\"id\":${c.last},\"method\":\"$method\",\"params\":$params$session}\0"
+    std.sys.IoChild.write_all(mut c.child, std.bytes.of_str(text)) catch { _ => fail Trouble { why: "Chrome ended before the picture was there." } }
+    let mark = "{\"id\":${c.last},"
+    loop {
+        let got = c.next(until) ?? fail Trouble { why: "The picture took too long, or Chrome ended." }
+        if got.starts_with(mark) { return got }
+    }
+}
+
+fn Chrome.next(mut c: Chrome, until: u64) -> Option<str> needs { std.sys.Clock } {
+    loop {
+        let all = c.heard.view_of()
+        while c.seen < all.len() && all[c.seen] != 0 { c.seen += 1 }
+        if c.seen < all.len() {
+            let text = std.text.from_utf8_lossy(std.slice.to_vec(all[0..c.seen]))
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(all[c.seen + 1..])
+            c.heard = rest
+            c.seen = 0
+            return .Some(text)
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { return .None }
+        let got = std.sys.IoChild.read_stdout_within(mut c.child, mut c.heard, until - now) catch { _ => return .None }
+        if got == 0 { return .None }
+    }
+}
+
+/// A text deep in an answer, or an empty one.
+priv fn deep(json: str, path: [str]) -> str {
+    let now = json.clone()
+    for p in path { now = try { std.text.from_utf8_lossy(std.json.Cursor.new(now).field(p)?.raw()?) } catch { _ => return "" } }
+    std.json.decode<str>(now) ?? ""
+}
+
+/// What a game shows at an address of its sandbox after so many seconds, as WebP. An empty address is the game itself.
+priv fn picture_of(page: str, address: str, seconds: f64, profile: str) -> Vec<u8> needs { Tools } fails { Trouble } {
+    let c = open_chrome(profile, page)?
+    let got = try c.shoot(page, address, seconds)
+    close_chrome(move c, profile)
+    match got { .Ok(p) => p, .Err(e) => fail e }
+}
+
+fn Chrome.shoot(mut c: Chrome, page: str, address: str, seconds: f64) -> Vec<u8> needs { std.sys.Clock } fails { Trouble } {
+    let until = std.sys.Clock.now() + PATIENCE
+    let target = deep(c.ask("Target.createTarget", "{\"url\":\"about:blank\"}", until)?, ["result", "targetId"])
+    c.session = deep(c.ask("Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}", until)?, ["result", "sessionId"])
+    let _ = c.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$WIDE,\"height\":$HIGH,\"deviceScaleFactor\":0.5,\"mobile\":false}", until)?
+    let _ = c.ask("Page.enable", "{}", until)?
+    if address != "" {
+        let script = "document.addEventListener('bloodbit', () => { bloodbit.send('sandbox outside'); bloodbit.send(${std.json.encode("sandbox go $address")}); })"
+        let _ = c.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(script)}}", until)?
+    }
+    let frames = std.num.max((seconds * 60.0).to_i64(), 2)
+    let _ = c.ask("Page.navigate", "{\"url\":${std.json.encode("$page?$HOW&BLOODBIT_FRAMES=$frames")}}", until)?
+    while std.sys.Clock.now() < until {
+        std.sys.Clock.sleep(std.time.millis(120))
+        let got = deep(c.ask("Runtime.evaluate", "{\"expression\":${std.json.encode(ASK)},\"awaitPromise\":true,\"returnByValue\":true}", until)?, ["result", "result", "value"])
+        if got.starts_with("error: ") { fail Trouble { why: "The game does not run: ${got["error: ".len()..]}" } }
+        if got != "" { return std.enc.base64_decode_vec(std.bytes.of_str(got), .Standard) catch { _ => fail Trouble { why: "Chrome gave no picture." } } }
+    }
+    fail Trouble { why: "The game gave no picture in ${PATIENCE / A_SECOND} seconds." }
+}

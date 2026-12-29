@@ -1,0 +1,273 @@
+/// Lets a helper change one part of a game, and keeps it at that: the fence, the clock, and a picture after each step.
+namespace runner
+
+@derive(std.Json) priv struct Tool { kind: str, model: str = "" }
+/// `until` is when the time ends, in milliseconds since 1970. `more` has what the person says about the task beyond the words: the idea and the look of the game.
+@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", seconds: f64 = 1.5 }
+@derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
+/// A change that nobody asked for. `patch` brings it back.
+@derive(std.Json) priv struct Held { file: str, what: str, patch: str, owns: Vec<str> }
+@derive(std.Json) priv struct Step { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<Held> }
+/// What the server wants of a job that runs.
+@derive(std.Json) priv struct Orders { stop: bool = false, until: i64 = 0, words: Vec<str> = [], owns: Vec<str> = [], patches: Vec<str> = [] }
+
+/// The state of a job.
+struct Making {
+    job: Job, a: AskIn, repo: Repo
+    /// The files at the beginning.
+    base: str
+    /// The last state that got its own step, and the last one that built.
+    seen: str, good: str = ""
+    /// What the helper said since the last step, and all in the end.
+    said: str = "", last: str = "", cost: f64 = 0.0
+    owns: Vec<str>
+    heard: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+const COMMAND: str = r#"#!/bin/sh
+# studio look           builds the game, takes a picture of your part, and says what was held back
+# studio later "WORDS"  keeps an idea for the person. Do not build it now.
+here=$(dirname "$0")
+name=$$
+printf '%s\n' "$*" > "$here/new.$name" && mv "$here/new.$name" "$here/ask.$name"
+while [ ! -f "$here/answer.$name" ]; do sleep 0.2; done
+cat "$here/answer.$name"
+rm -f "$here/answer.$name"
+"#
+
+/// What the helper reads before it begins.
+priv fn task(a: AskIn) -> str {
+    let owned = std.text.join(a.owns_lines(), "\n")
+    "You change one part of a game that is written in Blood with the engine bloodbit. A person who does not read code asked for it, and judges it by looking.
+
+THE PART: ${a.part.name} (${a.part.kind})${if a.part.about == "" { "" } else { ". ${a.part.about}" }}
+WHAT THEY SAID: ${a.words}
+${if a.more == "" { "" } else { "\nTHE GAME:\n${a.more}\n" }}
+YOU MAY CHANGE ONLY THIS:
+$owned
+You may add new functions and files beside them. Everything else is put back after each step, tests too. When you need more, say so in your last words.
+
+HOW TO WORK
+- `sh .studio/studio look` builds the game, takes the picture that the person sees, and tells you what was held back. The picture is then in .studio/look.webp: open it. Do this after each small step, and always at the end.
+- `sh .studio/studio later \"WORDS\"` keeps an idea that is not the task. Do not build it.
+- The part can be seen at ${a.part.address}. Its file cases.blood has the sliders: give one to each number that the person may want to change, with `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`.
+- AGENTS.md and bloodbit/docs explain the game and the engine. There is no Git here.
+- Do only what they asked, in small steps, and stop when it is done. Your last words go to the person: one or two plain sentences without code about what is different now."
+}
+
+fn AskIn.owns_lines(a: AskIn) -> Vec<str> { a.part.owns.map({ o => { let h = o.split("#"); if h.len() > 1 { "- ${h[1]} in ${h[0]}" } else { "- the file $o" } } }) }
+
+/// The program of the helper, with its words. Its task comes over the input.
+priv fn helper_command(t: Tool) -> Vec<str> needs { std.sys.Env } fails { Trouble } {
+    match t.kind {
+        "claude" => {
+            let words = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep", "--strict-mcp-config", "--no-session-persistence"].to_vec()
+            if t.model != "" { words.push("--model"); words.push(t.model.clone()) }
+            words
+        }
+        "codex" => {
+            let words = ["codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write"].to_vec()
+            if t.model != "" { words.push("--model"); words.push(t.model.clone()) }
+            words.push("-")
+            words
+        }
+        "own" => {
+            let words = (std.sys.Env.var("HELPER") ?? "").split(" ").filter({ w => w != "" })
+            if words.is_empty() { fail Trouble { why: "Choose in the settings which helper does the work." } }
+            words
+        }
+        _ => fail Trouble { why: "Choose in the settings which helper does the work." }
+    }
+}
+
+/// Words for the helper, in the form that it reads.
+priv fn as_input(kind: str, words: str) -> str { if kind == "claude" { "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(words)}}]}}\n" } else if kind == "own" { "{\"say\":${std.json.encode(words)}}\n" } else { "$words\n" } }
+
+priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } {
+    let words = helper_command(a.helper)?
+    let repo = repo_of(job.folder)?
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(a.commit, engines())?
+        std.sys.Fs.make_dir_all("${slot.path}/.studio") catch { _ => fail Trouble { why: "The folder of the helper cannot be made." } }
+        std.sys.write_text("${slot.path}/.studio/studio", COMMAND) ?? ()
+        let base = slot.tree()?
+        let m = Making { job: job.clone(), a: a.clone(), repo: repo.clone(), base: base.clone(), seen: base, owns: a.part.owns.clone() }
+        m.go(slot, words)?
+        m
+    }
+    // The helper could have changed the engine in its copy.
+    slot.renew_engine()
+    give_back(move slot)
+    match got {
+        .Ok(m) => std.json.encode(AskOut { commit: m.good.clone(), words: m.last.clone(), cost: m.cost })
+        .Err(e) => fail e
+    }
+}
+
+fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails { Trouble } {
+    let command = std.sys.command(words[0])
+    for w in words[1..] { command.args.push(w.clone()) }
+    command.cwd = slot.path.clone()
+    command.env = .Some(given_env([]))
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
+    std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, task(m.a)))) ?? ()
+    if m.a.helper.kind == "codex" { std.sys.IoChild.close_stdin(mut child) }
+    let got = try m.watch(slot, mut child)
+    std.sys.IoChild.abort(move child)
+    if got is .Err(e) { fail e }
+    // What is there now counts, also when the time was over.
+    let _ = m.step(slot)
+}
+
+/// Runs until the helper is done, its time is over, or the person stops it.
+fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) needs { Tools } fails { Trouble } {
+    let asked = 0u64
+    let changed_at = 0u64
+    let state = m.seen.clone()
+    let until = m.a.until
+    while true {
+        let left = std.sys.IoChild.read_stdout_within(mut child, mut m.heard, 200_000_000) catch { e => if e.kind == .TimedOut || e.kind == .WouldBlock { 1 } else { 0 } }
+        let ended = m.hear()
+        m.answer(slot)
+        let now = std.sys.Clock.now()
+        if left == 0 { return }
+        if now.saturating_sub(asked) < A_SECOND { continue }
+        asked = now
+        let (status, body) = Home.post("/internal/say", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(m.last)}}")
+        if status == 404 { return }
+        if status == 200 {
+            let orders = std.json.decode<Orders>(body) ?? Orders {}
+            if orders.stop { return }
+            if orders.until > 0 { until = orders.until }
+            for o in orders.owns { if !m.owns.contains(o) { m.owns.push(o.clone()) } }
+            for p in orders.patches { let _ = try slot.patch(p) }
+            for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false }
+        }
+        if ended { std.sys.IoChild.close_stdin(mut child) }
+        if std.sys.Clock.wall().ns / 1_000_000 > until { return }
+        let tree = slot.tree() catch { _ => continue }
+        if tree != state { state = tree; changed_at = now } else if state != m.seen && now - changed_at > 2 * A_SECOND { m.step(slot) }
+    }
+}
+
+/// Reads what the helper says. True when it says that it is done.
+fn Making.hear(mut m: Making) -> bool {
+    let text = std.text.from_utf8_lossy(m.heard.view_of())
+    let end = text.rfind("\n") ?? return false
+    m.heard = std.bytes.Bytes.new()
+    m.heard.push_str(text[end + 1..])
+    let done = false
+    for line in text[0..end].clone().split("\n") {
+        let words = match m.a.helper.kind {
+            "claude" => {
+                if deep(line, ["type"]) == "result" { done = true; m.cost += number_in(line, "total_cost_usd"); deep(line, ["result"]) } else if deep(line, ["type"]) == "assistant" { spoken(line) } else { "" }
+            }
+            "codex" => if deep(line, ["item", "type"]) == "agent_message" { deep(line, ["item", "text"]) } else { "" }
+            _ => { if line.contains("\"done\"") { done = true }; deep(line, ["say"]) }
+        }
+        if words.trim() != "" { m.last = words.trim().clone(); m.said = m.last.clone() }
+    }
+    done
+}
+
+priv fn number_in(json: str, name: str) -> f64 { try { std.json.Cursor.new(json).field(name)?.as_f64()? } catch { _ => 0.0 } }
+
+/// The words in a message of Claude Code. Its other pieces are tools that it uses.
+priv fn spoken(line: str) -> str {
+    let out = ""
+    try {
+        let all = std.json.Cursor.new(line).field("message")?.field("content")?
+        for i in 0..20u64 {
+            let one = std.text.from_utf8_lossy(all.index(i)?.raw()?)
+            if deep(one, ["type"]) == "text" { out = deep(one, ["text"]) }
+        }
+    } catch { _ => () }
+    out
+}
+
+/// Answers what the helper asked with the command `studio`.
+fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
+    let home = "${slot.path}/.studio"
+    for f in std.sys.Fs.list(home) ?? [] {
+        if !f.name.starts_with("ask.") { continue }
+        let words = (std.sys.Fs.read_text("$home/${f.name}") ?? "").trim().clone()
+        std.sys.Fs.remove("$home/${f.name}") ?? ()
+        let told = if words.starts_with("later ") {
+            let _ = Home.post("/internal/idea", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(words["later ".len()..])}}")
+            "The person will read it. Go on with the task."
+        } else if words == "look" { m.look_for_helper(slot, home) } else { "There is \"look\" and \"later WORDS\"." }
+        let name = f.name["ask.".len()..].clone()
+        std.sys.write_text("$home/telling.$name", "$told\n") ?? ()
+        std.sys.Fs.rename("$home/telling.$name", "$home/answer.$name") ?? ()
+    }
+}
+
+fn Making.look_for_helper(mut m: Making, slot: Slot, home: str) -> str needs { Tools } {
+    let s = m.step(slot)
+    let told: Vec<str> = []
+    for h in s.held { told.push("Held back, because the person did not ask for it: ${h.what} in ${h.file}. It is as it was before.") }
+    if s.trouble != "" { told.push(s.trouble.clone()) }
+    if s.picture != "" {
+        let (_, picture) = Home.post("/internal/show", "{\"picture\":\"${s.picture}\"}")
+        std.sys.Fs.write("$home/look.webp", std.enc.base64_decode_vec(std.bytes.of_str(picture), .Standard) ?? []) ?? ()
+        told.push("It builds. The picture is in .studio/look.webp")
+    }
+    if told.is_empty() { told.push("Nothing has changed since the last look.") }
+    std.text.join(told, "\n")
+}
+
+/// Puts back what the part does not own, builds the rest, and takes a picture of it.
+fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
+    let s = Step { job: m.job.id.clone(), words: std.mem.take(mut m.said), commit: "", page: "", picture: "", trouble: "", held: [] }
+    let got = try {
+        s.held = m.fence(slot)?
+        let tree = slot.tree()?
+        if tree == m.seen && s.held.is_empty() { return s }
+        if tree != m.seen {
+            m.seen = tree.clone()
+            s.commit = m.repo.commit(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
+            s.page = page_for(m.job, m.repo, s.commit, m.a.program)?
+            m.repo.keep(m.a.version, s.commit)?
+            m.good = s.commit.clone()
+            s.picture = take_picture(s.page, m.a.part.address, m.a.seconds)?
+        }
+    }
+    if got is .Err(e) { s.trouble = e.why.clone() }
+    let _ = Home.post("/internal/step", std.json.encode(s))
+    s
+}
+
+fn Making.fence(m: Making, slot: Slot) -> Vec<Held> needs { Tools } fails { Trouble } {
+    let now = slot.tree()?
+    if now == m.base { return [] }
+    let changed = m.repo.git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", m.base.clone(), now.clone()])?.text().split("\0").filter({ f => f != "" })
+    let out: Vec<(str, str, Vec<str>)> = []
+    let own = packages_in(m.repo.files(m.base)?)
+    for file in changed {
+        if m.owns.contains(file) { continue }
+        let place = "${slot.path}/$file"
+        let old = m.repo.git(["cat-file", "blob", "${m.base}:$file"])?
+        if !old.good {
+            // Something new. Beside the code or the art of the game it does no harm.
+            if (own.contains(folder_of(file)) || file.starts_with("assets/")) && !file.ends_with("package.blood") && !is_test(file) { continue }
+            std.sys.Fs.remove_tree(place) ?? ()
+            out.push((file.clone(), "a new file", [file.clone()]))
+            continue
+        }
+        let may = m.owns.filter({ o => o.starts_with("$file#") }).map({ o => o[file.len() + 1..].clone() })
+        let new = std.sys.Fs.read_text(place) ?? ""
+        if may.is_empty() || new == "" {
+            std.sys.Fs.write(place, old.out) ?? ()
+            out.push((file.clone(), if new == "" { "the file was taken away" } else { "the file" }, [file.clone()]))
+        } else {
+            let fenced = fence_file(old.text(), new, may)
+            if fenced.held.is_empty() { continue }
+            std.sys.write_text(place, fenced.text) ?? ()
+            out.push((file.clone(), std.text.join(fenced.held, ", "), fenced.held.map({ h => "$file#$h" })))
+        }
+    }
+    if out.is_empty() { return [] }
+    let after = slot.tree()?
+    out.map({ h => Held { file: h.0.clone(), what: h.1.clone(), owns: h.2.clone(), patch: (m.repo.git(["diff-tree", "-p", "--binary", "--no-renames", after.clone(), now.clone(), "--", h.0.clone()]) catch { _ => Ran { good: false, out: [], err: "" } }).text() } })
+}

@@ -32,12 +32,14 @@ export function Icon(props: { of: IconNode; size?: number }) {
   )
 }
 
-const [toasts, setToasts] = createSignal<{ id: number; text: string; going?: boolean }[]>([])
+const [toasts, setToasts] = createSignal<{ id: number; text: string; going?: boolean; way?: Way | undefined }[]>([])
 let count = 0
-export const tell = (text: string) => {
+type Way = { text: string; do: () => unknown }
+/** Says something for a moment. With a way to take it back it stays longer. */
+export const tell = (text: string, way?: Way) => {
   const id = ++count
-  setToasts((all) => [...all.slice(-2), { id, text }])
-  setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), 4500)
+  setToasts((all) => [...all.slice(-2), { id, text, way }])
+  setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), way ? 12_000 : 4500)
 }
 export const tellWhy = (error: unknown) => tell(error instanceof Error ? error.message : 'Something went wrong.')
 
@@ -61,6 +63,17 @@ export function Toasts() {
           <div class="toast">
             {t.going && <i class="spin" />}
             {t.text}
+            {t.way && (
+              <button
+                type="button"
+                onClick={() => {
+                  setToasts((all) => all.filter((one) => one.id !== t.id))
+                  Promise.resolve(t.way?.do()).catch(tellWhy)
+                }}
+              >
+                {t.way.text}
+              </button>
+            )}
           </div>
         )}
       </For>

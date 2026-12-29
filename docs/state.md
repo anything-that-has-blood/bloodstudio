@@ -14,14 +14,14 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | open |
 | 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | open |
 | 0.7 | Install the released command, and start it without the sources | `sh tools/release.sh`, then `sh tools/try/one.sh dist/NAME` and `sh tools/try/install.sh dist`; for Linux the run of `release.yml` | **proven** 2026-12-29 |
-| 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | open |
-| 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | open |
-| 1.3 | Move its sliders, and keep the numbers as a version | `node tools/try/sliders.mjs` | open |
-| 1.4 | Ask for a change and watch a picture of each step | `node tools/try/ask.mjs` | open |
-| 1.5 | Stop a helper, or let its time end, and keep what works | `node tools/try/stop.mjs` | open |
-| 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | open |
-| 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | open |
-| 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | open |
+| 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | **proven** 2026-12-29 |
+| 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | **proven** 2026-12-29 |
+| 1.3 | Move its sliders, and keep the numbers as a version | `node tools/try/sliders.mjs` | **working** (the session of 1.1) |
+| 1.4 | Ask for a change and watch a picture of each step | `node tools/try/ask.mjs` | **working** (the session of 1.1) |
+| 1.5 | Stop a helper, or let its time end, and keep what works | `node tools/try/stop.mjs` | **working** (the session of 1.1) |
+| 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | **working** (the session of 1.1) |
+| 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **working** (the session of 1.1) |
+| 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **working** (the session of 1.1) |
 | 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | open |
 | 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | open |
@@ -31,7 +31,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | open |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
-| 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | open |
+| 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | **proven** 2026-12-29 |
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | open |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs` | open |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs` | open |

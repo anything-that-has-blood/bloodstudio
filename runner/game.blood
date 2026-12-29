@@ -1,0 +1,100 @@
+/// Finds out what a game is made of: its parts, and which files and pieces of code each one owns.
+namespace runner
+
+/// A part of a game. `owns` has files, such as `assets/bell.ogg`, and pieces of code, such as `game/game.blood#Play.turn`.
+@derive(std.Json) pub struct Part { pub id: str, pub kind: str, pub name: str, pub about: str = "", pub address: str = "", pub owns: Vec<str> = [] }
+
+/// What a person can choose from when they say what a part owns.
+@derive(std.Json) priv struct Code { file: str, names: Vec<str> }
+
+@derive(std.Json) priv struct Found { folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code> }
+
+/// The file in a project that says what its parts are.
+const LIST: str = "studio.json"
+@derive(std.Json) priv struct Listed { parts: Vec<Part> }
+
+/// What the endings of files are. All else is no part of its own.
+const KINDS_OF_FILE: Vec<(str, str)> = [("model", "model"), ("material", "material"), ("png", "texture"), ("jpg", "texture"), ("webp", "texture"), ("ogg", "sound"), ("wav", "sound"), ("mp3", "sound"), ("sky", "look")]
+
+priv fn last_of(path: str, sign: str) -> str { let all = path.split(sign); all[all.len() - 1].clone() }
+
+priv fn folder_of(path: str) -> str { let end = path.rfind("/") ?? 0; path[0..end].clone() }
+
+/// `forest-floor` is for files, and "Forest floor" for people.
+priv fn title_of(name: str) -> str {
+    let words = name.replace("_", " ").replace("-", " ").trim().clone()
+    if words == "" { return "Part" }
+    "${words[0..1].upper()}${words[1..]}"
+}
+
+/// A name for addresses and for Git.
+priv fn id_of(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text.lower()) {
+        if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { out.push(std.text.from_utf8_lossy([b])) } else if !out.ends_with("-") && out != "" { out.push("-") }
+    }
+    if out.ends_with("-") { out[0..out.len() - 1].clone() } else { out }
+}
+
+priv fn is_test(path: str) -> bool { path.ends_with("_tests.blood") }
+
+/// The packages of the game itself, and not those of its engine.
+priv fn packages_in(files: Vec<str>) -> Vec<str> { files.filter({ f => f.ends_with("/package.blood") && !f.starts_with("bloodbit/") }).map({ f => folder_of(f) }) }
+
+priv fn code_in(repo: Repo, commit: str, files: Vec<str>) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let own = packages_in(files)
+    let out: Vec<(str, str)> = []
+    for f in files { if f.ends_with(".blood") && own.contains(folder_of(f)) && !f.ends_with("package.blood") { out.push((f.clone(), repo.file(commit, f)? ?? "")) } }
+    out
+}
+
+/// What the window says, and else the name of the folder.
+priv fn name_of(code: Vec<(str, str)>, folder: str) -> str {
+    for (path, text) in code {
+        if path.ends_with("cases.blood") || is_test(path) { continue }
+        let at = (text.find("Window { title: \"") ?? continue) + "Window { title: ".len()
+        if quoted(text, at) is .Some(q) { return q.0.clone() }
+    }
+    title_of(last_of(folder, "/"))
+}
+
+priv fn line_after(text: str, word: str) -> str { for line in text.split("\n") { if line.starts_with(word) { return line[word.len()..].trim().clone() } }; "" }
+
+priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let files = repo.files(commit)?
+    let code = code_in(repo, commit, files)?
+    let cases = code.find({ c => c.0.ends_with("/cases.blood") && c.1.contains("bloodbit.Game for") })
+    let main = code.find({ c => !c.0.ends_with("/cases.blood") && !is_test(c.0) && c.1.contains("bloodbit.Game for") }) ?? fail Trouble { why: "There is no game made with bloodbit in ${repo.folder}. A game has \"impl bloodbit.Game for\" in one of its files." }
+    let own = code.filter({ c => !c.0.ends_with("/cases.blood") && !is_test(c.0) })
+    let program = if cases is .Some(c) { "${folder_of(c.0)}.cases" } else { folder_of(main.0) }
+    let parts: Vec<Part> = []
+    if cases is .Some(c) {
+        for one in cases_in(c.1) {
+            let owns = guess(c.1, one, own).map({ g => "${g.0}#${g.1}" })
+            owns.push(c.0.clone())
+            parts.push(Part { id: id_of(one.name), kind: "mechanic", name: title_of(one.name), about: one.about.clone(), address: "$program#${one.name}", owns })
+        }
+    }
+    for f in files {
+        if f.starts_with("bloodbit/") { continue }
+        for (ending, kind) in KINDS_OF_FILE {
+            if !f.ends_with(".$ending") { continue }
+            let name = last_of(f, "/")
+            let about = line_after(repo.file(commit, "$f.txt")? ?? "", "about: ")
+            let owns = [f.clone()].to_vec()
+            if files.contains("$f.txt") { owns.push("$f.txt") }
+            parts.push(Part { id: id_of(f), kind: kind.clone(), name: title_of(name[0..name.len() - ending.len() - 1]), about, address: "$program#$f", owns })
+        }
+    }
+    // What a person said about a part counts more than what was found.
+    let listed = std.json.decode<Listed>(repo.file(commit, LIST)? ?? "") ?? Listed { parts: [] }
+    for i in 0..parts.len() { if listed.parts.find({ l => l.id == parts[i].id }) is .Some(l) { parts[i] = l.clone() } }
+    for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
+    Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }) }
+}
+
+test "names for people and for addresses" {
+    assert title_of("forest-floor") == "Forest floor" && title_of("") == "Part"
+    assert id_of("assets/Forest Floor.material") == "assets-forest-floor-material" && id_of("--") == ""
+    assert folder_of("game/a/b.blood") == "game/a" && last_of("game/a/b.blood", "/") == "b.blood"
+}

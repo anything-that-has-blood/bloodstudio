@@ -1,0 +1,79 @@
+import type { IconNode } from 'bloodicons/nodes'
+import { AudioLines, Box, Clapperboard, Gamepad2, Grid3x3, Palette, Sun } from 'bloodicons/nodes'
+import { createSignal, onCleanup } from 'solid-js'
+import { get, type Part, type Version, type Whole, why } from './api'
+
+/** The kinds of parts, in the order of the menu. */
+export const KINDS: { kind: string; one: string; many: string; icon: IconNode }[] = [
+  { kind: 'mechanic', one: 'Mechanic', many: 'Mechanics', icon: Gamepad2 },
+  { kind: 'scene', one: 'Scene', many: 'Scenes', icon: Clapperboard },
+  { kind: 'model', one: 'Model', many: 'Models', icon: Box },
+  { kind: 'material', one: 'Material', many: 'Materials', icon: Palette },
+  { kind: 'texture', one: 'Texture', many: 'Textures', icon: Grid3x3 },
+  { kind: 'sound', one: 'Sound', many: 'Sounds', icon: AudioLines },
+  { kind: 'look', one: 'Light and sky', many: 'Light and sky', icon: Sun },
+]
+export const kindOf = (kind: string) => KINDS.find((k) => k.kind === kind)
+
+/** A project that is open. The server says when something changed, and then all of it is loaded again. */
+export function open(id: string) {
+  const [now, setNow] = createSignal<Whole>()
+  const [lost, setLost] = createSignal('')
+  /** How far the clock of the server is ahead of ours. */
+  const [ahead, setAhead] = createSignal(0)
+  let asks = false
+  let more = false
+  const again = async () => {
+    // Several changes in a moment are one question.
+    if (asks) {
+      more = true
+      return
+    }
+    asks = true
+    do {
+      more = false
+      try {
+        const next = await get<Whole>(`/projects/${id}`)
+        setLost('')
+        setAhead(next.now - Date.now())
+        setNow(() => next)
+      } catch (error) {
+        setLost(why(error))
+      }
+    } while (more)
+    asks = false
+  }
+  const line = new EventSource(`/api/projects/${id}/live`)
+  line.onopen = () => again()
+  line.addEventListener('changed', () => again())
+  onCleanup(() => line.close())
+  again()
+
+  const portrait = (part: string) => now()?.portraits.find((p) => p.part === part)?.picture ?? ''
+  const versions = (part: string) => now()?.versions.filter((v) => v.part === part && v.state !== 'out') ?? []
+  return { id, now, lost, again, ahead, portrait, versions }
+}
+export type Project = ReturnType<typeof open>
+
+export const pictureAt = (name: string) => `/pictures/${name}`
+export const partAt = (project: string, part: string, version = '') =>
+  `/p/${project}/part/${encodeURIComponent(part)}${version ? `/${version}` : ''}`
+
+/** What a part wants from the person: `busy` while something is made, `wants` when a version waits for a decision. */
+export const wants = (all: Version[]): '' | 'busy' | 'wants' =>
+  all.some((v) => v.state === 'making' || v.state === 'going in')
+    ? 'busy'
+    : all.some((v) => v.state === 'new' && !v.trouble)
+      ? 'wants'
+      : ''
+
+export const nameOf = (p: Whole | undefined, part: string): Part | undefined => p?.parts.find((one) => one.id === part)
+
+export const HELPERS: Record<string, string> = { own: 'Your own helper', claude: 'Claude Code', codex: 'Codex' }
+export const helperName = (kind: string) => HELPERS[kind] ?? 'The helper'
+
+/** Minutes and seconds, such as 4:05. */
+export const span = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}

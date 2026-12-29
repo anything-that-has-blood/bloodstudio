@@ -1,0 +1,240 @@
+/// Runs other programs. Each word is an argument of its own, and never goes through a shell.
+namespace runner
+
+const MOST_SAID: u64 = 64_000_000
+const A_SECOND: u64 = 1_000_000_000
+
+struct Ran { good: bool, out: Vec<u8>, err: str }
+
+fn Ran.text(r: Ran) -> str { std.text.from_utf8_lossy(r.out) }
+
+/// All that a called program gets of the environment: no key of the studio.
+const PASSED_ON: Vec<str> = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TZ", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "BLOOD_WASM_LD", "SSH_AUTH_SOCK"]
+
+priv fn given_env(more: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for name in PASSED_ON { if !more.any({ m => m.0 == name }) && std.sys.Env.var_non_empty(name) is .Some(v) { out.push("$name=$v") } }
+    for (name, value) in more { out.push("$name=$value") }
+    out
+}
+
+priv fn run(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let command = std.sys.command(words[0])
+    for w in words[1..] { command.args.push(w.clone()) }
+    command.cwd = cwd.clone()
+    command.env = .Some(given_env(more))
+    command.timeout_ns = seconds * A_SECOND
+    let got = std.sys.run_bytes(command, MOST_SAID) catch { e => fail Trouble { why: if e.kind == .TimedOut { "\"${words[0]}\" took longer than $seconds seconds." } else { "The program \"${words[0]}\" cannot be started. Install it first." } } }
+    Ran { good: got.status == .Code(0), out: got.stdout.clone(), err: std.text.from_utf8_lossy(got.stderr) }
+}
+
+// ── Git ──
+
+/// Where the history of a project is. The copies in which the studio works have no way to it.
+struct Repo { git: str, folder: str }
+
+const NO_PROMPT: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0")]
+
+priv fn git_in(folder: str, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["git", "-C", folder.clone()].to_vec()
+    words.append_cloned(args)
+    run("", words, NO_PROMPT, 120)?
+}
+
+priv fn repo_of(folder: str) -> Repo needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = git_in(folder, ["rev-parse", "--absolute-git-dir"])?
+    if !got.good { fail Trouble { why: "The folder $folder is no Git repository. The studio needs one, so that nothing gets lost: run \"git init\" and commit the game there first." } }
+    Repo { git: got.text().trim().clone(), folder: folder.clone() }
+}
+
+fn Repo.git(r: Repo, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["git", "--git-dir", r.git.clone()].to_vec()
+    words.append_cloned(args)
+    run("", words, NO_PROMPT, 120)?
+}
+
+/// One line that Git must be able to tell.
+fn Repo.word(r: Repo, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = r.git(args)?
+    if !got.good { fail Trouble { why: "Git could not do this: ${last_line(got.err)}" } }
+    got.text().trim().clone()
+}
+
+priv fn last_line(text: str) -> str { let all = text.trim().split("\n"); all[all.len() - 1].trim().clone() }
+
+fn Repo.head(r: Repo) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = r.git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?
+    if !got.good { fail Trouble { why: "Nothing is committed in ${r.folder} yet. Commit the game there first." } }
+    got.text().trim().clone()
+}
+
+fn Repo.file(r: Repo, commit: str, path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = r.git(["cat-file", "blob", "$commit:$path"])?
+    if got.good { .Some(got.text()) } else { .None }
+}
+
+fn Repo.files(r: Repo, commit: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    r.git(["ls-tree", "-r", "-z", "--name-only", commit.clone()])?.text().split("\0").filter({ f => f != "" })
+}
+
+/// The person who asked is the author when Git knows their name.
+fn Repo.author(r: Repo) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let name = git_in(r.folder, ["config", "user.name"])?.text().trim().clone()
+    let mail = git_in(r.folder, ["config", "user.email"])?.text().trim().clone()
+    let (n, m) = if name != "" && mail != "" { (name, mail) } else { ("studio", "studio@localhost") }
+    [("GIT_AUTHOR_NAME", n.clone()), ("GIT_AUTHOR_EMAIL", m.clone()), ("GIT_COMMITTER_NAME", n), ("GIT_COMMITTER_EMAIL", m)]
+}
+
+fn Repo.commit(r: Repo, tree: str, parent: str, words: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = run("", ["git", "--git-dir", r.git.clone(), "commit-tree", tree.clone(), "-p", parent.clone(), "-m", words.clone()], r.author()?, 60)?
+    if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
+    got.text().trim().clone()
+}
+
+/// A version is kept under a name of its own, apart from the branches of the person.
+fn Repo.keep(r: Repo, version: str, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } { let _ = r.word(["update-ref", "refs/studio/$version", commit.clone()])? }
+fn Repo.forget(r: Repo, version: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } { let _ = r.git(["update-ref", "-d", "refs/studio/$version"])? }
+
+/// Brings a commit that follows the present one into the folder of the person. What they changed there and did not commit stays.
+fn Repo.advance(r: Repo, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let got = git_in(r.folder, ["merge", "--ff-only", "--quiet", commit.clone()])?
+    if !got.good {
+        let held = got.err.contains("would be overwritten")
+        fail Trouble { why: if held { "Files in ${r.folder} were changed outside the studio and are not committed. Commit them or take them back, then do this again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
+    }
+}
+
+// ── Copies in which the studio works ──
+
+/// A copy of a project. It stays there for the next job, because the second build in it is much faster than the first one.
+linear struct Slot { path: str, index: str, repo: Repo, lock: std.sys.Fs.Lock }
+
+const MOST_SLOTS: u64 = 4
+/// What never belongs to a version.
+const NOT_OURS: Vec<str> = [":(exclude).studio", ":(exclude)bloodbit"]
+
+priv fn take_slot(home: str, repo: Repo) -> Slot needs { Tools } fails { Trouble } {
+    std.sys.Fs.make_dir_all(home) catch { _ => fail Trouble { why: "The folder $home cannot be made." } }
+    for _ in 0..600 {
+        for n in 1..=MOST_SLOTS {
+            let got = std.sys.Fs.try_lock_path("$home/slot-$n.lock") catch { _ => fail Trouble { why: "The folder $home cannot be used." } }
+            if move got is .Some(lock) { return Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock } }
+        }
+        wait(500)
+    }
+    fail Trouble { why: "All copies of this project are in use. Stop one of the helpers, or wait for them." }
+}
+
+priv fn give_back(move s: Slot) needs { std.sys.Fs } { let Slot { lock, .. } = move s; std.sys.Fs.Lock.release(move lock) }
+
+fn Slot.git(s: Slot, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["git", "--git-dir", s.repo.git.clone(), "--work-tree", s.path.clone(), "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false"].to_vec()
+    words.append_cloned(args)
+    let env = NO_PROMPT.clone()
+    env.push(("GIT_INDEX_FILE", s.index.clone()))
+    run(s.path, words, env, 120)?
+}
+
+/// Makes the copy what a commit says, engine included.
+fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
+    std.sys.Fs.make_dir_all(s.path) catch { _ => fail Trouble { why: "The folder ${s.path} cannot be made." } }
+    let read = s.git(["read-tree", "--reset", "-u", commit.clone()])?
+    if !read.good { fail Trouble { why: "The files of this version cannot be written: ${last_line(read.err)}" } }
+    // `read-tree` trusts the times of files. A helper may have changed one behind its back.
+    let _ = s.git(["update-index", "-q", "--really-refresh"])?
+    let _ = s.git(["checkout-index", "--all", "--force", "--quiet"])?
+    let _ = s.git(["clean", "-ffdq", "-e", ".studio", "-e", "bloodbit"])?
+    std.sys.Fs.remove_tree("${s.path}/.studio") ?? ()
+    s.use_engine(commit, engines)?
+}
+
+/// The state of the files as Git counts it: the same files give the same name.
+fn Slot.tree(s: Slot) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["add", "--all", "--", "."].to_vec()
+    words.append_cloned(NOT_OURS)
+    let added = s.git(words)?
+    if !added.good { fail Trouble { why: "The files of this version cannot be read: ${last_line(added.err)}" } }
+    s.git(["write-tree"])?.text().trim().clone()
+}
+
+/// Applies a change that Git wrote down.
+fn Slot.patch(s: Slot, patch: str) needs { Tools } fails { Trouble } {
+    let file = "${s.path}.patch"
+    std.sys.write_text(file, patch) catch { _ => fail Trouble { why: "The change cannot be written." } }
+    let got = s.git(["apply", "--whitespace=nowarn", file.clone()])?
+    std.sys.Fs.remove(file) ?? ()
+    if !got.good { fail Trouble { why: "This change does not fit any more. Ask for it again." } }
+}
+
+// ── The engine of a game ──
+
+/// The parts of bloodbit that a game needs, and that helpers read: all code, but not the models and pictures of the examples, which are 800 MB.
+const ENGINE_FILES: Vec<str> = ["packages", "tools", "recipes", "template", ".claude", ":(glob)*", ":(glob)docs/*.md", ":(glob)**/*.blood"]
+
+fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
+    let line = s.repo.git(["ls-tree", commit.clone(), "bloodbit"])?.text()
+    let words = line.split(" ")
+    if words.len() < 3 || words[1] != "commit" { fail Trouble { why: "This game has no folder \"bloodbit\" with the engine as a submodule. The studio needs it there: see \"sh tools/new.sh\" of bloodbit." } }
+    let engine = (words[2].split("\t"))[0].clone()
+    let mark = "${s.path}/bloodbit/.engine"
+    if (std.sys.Fs.read_text(mark) ?? "") == engine { return }
+    let from = engine_at(s.repo, commit, engine, engines)?
+    std.sys.Fs.remove_tree("${s.path}/bloodbit") ?? ()
+    let copied = run("", ["cp", "-R", from, "${s.path}/bloodbit"], [], 120)?
+    if !copied.good { fail Trouble { why: "The engine cannot be copied: ${last_line(copied.err)}" } }
+    std.sys.write_text(mark, engine) ?? ()
+}
+
+/// A helper worked in this copy, so its engine is not trusted any more.
+fn Slot.renew_engine(s: Slot) needs { std.sys.Fs } { std.sys.Fs.remove("${s.path}/bloodbit/.engine") ?? () }
+
+/// One bloodbit for each version of it that some game uses, ready to build.
+priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str) -> str needs { Tools } fails { Trouble } {
+    let ready = "$engines/$engine"
+    if std.sys.Fs.exists("$ready/.ready") ?? false { return ready }
+    std.sys.Fs.make_dir_all(engines) catch { _ => fail Trouble { why: "The folder $engines cannot be made." } }
+    let lock = std.sys.Fs.lock_path("$ready.lock") catch { _ => fail Trouble { why: "The folder $engines cannot be used." } }
+    defer std.sys.Fs.Lock.release(move lock)
+    if std.sys.Fs.exists("$ready/.ready") ?? false { return ready }
+    let source = engine_source(repo, commit, engine, "$engines/$engine.git")?
+    std.sys.Fs.remove_tree(ready) ?? ()
+    std.sys.Fs.make_dir_all(ready) catch { _ => fail Trouble { why: "The folder $ready cannot be made." } }
+    let words = ["git", "-C", source, "archive", "--format=tar", "-o", "$ready.tar", engine.clone()].to_vec()
+    words.append_cloned(ENGINE_FILES)
+    let packed = run("", words, NO_PROMPT, 600)?
+    if !packed.good { fail Trouble { why: "The engine cannot be read: ${last_line(packed.err)}" } }
+    let _ = run("", ["tar", "-xf", "$ready.tar", "-C", ready.clone()], [], 120)?
+    std.sys.Fs.remove("$ready.tar") ?? ()
+    std.sys.Fs.remove_tree("$engines/$engine.git") ?? ()
+    if !(std.sys.Fs.read_text("$ready/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs. Bring it to a newer one with \"sh bloodbit/tools/update.sh\", commit it, and bring the game again." } }
+    let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
+    for words in steps {
+        let got = run(ready, words, [], 1200)?
+        if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.err)}" } }
+    }
+    std.sys.write_text("$ready/.ready", "") ?? ()
+    ready
+}
+
+/// A repository that has the engine: the one in the folder of the person, or a new one with only this commit.
+priv fn engine_source(repo: Repo, commit: str, engine: str, new: str) -> str needs { Tools } fails { Trouble } {
+    let near = "${repo.folder}/bloodbit"
+    if (std.sys.Fs.exists("$near/.git") ?? false) && git_in(near, ["cat-file", "-e", "$engine^{commit}"])?.good { return near }
+    let modules = repo.file(commit, ".gitmodules")? ?? ""
+    let url = ""
+    for line in modules.split("\n") { let t = line.trim(); if t.starts_with("url = ") && url == "" { url = t["url = ".len()..].clone() } }
+    if !is_address(url) { fail Trouble { why: "Run \"git submodule update --init\" in ${repo.folder}: the engine is missing there." } }
+    std.sys.Fs.remove_tree(new) ?? ()
+    let _ = run("", ["git", "init", "--quiet", "--bare", new.clone()], NO_PROMPT, 60)?
+    let got = run("", ["git", "-C", new.clone(), "fetch", "--quiet", "--depth", "1", "--", url.clone(), engine.clone()], NO_PROMPT, 1200)?
+    if !got.good { fail Trouble { why: "The engine cannot be loaded from $url: ${last_line(got.err)}" } }
+    new.clone()
+}
+
+/// An address that Git may load from. Others could run a program, or read a file of this computer.
+priv fn is_address(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") || url.starts_with("ssh://") || url.starts_with("git@") }
+
+test "Git loads only from the net" {
+    assert is_address("https://github.com/a/b.git") && is_address("git@github.com:a/b.git")
+    assert !is_address("ext::sh -c id") && !is_address("file:///etc") && !is_address("/etc") && !is_address("--upload-pack=id")
+}

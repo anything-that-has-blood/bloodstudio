@@ -1,18 +1,20 @@
-/// Takes jobs from the server and does them, one at a time. Start several to do several.
+/// Takes jobs from the server and does them, one at a time. The studio starts several: hands for the short work, and helpers for the long one.
 ///
-/// It asks the server and never the other way round, so it can also run on another computer. The environment has SERVER and RUNNER_KEY.
+/// It asks the server and never the other way round, so it can also run on another computer. The environment has SERVER, RUNNER_KEY, WORK and LANE.
 namespace runner
 
 /// Why a job did not work, in words for the person who waits for it.
 pub struct Trouble { pub why: str }
 
-@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub input: str }
+@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub folder: str, pub input: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 
 /// The way back to the server.
 pub service Home {
     /// Posts JSON, and gives the answer with its status. A status of 0 means that there was none.
     fn post(path: str, body: str) -> (u16, str) from {}
+    /// Sends a file. False: it did not arrive.
+    fn put(path: str, bytes: Vec<u8>) -> bool from {}
 }
 
 pub layer Home.At(move address: str, move key: str): Home needs { http.Client } {
@@ -23,11 +25,15 @@ pub layer Home.At(move address: str, move key: str): Home needs { http.Client } 
             (r.status, r.text()?)
         } catch { _ => (0, "") }
     }
+    fn put(path: str, bytes: Vec<u8>) -> bool {
+        try {
+            let req = http.ClientRequest.put("$address$path").with_bytes_body(bytes.clone()).with_header("x-runner-key", key)?
+            http.Client.execute(req)?.is_ok()
+        } catch { _ => false }
+    }
 }
 
 pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
-
-const KINDS: str = "[\"none\"]"
 
 /// Works until the process ends.
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
@@ -41,8 +47,11 @@ pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
 priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 
 priv fn ask_for_work() needs { Tools } {
+    let lane = if (std.sys.Env.var("LANE") ?? "") == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"numbers\",\"put\",\"drop\",\"look\"]" }
+    let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
+    let there = helpers_here()
     while true {
-        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$KINDS}")
+        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
         if status != 200 {
             // The server may just start.
             wait(if status == 204 { 250 } else { 1000 })
@@ -60,9 +69,14 @@ priv fn ask_for_work() needs { Tools } {
     }
 }
 
-priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
-    match job.kind {
-        "none" => ""
-        _ => fail Trouble { why: "This runner does not know how to do that. Bring it to the version of the studio." }
+/// The helpers on this computer. `own` is the program that HELPER names, which only whoever runs the studio can set.
+priv fn helpers_here() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    if std.sys.Env.var_non_empty("HELPER").is_some() { out.push("own") }
+    for name in ["claude", "codex"] {
+        for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
+            if folder != "" && (std.sys.Fs.exists("$folder/$name") ?? false) { out.push(name.clone()); break }
+        }
     }
+    out
 }

@@ -1,0 +1,201 @@
+/// What the runner can do.
+namespace runner
+
+@derive(std.Json) priv struct BringIn { from_: str }
+@derive(std.Json) priv struct Shot { id: str, address: str, seconds: f64 = 1.5 }
+@derive(std.Json) priv struct LookIn { commit: str, program: str, shots: Vec<Shot> }
+@derive(std.Json) priv struct LookOut { page: str }
+@derive(std.Json) priv struct Value { name: str, value: str }
+@derive(std.Json) priv struct NumbersIn { version: str, commit: str, program: str, values: Vec<Value>, words: str }
+@derive(std.Json) priv struct NumbersOut { commit: str, kept: Vec<Kept> }
+@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str> }
+@derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
+@derive(std.Json) priv struct AllowOut { commit: str }
+@derive(std.Json) priv struct PartsIn { parts: Vec<Part> }
+@derive(std.Json) priv struct DropIn { version: str }
+
+/// Where the runner works: its own folder, apart from that of the server.
+priv fn workshop() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("WORK") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share/bloodstudio/work" }
+priv fn slots_of(project: str) -> str needs { std.sys.Env } { "${workshop()}/projects/$project" }
+/// Several studios on one computer can share these.
+priv fn engines() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("ENGINES") ?? "${workshop()}/engines" }
+
+priv fn read<T: std.Json>(input: str) -> T fails { Trouble } { std.json.decode<T>(input) catch { _ => fail Trouble { why: "The runner does not understand this job. Bring it to the version of the studio." } } }
+
+priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
+    match job.kind {
+        "bring" => bring(job, read<BringIn>(job.input)?)?
+        "look" => look(job, read<LookIn>(job.input)?)?
+        "numbers" => numbers(job, read<NumbersIn>(job.input)?)?
+        "ask" => ask_helper(job, read<AskIn>(job.input)?)?
+        "put" => put_in(job, read<PutIn>(job.input)?)?
+        "allow" => allow(job, read<AllowIn>(job.input)?)?
+        "parts" => keep_parts(job, read<PartsIn>(job.input)?)?
+        "drop" => { repo_of(job.folder)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
+        _ => fail Trouble { why: "The runner does not know how to do this. Bring it to the version of the studio." }
+    }
+}
+
+/// Finds the game in a folder of this computer, or loads it from an address. Also looks again at one that is known.
+priv fn bring(job: Job, b: BringIn) -> str needs { Tools } fails { Trouble } {
+    let folder = if b.from_ == "" { job.folder.clone() } else if is_address(b.from_) {
+        let to = "${slots_of(job.project)}/game"
+        std.sys.Fs.remove_tree(to) ?? ()
+        std.sys.Fs.make_dir_all(slots_of(job.project)) ?? ()
+        let got = run("", ["git", "clone", "--quiet", "--", b.from_.clone(), to.clone()], NO_PROMPT, 1200)?
+        if !got.good { fail Trouble { why: "The game cannot be loaded from ${b.from_}: ${last_line(got.err)}" } }
+        to
+    } else {
+        if !b.from_.starts_with("/") { fail Trouble { why: "Give the whole path of the folder, from the first / on, or an address such as https://github.com/you/game." } }
+        if !(std.sys.Fs.exists(b.from_) ?? false) { fail Trouble { why: "There is no folder ${b.from_} on this computer." } }
+        std.sys.Fs.resolve(b.from_) catch { _ => fail Trouble { why: "There is no folder ${b.from_} on this computer." } }
+    }
+    let repo = repo_of(folder)?
+    std.json.encode(find_parts(repo, repo.head()?)?)
+}
+
+/// Builds the page of a commit when the server does not have it yet.
+priv fn page_for(job: Job, repo: Repo, commit: str, program: str) -> str needs { Tools } fails { Trouble } {
+    let tree = repo.word(["rev-parse", "--verify", "$commit^{tree}"])?
+    let (_, known) = Home.post("/internal/known", "{\"project\":${std.json.encode(job.project)},\"tree\":\"$tree\",\"program\":${std.json.encode(program)}}")
+    let page = deep(known, ["page"])
+    if page != "" { return page }
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try build_page(job, slot, commit, program, tree)
+    give_back(move slot)
+    match got { .Ok(p) => p, .Err(e) => fail e }
+}
+
+priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str) -> str needs { Tools } fails { Trouble } {
+    slot.show(commit, engines())?
+    let out = "${slot.path}/dist/$program-web"
+    std.sys.Fs.remove_tree(out) ?? ()
+    let got = run(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], [], 900)?
+    if !got.good || !(std.sys.Fs.exists("$out/index.html") ?? false) { fail Trouble { why: "This does not build. ${mistakes(got)}" } }
+    let page = deep(Home.post("/internal/page", "{\"project\":${std.json.encode(job.project)},\"tree\":\"$tree\",\"program\":${std.json.encode(program)}}").1, ["page"])
+    if page == "" { fail Trouble { why: "The server does not answer. Try again." } }
+    for f in std.sys.Fs.list(out) ?? [] {
+        let bytes = std.sys.Fs.read("$out/${f.name}") catch { _ => continue }
+        if !Home.put("/internal/file/$page/${f.name}", bytes) { fail Trouble { why: "The page of the game did not reach the server. Try again." } }
+    }
+    let _ = Home.post("/internal/ready", "{\"page\":\"$page\"}")
+    page
+}
+
+/// The first mistakes that the compiler names, and not its whole report.
+priv fn mistakes(got: Ran) -> str {
+    let out: Vec<str> = []
+    for line in "${got.err}\n${got.text()}".split("\n") {
+        if (line.contains(" rejected ") || line.starts_with("error")) && !line.contains("definition(s) refused") && out.len() < 3 { out.push(line.trim().clone()) }
+    }
+    if out.is_empty() { last_line("${got.text()}\n${got.err}") } else { std.text.join(out, "\n") }
+}
+
+priv fn take_picture(page: str, address: str, seconds: f64) -> str needs { Tools } fails { Trouble } {
+    let server = std.sys.Env.var_non_empty("SERVER") ?? "http://127.0.0.1:8090"
+    let place = "${workshop()}/chrome-${std.sys.Process.pid()}"
+    let bytes = picture_of("$server/look/$page/index.html", address, seconds, place)?
+    let name = std.text.to_hex(std.slice.to_vec(std.crypto.sha256(bytes)))[0..32].clone()
+    if !Home.put("/internal/picture/$name", bytes) { fail Trouble { why: "The picture did not reach the server. Try again." } }
+    name
+}
+
+priv fn look(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
+    let page = page_for(job, repo_of(job.folder)?, l.commit, l.program)?
+    let _ = Home.post("/internal/seen", "{\"job\":\"${job.id}\",\"page\":\"$page\"}")
+    for s in l.shots {
+        let picture = take_picture(page, s.address, s.seconds)?
+        let _ = Home.post("/internal/shot", "{\"job\":\"${job.id}\",\"id\":${std.json.encode(s.id)},\"picture\":\"$picture\"}")
+    }
+    std.json.encode(LookOut { page })
+}
+
+/// Numbers that a person found with the sliders become numbers of the game, as a version.
+priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let files = code_in(repo, n.commit, repo.files(n.commit)?)?.filter({ f => !is_test(f.0) })
+    let before = files.clone()
+    let cases = "${n.program.replace(".cases", "")}/cases.blood"
+    let kept = n.values.map({ v => keep_number(mut files, cases, v.name, v.value) })
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(n.commit, engines())?
+        for i in 0..files.len() { if files[i].1 != before[i].1 { std.sys.write_text("${slot.path}/${files[i].0}", files[i].1) catch { _ => fail Trouble { why: "The file ${files[i].0} cannot be written." } } } }
+        let commit = repo.commit(slot.tree()?, n.commit, n.words)?
+        repo.keep(n.version, commit)?
+        commit
+    }
+    give_back(move slot)
+    match got { .Ok(commit) => std.json.encode(NumbersOut { commit, kept }), .Err(e) => fail e }
+}
+
+/// Puts a version in the game: together with what came in since, and only when the tests of the game pass.
+priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let head = repo.head()?
+    let merged = repo.git(["merge-tree", "--write-tree", "--name-only", head.clone(), p.commit.clone()])?
+    let lines = merged.text().trim().split("\n")
+    if !merged.good { fail Trouble { why: "Another version changed the same place in the game${if lines.len() > 1 { " (${lines[1]})" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
+    if repo.word(["rev-parse", "$head^{tree}"])? == lines[0] { fail Trouble { why: "The game has all of this already." } }
+    let commit = repo.commit(lines[0], head, p.words)?
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(commit, engines())?
+        run_tests(slot, p.tests)?
+    }
+    give_back(move slot)
+    if got is .Err(e) { fail e }
+    // Somebody may have committed in the meantime. Then nothing changes, and the person tries again.
+    repo.advance(commit)?
+    repo.forget(p.version)?
+    std.json.encode(find_parts(repo, commit)?)
+}
+
+priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
+    let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test \"$@\"", "sh"].to_vec()
+    for t in tests { words.push(t.replace("/", ".")) }
+    let got = run(slot.path, words, [], 600)?
+    if got.good { return }
+    let failed: Vec<str> = []
+    for line in "${got.text()}\n${got.err}".split("\n") {
+        let at = (line.find("rerun: blood test '") ?? continue) + "rerun: blood test '".len()
+        let name = (line[at..].clone().split("'"))[0].clone()
+        failed.push("“${name[(name.find(".") ?? 0) + 1..]}”")
+    }
+    fail Trouble { why: if failed.is_empty() { "The game with this version does not build. ${mistakes(got)}" } else { "The game has its own checks, and with this version ${if failed.len() == 1 { "one does" } else { "${failed.len()} do" }} not pass: ${std.text.join(failed, ", ")}." } }
+}
+
+/// Writes down what a person said about the parts, in the project itself.
+priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let head = repo.head()?
+    let all = (std.json.decode<Listed>(repo.file(head, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
+    all.append_cloned(p.parts)
+    let text = "{\"parts\":[\n${std.text.join(all.map({ one => "  ${std.json.encode(one)}" }), ",\n")}\n]}\n"
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(head, engines())?
+        std.sys.write_text("${slot.path}/$LIST", text) catch { _ => fail Trouble { why: "The file $LIST cannot be written." } }
+        repo.commit(slot.tree()?, head, "Say what the parts of the game are")?
+    }
+    give_back(move slot)
+    let commit = match got { .Ok(c) => c, .Err(e) => fail e }
+    repo.advance(commit)?
+    std.json.encode(find_parts(repo, commit)?)
+}
+
+/// Brings a change back that was held, now that the person wants it.
+priv fn allow(job: Job, a: AllowIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(a.commit, engines())?
+        slot.patch(a.patch)?
+        let parent = repo.word(["rev-parse", "--verify", "${a.commit}^"])?
+        let commit = repo.commit(slot.tree()?, parent, repo.word(["log", "-1", "--format=%B", a.commit.clone()])?)?
+        repo.keep(a.version, commit)?
+        commit
+    }
+    give_back(move slot)
+    match got { .Ok(commit) => std.json.encode(AllowOut { commit }), .Err(e) => fail e }
+}

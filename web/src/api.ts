@@ -14,8 +14,53 @@ export type Project = {
   created: number
   opened: number
 }
-/** `runner`: how long ago it asked for work, in milliseconds, or -1. */
-export type State = { runner: number }
+/** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has. */
+export type State = { runner: number; helpers: string[]; helper: string; model: string }
+
+export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }
+export type Step = { id: number; at: number; words: string; page: string; picture: string; trouble: string }
+export type Held = { id: string; at: number; file: string; what: string; state: 'held' | 'allowed' | 'out' }
+export type Kept = { name: string; from_: string; to: string; in_game: boolean; place: string }
+export type Version = {
+  id: string
+  part: string
+  number: number
+  kind: 'numbers' | 'ask'
+  state: 'making' | 'new' | 'going in' | 'in' | 'was in' | 'out' | 'broken'
+  words: string
+  told: string
+  helper: string
+  page: string
+  address: string
+  picture: string
+  trouble: string
+  cost: number
+  begun: number
+  until: number
+  ended: number
+  ready: boolean
+  old: boolean
+  kept: Kept[]
+  steps: Step[]
+  held: Held[]
+}
+export type Idea = { id: string; part: string; words: string; state: string; at: number }
+/** All of a project. `now` is the time of the server. */
+export type Whole = {
+  id: string
+  name: string
+  folder: string
+  page: string
+  program: string
+  trouble: string
+  now: number
+  parts: Part[]
+  code: { file: string; names: string[] }[]
+  versions: Version[]
+  ideas: Idea[]
+  work: { id: string; kind: string; state: string; about: string }[]
+  portraits: { part: string; picture: string }[]
+}
 
 export class Refused extends Error {
   constructor(

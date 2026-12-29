@@ -1,48 +1,216 @@
 /// What the runner asks and says. Nobody else is let in.
 namespace server
 
-/// When the runner last asked for work.
+/// When the runner last asked for work, and which helpers it has.
 pub service Presence {
     fn seen() -> i64
     fn see(at: i64)
+    fn helpers() -> Vec<str> from {}
+    fn bring(helpers: Vec<str>)
 }
 
 pub layer Presence.Memory: Presence {
     let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
+    let there: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
 
     fn seen() -> i64 { last.with({ mut at => at }) }
     fn see(at: i64) { last.with({ mut kept => kept = at }) }
+    fn helpers() -> Vec<str> { there.with({ mut all => all.clone() }) }
+    fn bring(helpers: Vec<str>) { there.with({ mut all => all = helpers.clone() }) }
 }
 
-/// A job that was not heard of for so long is given out again.
-const SILENCE_MS: i64 = 60_000
+/// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name.
+const SILENCE_MS: i64 = 1_800_000
+const MOST_TRIES: i64 = 3
 
-@derive(std.Json) priv struct Claim { kinds: Vec<str> }
-@derive(std.Json, sql.Row) priv struct Job { id: str, project: str, kind: str, input: str }
+@derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
+@derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64 }
+@derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
+@derive(std.Json) priv struct PageOf { project: str, tree: str, program: str }
+@derive(std.Json) priv struct PageBody { page: str }
+@derive(std.Json) priv struct Seen { job: str, page: str }
+@derive(std.Json) priv struct ShotDone { job: str, id: str, picture: str }
+@derive(std.Json) priv struct ShowBody { picture: str }
+@derive(std.Json) priv struct SayBody { job: str, words: str }
+@derive(std.Json) priv struct HeldIn { file: str, what: str, patch: str, owns: Vec<str> }
+@derive(std.Json) priv struct StepIn { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<HeldIn> }
+
+const JOB: str = "SELECT id, project, kind, input, about, tries FROM jobs WHERE"
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
-    if req.method != "POST" { fail .MethodNotAllowed("POST") }
     if !std.crypto.ct_eq(req.header("x-runner-key") ?? "", Settings.site().runner_key) { fail .NotFound }
+    let data = Settings.site().data
+    if req.method == "PUT" {
+        let words = req.path.split("/")
+        if req.path.starts_with("/internal/file/") && words.len() == 5 { return keep_file("$data/pages/${words[3]}", words[3], words[4], req)? }
+        if req.path.starts_with("/internal/picture/") && words.len() == 4 { return keep_file("$data/pictures", "pictures", "${words[3]}.webp", req)? }
+        fail .NotFound
+    }
+    if req.method != "POST" { fail .MethodNotAllowed("POST, PUT") }
     match req.path {
         "/internal/claim" => claim(req.json<Claim>()?)?
-        "/internal/done" => done(req.json<Done>()?)?
+        "/internal/done" => {
+            let d = req.json<Done>()?
+            let j = row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(d.job)])?
+            finish(j, d.answer, d.trouble)?
+            bl.Resp.empty(204)
+        }
+        "/internal/known" => {
+            let b = req.json<PageOf>()?
+            let page = maybe<Id>("SELECT id FROM pages WHERE project = ? AND tree = ? AND program = ? AND ready = 1", [sql.text(b.project), sql.text(b.tree), sql.text(b.program)])?
+            bl.Resp.json(200, PageBody { page: if page is .Some(p) { p.id.clone() } else { "" } })
+        }
+        "/internal/page" => {
+            let b = req.json<PageOf>()?
+            // Whoever knows this name may see the page, so it is a secret.
+            let id = new_secret()?
+            let _ = run("INSERT INTO pages (id, project, tree, program, at) VALUES (?, ?, ?, ?, ?)", [sql.text(id), sql.text(b.project), sql.text(b.tree), sql.text(b.program), sql.int(now_ms())])?
+            bl.Resp.json(200, PageBody { page: id })
+        }
+        "/internal/ready" => { let _ = run("UPDATE pages SET ready = 1 WHERE id = ?", [sql.text(req.json<PageBody>()?.page)])?; bl.Resp.empty(204) }
+        "/internal/seen" => {
+            let b = req.json<Seen>()?
+            let j = running(b.job)?
+            if j.about == "" { let _ = run("UPDATE projects SET page = ? WHERE id = ?", [sql.text(b.page), sql.text(j.project)])? } else if !j.about.starts_with("part ") {
+                let v = version_of(j.about)?
+                let _ = run("UPDATE versions SET page = ?, address = ? WHERE id = ?", [sql.text(b.page), sql.text(address_after(v)), sql.text(v.id)])?
+            }
+            tell(j.project)
+            bl.Resp.empty(204)
+        }
+        "/internal/shot" => {
+            let b = req.json<ShotDone>()?
+            let j = running(b.job)?
+            if b.id.starts_with("part ") { keep_portrait(j.project, b.id["part ".len()..].clone(), b.picture)? } else if b.id.starts_with("version ") { let _ = run("UPDATE versions SET picture = ? WHERE id = ?", [sql.text(b.picture), sql.text(b.id["version ".len()..].clone())])? }
+            tell(j.project)
+            bl.Resp.empty(204)
+        }
+        "/internal/show" => {
+            let name = req.json<ShowBody>()?.picture
+            if !is_plain(name) { fail .NotFound }
+            let bytes = std.sys.Fs.read("$data/pictures/$name.webp") catch { _ => fail .NotFound }
+            bl.Resp.text(200, std.enc.base64_str(bytes, .Standard))
+        }
+        "/internal/say" => {
+            let b = req.json<SayBody>()?
+            let j = running(b.job)?
+            let _ = run("UPDATE jobs SET beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
+            let v = version_of(j.about)?
+            if b.words != "" && b.words != v.told { let _ = run("UPDATE versions SET told = ? WHERE id = ?", [sql.text(b.words), sql.text(v.id)])?; tell(j.project) }
+            let o = row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?
+            let orders = std.json.decode<Orders>(o.orders) ?? Orders {}
+            let left = Orders { words: [], patches: [], ..orders.clone() }
+            // Each of these is told once.
+            if !orders.words.is_empty() || !orders.patches.is_empty() { let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(left)), sql.text(j.id)])? }
+            bl.Resp.json(200, orders)
+        }
+        "/internal/idea" => {
+            let b = req.json<SayBody>()?
+            let j = running(b.job)?
+            let v = version_of(j.about)?
+            let _ = run("INSERT INTO ideas (id, project, part, words, at) VALUES (?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(j.project), sql.text(v.part), sql.text(tidy_words(b.words)), sql.int(now_ms())])?
+            tell(j.project)
+            bl.Resp.empty(204)
+        }
+        "/internal/step" => { step(req.json<StepIn>()?)?; bl.Resp.empty(204) }
         _ => fail .NotFound
     }
+}
+
+priv fn tidy_words(words: str) -> str { let t = words.trim(); t[0..t.floor_char_boundary(std.num.min(t.len(), MOST_WORDS))].clone() }
+
+priv fn running(id: str) -> JobRow needs { sql.Db } fails { bl.Fail } { row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(id)])? }
+
+priv fn is_plain(name: str) -> bool {
+    if name == "" || name.starts_with(".") || name.len() > 100 { return false }
+    for b in std.bytes.of_str(name) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.') { return false } }
+    true
+}
+
+/// Writes a file under another name first, so that nobody ever reads half of it.
+priv fn keep_file(folder: str, inside: str, name: str, req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    if !is_plain(inside) || !is_plain(name) { fail .NotFound }
+    std.sys.Fs.make_dir_all(folder) catch { _ => fail .Internal }
+    std.sys.Fs.write("$folder/$name.part", std.slice.to_vec(req.bytes())) catch { _ => fail .Internal }
+    std.sys.Fs.rename("$folder/$name.part", "$folder/$name") catch { _ => fail .Internal }
+    bl.Resp.empty(204)
 }
 
 priv fn claim(c: Claim) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let now = now_ms()
     Presence.see(now)
-    let _ = run("UPDATE jobs SET state = 'waiting' WHERE state = 'running' AND beat < ?", [sql.int(now - SILENCE_MS)])?
+    if c.kinds.contains("ask") { Presence.bring(c.helpers) }
+    // A runner that asks again has lost what it did before.
+    for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR beat < ?)", [sql.text(c.runner), sql.int(now - SILENCE_MS)])? { lose(j)? }
     let kinds = c.kinds.map({ k => sql.text(k) })
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
-    let .Some(job) = maybe<Job>("SELECT id, project, kind, input FROM jobs WHERE state = 'waiting' AND kind IN ($marks) ORDER BY at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
-    let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now), sql.text(job.id)])?
-    bl.Resp.json(200, job)
+    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) ORDER BY rank, at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(c.runner), sql.text(j.id)])?
+    tell(j.project)
+    let p = project_of(j.project)?
+    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: p.folder.clone(), input: j.input.clone() })
 }
 
-priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
-    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ? AND state = 'running'", [sql.text(d.answer), sql.text(d.trouble), sql.text(d.job)])?
-    bl.Resp.empty(204)
+/// The runner ended in the middle of a job. Short ones begin again. What a helper made until then is kept.
+priv fn lose(j: JobRow) needs { Shop } fails { bl.Fail } {
+    if j.kind == "ask" { return finish(j, "", "The studio stopped while the helper worked. What it had made until then is here.")? }
+    if j.tries >= MOST_TRIES { return finish(j, "", "This did not work, three times. The runner ended each time.")? }
+    let _ = run("UPDATE jobs SET state = 'waiting' WHERE id = ?", [sql.text(j.id)])?
+}
+
+priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let _ = run("UPDATE jobs SET state = 'done', answer = '', trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.id)])?
+    finished(j, answer, trouble)?
+    tell(j.project)
+}
+
+/// Once the numbers are in the files, only those that the game does not have stay in the address.
+priv fn address_after(v: VersionRow) -> str {
+    let kept = list_of<Kept>(v.kept).filter({ k => k.in_game })
+    let halves = v.address.split("?")
+    if v.kind != "numbers" || halves.len() < 2 { return v.address.clone() }
+    let left = halves[1].split("&").filter({ one => !kept.any({ k => in_address(k.name) == (one.split("="))[0] }) })
+    if left.is_empty() { halves[0].clone() } else { "${halves[0]}?${std.text.join(left, "&")}" }
+}
+
+priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
+    let j = running(s.job)?
+    let v = version_of(j.about)?
+    let now = now_ms()
+    if s.commit != "" {
+        let _ = run("INSERT INTO steps (version, at, words, made, page, picture, trouble) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(v.id), sql.int(now), sql.text(tidy_words(s.words)), sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.trouble)])?
+        // One that does not build is only a step. The version stays at the last one that does.
+        if s.page != "" { let _ = run("UPDATE versions SET made = ?, page = ?, picture = CASE WHEN ? = '' THEN picture ELSE ? END WHERE id = ?", [sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.picture), sql.text(v.id)])? }
+    }
+    for h in s.held {
+        let same = maybe<Id>("SELECT id FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(v.id), sql.text(h.file), sql.text(h.what)])?
+        if same is .Some(old) { let _ = run("UPDATE held SET patch = ? WHERE id = ? AND state = 'held'", [sql.text(h.patch), sql.text(old.id)])?; continue }
+        let _ = run("INSERT INTO held (id, version, at, file, what, owns, patch) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(v.id), sql.int(now), sql.text(h.file), sql.text(h.what), sql.text(std.json.encode(h.owns)), sql.text(h.patch)])?
+    }
+    tell(v.project)
+}
+
+// ── Pages of games, and pictures ──
+
+/// A page of a game runs what strangers wrote, so it is closed: it has an origin of its own, and reaches nothing of the studio.
+const CLOSED: str = "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; connect-src 'self' data: blob:; frame-ancestors 'self'"
+
+priv fn game_page(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+    let words = req.path.split("/")
+    if words.len() != 4 || !is_plain(words[2]) || !is_plain(words[3]) { fail .NotFound }
+    bl.serve_file("${Settings.site().data}/pages/${words[2]}", words[3], req)?
+        .with_header("content-security-policy", CLOSED)
+        .with_header("access-control-allow-origin", "*")
+        .with_header("cross-origin-resource-policy", "cross-origin")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("referrer-policy", "no-referrer")
+        .with_header("cache-control", "private, max-age=31536000, immutable")
+}
+
+priv fn picture(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let name = req.path["/pictures/".len()..]
+    if !is_plain(name) { fail .NotFound }
+    bl.serve_file("${Settings.site().data}/pictures", "$name.webp", req)?.with_header("cache-control", "private, max-age=31536000, immutable")
 }

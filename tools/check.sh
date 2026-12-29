@@ -12,3 +12,5 @@ sh tools/build.sh --dev
 node tools/try/shell.mjs
 node tools/try/login.mjs
 node tools/try/helper.mjs
+# Slower: they build a game. The CI runs all of tools/try.
+node --no-warnings tools/try/bring.mjs

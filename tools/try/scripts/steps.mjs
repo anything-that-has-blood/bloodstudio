@@ -1,0 +1,22 @@
+// Does what somebody asked, in three steps: a slider, a number, and a mistake that it repairs. It also has an idea.
+export default async (h) => {
+  const task = await h.hear()
+  if (!task.includes('higher')) throw new Error('the task does not have the words of the person')
+  if (!task.includes('JUMP in game/game.blood')) throw new Error('the task does not say what may change')
+  h.say('I look at how high the ranger jumps now.')
+  await h.sleep(500)
+  h.change('game/game.blood', 'const JUMP: f32 = 1.25', 'const JUMP: f32 = 2.0')
+  h.say('It jumps higher.')
+  const first = h.look()
+  if (!first.includes('It builds.')) throw new Error(first)
+  if (h.read('.studio/look.webp').length < 1000) throw new Error('there is no picture for the helper')
+  h.change('game/valley.blood', 'const BLOCKS', 'const BLOCKS_NOW')
+  h.say('I try something else.')
+  const second = h.look()
+  if (!second.includes('does not build')) throw new Error(second)
+  h.change('game/valley.blood', 'const BLOCKS_NOW', 'const BLOCKS')
+  h.change('game/game.blood', 'const JUMP: f32 = 2.0', 'const JUMP: f32 = 2.5')
+  h.later('The blocks could sink a little when the ranger lands.')
+  h.say('The ranger jumps twice as high as before.')
+  h.look()
+}

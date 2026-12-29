@@ -1,0 +1,354 @@
+/// Projects, their parts, and the versions of a part: what a person sees and decides.
+namespace server
+
+@derive(std.Json) priv struct Part { id: str, kind: str, name: str, about: str = "", address: str = "", owns: Vec<str> = [] }
+@derive(std.Json) priv struct Code { file: str, names: Vec<str> }
+/// What the runner found in the files of a game.
+@derive(std.Json) priv struct Found { folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code> }
+@derive(std.Json) priv struct Value { name: str, value: str }
+@derive(std.Json) priv struct Kept { name: str, from_: str, to: str, in_game: bool, place: str }
+
+@derive(sql.Row) priv struct ProjectRow { id: str, name: str, folder: str, source: str, head: str, program: str, tests: str, parts: str, code: str, page: str, trouble: str }
+@derive(sql.Row) priv struct VersionRow { id: str, project: str, part: str, number: i64, kind: str, state: str, words: str, told: str, helper: str, base: str, made: str, page: str, address: str, picture: str, kept: str, trouble: str, cost: f64, begun: i64, until: i64, ended: i64 }
+@derive(std.Json, sql.Row) priv struct StepRow { id: i64, at: i64, words: str, page: str, picture: str, trouble: str }
+@derive(std.Json, sql.Row) priv struct HeldRow { id: str, at: i64, file: str, what: str, state: str }
+@derive(std.Json, sql.Row) priv struct IdeaRow { id: str, part: str, words: str, state: str, at: i64 }
+@derive(std.Json, sql.Row) priv struct WorkRow { id: str, kind: str, state: str, about: str }
+@derive(std.Json, sql.Row) priv struct Portrait { part: str, picture: str }
+
+@derive(std.Json) priv struct VersionAnswer {
+    id: str, part: str, number: i64, kind: str, state: str, words: str, told: str, helper: str, page: str, address: str, picture: str, trouble: str, cost: f64, begun: i64, until: i64, ended: i64
+    /// Whether it is written down as files, so that one can put it in or build on it.
+    ready: bool
+    /// Whether the game changed since this version began.
+    old: bool
+    kept: Vec<Kept>, steps: Vec<StepRow>, held: Vec<HeldRow>
+}
+/// All that the page of a project shows. `now` is the time of the server.
+@derive(std.Json) priv struct ProjectAnswer {
+    id: str, name: str, folder: str, page: str, program: str, trouble: str, now: i64
+    parts: Vec<Part>, code: Vec<Code>, versions: Vec<VersionAnswer>, ideas: Vec<IdeaRow>, work: Vec<WorkRow>, portraits: Vec<Portrait>
+}
+
+const VERSION_COLUMNS: str = "id, project, part, number, kind, state, words, told, helper, base, made, page, address, picture, kept, trouble, cost, begun, until, ended"
+const MOST_WORDS: u64 = 4000
+const MOST_MINUTES: i64 = 180
+
+priv fn project_of(id: str) -> ProjectRow needs { sql.Db } fails { bl.Fail } { row<ProjectRow>("SELECT id, name, folder, source, head, program, tests, parts, code, page, trouble FROM projects WHERE id = ?", [sql.text(id)])? }
+priv fn version_of(id: str) -> VersionRow needs { sql.Db } fails { bl.Fail } { row<VersionRow>("SELECT $VERSION_COLUMNS FROM versions WHERE id = ?", [sql.text(id)])? }
+priv fn list_of<T: std.Json>(json: str) -> Vec<T> { std.json.decode<Vec<T>>(json) ?? [] }
+priv fn part_of(p: ProjectRow, id: str) -> Part fails { bl.Fail } { (list_of<Part>(p.parts).find({ one => one.id == id }) ?? fail .NotFound).clone() }
+
+/// Tells each open page of a project to look again.
+priv fn tell(project: str) needs { bl.Live } { let _ = bl.Live.send("project $project", "changed", "{}") }
+
+/// Gives the runner something to do. Jobs with a lower rank come first.
+priv fn give_job(project: str, kind: str, about: str, input: str, rank: i64) -> str needs { Shop } fails { bl.Fail } {
+    let id = new_id(12)?
+    let _ = run("INSERT INTO jobs (id, project, kind, input, at, about, rank) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(project), sql.text(kind), sql.text(input), sql.int(now_ms()), sql.text(about), sql.int(rank)])?
+    tell(project)
+    id
+}
+
+priv fn need_words(field: str, words: str) -> str fails { bl.Fail } {
+    let tidy = words.trim().clone()
+    if tidy == "" { fail bl.invalid(field, "Say in a few words what you want.") }
+    if tidy.len() > MOST_WORDS { fail bl.invalid(field, "This is too long. Say it in fewer words.") }
+    tidy
+}
+
+// ── Projects ──
+
+@derive(std.Json) priv struct BringIn { from_: str }
+@derive(std.Json) priv struct NewProject { from: str }
+@derive(std.Json, sql.Row) priv struct Id { id: str }
+
+priv fn new_project(b: NewProject) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let from = without_end(b.from.trim(), "/")
+    if from == "" { fail bl.invalid("from", "Say where the game is: a folder, or an address such as https://github.com/you/game.") }
+    if from.len() > 500 || from.contains("\n") { fail bl.invalid("from", "This is neither a folder nor an address.") }
+    if maybe<Id>("SELECT id FROM projects WHERE folder = ? OR source = ?", [sql.text(from), sql.text(from)])? is .Some(p) { return bl.Resp.json(200, p) }
+    let id = new_id(12)?
+    let now = now_ms()
+    let _ = run("INSERT INTO projects (id, name, kind, folder, source, created, opened) VALUES (?, ?, 'game', ?, ?, ?, ?)", [sql.text(id), sql.text(tidy(without_end(last_of(from, "/"), ".git"), "Game")), sql.text(from), sql.text(from), sql.int(now), sql.int(now)])?
+    let _ = give_job(id, "bring", "", std.json.encode(BringIn { from_: from }), 1)?
+    bl.Resp.json(201, Id { id })
+}
+
+priv fn last_of(path: str, sign: str) -> str { let all = path.split(sign); all[all.len() - 1].clone() }
+
+/// Takes a project off the list. Its folder stays as it is.
+priv fn forget(p: ProjectRow) needs { Shop } fails { bl.Fail } {
+    let going = count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'running'", [sql.text(p.id)])?
+    if going > 0 { fail bl.invalid("project", "Something is still being done in this project. Wait for it, or stop it.") }
+    let pages = rows<Id>("SELECT id FROM pages WHERE project = ?", [sql.text(p.id)])?
+    let _ = run("DELETE FROM projects WHERE id = ?", [sql.text(p.id)])?
+    for one in pages { std.sys.Fs.remove_tree("${Settings.site().data}/pages/${one.id}") ?? () }
+}
+
+/// Looks at the files again.
+priv fn again(p: ProjectRow) needs { Shop } fails { bl.Fail } {
+    let _ = run("UPDATE projects SET trouble = '' WHERE id = ?", [sql.text(p.id)])?
+    let _ = give_job(p.id, "bring", "", std.json.encode(BringIn { from_: if p.head == "" { p.source.clone() } else { "" } }), 1)?
+}
+
+priv fn project_answer(id: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let p = project_of(id)?
+    let versions: Vec<VersionAnswer> = []
+    for v in rows<VersionRow>("SELECT $VERSION_COLUMNS FROM versions WHERE project = ? ORDER BY begun DESC LIMIT 400", [sql.text(id)])? { versions.push(version_answer(p, v)?) }
+    bl.Resp.json(200, ProjectAnswer {
+        id: p.id.clone(), name: p.name.clone(), folder: p.folder.clone(), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), now: now_ms(), parts: list_of<Part>(p.parts), code: list_of<Code>(p.code), versions
+        ideas: rows<IdeaRow>("SELECT id, part, words, state, at FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?
+        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' ORDER BY rank, at", [sql.text(id)])?
+        portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
+    }).with_header("cache-control", "no-store")
+}
+
+priv fn version_answer(p: ProjectRow, v: VersionRow) -> VersionAnswer needs { sql.Db } fails { bl.Fail } {
+    let steps = if v.kind == "ask" { rows<StepRow>("SELECT id, at, words, page, picture, trouble FROM steps WHERE version = ? ORDER BY id", [sql.text(v.id)])? } else { [] }
+    let held = if v.kind == "ask" { rows<HeldRow>("SELECT id, at, file, what, state FROM held WHERE version = ? ORDER BY at", [sql.text(v.id)])? } else { [] }
+    VersionAnswer { id: v.id.clone(), part: v.part.clone(), number: v.number, kind: v.kind.clone(), state: v.state.clone(), words: v.words.clone(), told: v.told.clone(), helper: v.helper.clone(), page: v.page.clone(), address: v.address.clone(), picture: v.picture.clone(), trouble: v.trouble.clone(), cost: v.cost, begun: v.begun, until: v.until, ended: v.ended, ready: v.made != "", old: v.base != p.head && v.state != "in", kept: list_of<Kept>(v.kept), steps, held }
+}
+
+/// Takes what the runner found. The pictures of the parts come one after the other, when nothing else is to do.
+priv fn found(project: str, f: Found) needs { Shop } fails { bl.Fail } {
+    let other = maybe<Id>("SELECT id FROM projects WHERE folder = ? AND id != ?", [sql.text(f.folder), sql.text(project)])?
+    if other.is_some() { fail bl.invalid("from", "This game is one of your projects already.") }
+    let _ = run("UPDATE projects SET folder = ?, name = ?, head = ?, program = ?, tests = ?, parts = ?, code = ?, trouble = '' WHERE id = ?", [sql.text(f.folder), sql.text(tidy(f.name, "Game")), sql.text(f.head), sql.text(f.program), sql.text(std.json.encode(f.tests)), sql.text(std.json.encode(f.parts)), sql.text(std.json.encode(f.code)), sql.text(project)])?
+    let _ = give_job(project, "look", "", std.json.encode(LookIn { commit: f.head.clone(), program: f.program.clone(), shots: [] }), 2)?
+}
+
+@derive(std.Json) priv struct PartsIn { parts: Vec<Part> }
+@derive(std.Json) priv struct PartBody { name: str, owns: Vec<str> }
+
+priv fn correct_part(p: ProjectRow, id: str, b: PartBody) needs { Shop } fails { bl.Fail } {
+    let part = part_of(p, id)?
+    let code = list_of<Code>(p.code)
+    for o in b.owns {
+        let halves = o.split("#")
+        let is_known = if halves.len() == 1 { part.owns.contains(o) || code.any({ c => c.file == o }) } else { code.any({ c => c.file == halves[0] && c.names.contains(halves[1]) }) }
+        if !is_known { fail bl.invalid("owns", "${o} is not in this game.") }
+    }
+    part.name = tidy(b.name, part.name)
+    part.owns = b.owns.clone()
+    let _ = give_job(p.id, "parts", part.id, std.json.encode(PartsIn { parts: [part.clone()] }), 1)?
+}
+
+// ── Versions ──
+
+@derive(std.Json) priv struct Shot { id: str, address: str, seconds: f64 = 1.5 }
+@derive(std.Json) priv struct LookIn { commit: str, program: str, shots: Vec<Shot> }
+@derive(std.Json) priv struct NumbersIn { version: str, commit: str, program: str, values: Vec<Value>, words: str }
+@derive(std.Json) priv struct NumbersOut { commit: str, kept: Vec<Kept> }
+@derive(std.Json) priv struct Tool { kind: str, model: str = "" }
+@derive(std.Json) priv struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "" }
+@derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
+@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str> }
+@derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
+@derive(std.Json) priv struct AllowOut { commit: str }
+
+/// Where a new version begins: at the game, or at another version.
+priv struct Begin { commit: str, page: str, base: str, address: str, picture: str }
+
+priv fn begin_at(p: ProjectRow, part: Part, from: str) -> Begin needs { sql.Db } fails { bl.Fail } {
+    if p.head == "" { fail .Conflict }
+    if from == "" { return Begin { commit: p.head.clone(), page: p.page.clone(), base: p.head.clone(), address: part.address.clone(), picture: "" } }
+    let v = version_of(from)?
+    if v.project != p.id || v.part != part.id { fail .NotFound }
+    if v.made == "" { fail bl.invalid("from", "This version is still being written down. Try again in a few seconds.") }
+    Begin { commit: v.made.clone(), page: v.page.clone(), base: v.base.clone(), address: v.address.clone(), picture: v.picture.clone() }
+}
+
+priv fn new_version(p: ProjectRow, part: Part, kind: str, words: str, b: Begin, state: str, until: i64, helper: str) -> str needs { Shop } fails { bl.Fail } {
+    let id = new_id(12)?
+    let number = count("SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project = ? AND part = ?", [sql.text(p.id), sql.text(part.id)])?
+    let _ = run("INSERT INTO versions (id, project, part, number, kind, state, words, base, page, address, picture, begun, until, helper) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(p.id), sql.text(part.id), sql.int(number), sql.text(kind), sql.text(state), sql.text(words), sql.text(b.base), sql.text(b.page), sql.text(b.address), sql.text(b.picture), sql.int(now_ms()), sql.int(until), sql.text(helper)])?
+    id
+}
+
+@derive(std.Json) priv struct KeepBody { from: str, values: Vec<Value>, words: str }
+
+/// Numbers of the sliders as a version. It is there at once, as the same page with other numbers, and the runner writes them into the files.
+priv fn keep_numbers(p: ProjectRow, id: str, b: KeepBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let part = part_of(p, id)?
+    if b.values.is_empty() || b.values.len() > 60 { fail bl.invalid("values", "Move a slider first.") }
+    for v in b.values { if v.name.len() > 200 || v.value.len() > 200 || v.name.trim() == "" { fail bl.invalid("values", "One of these numbers cannot be kept.") } }
+    let begin = begin_at(p, part, b.from)?
+    begin.address = with_values(begin.address, b.values)
+    begin.picture = ""
+    let words = need_words("words", b.words)?
+    let version = new_version(p, part, "numbers", words, begin, "new", 0, "")?
+    let _ = give_job(p.id, "numbers", version, std.json.encode(NumbersIn { version: version.clone(), commit: begin.commit.clone(), program: p.program.clone(), values: b.values.clone(), words: "${part.name}: $words" }), 2)?
+    bl.Resp.json(201, Id { id: version })
+}
+
+/// The address of a part with other numbers in it, such as `game.cases#stairs?pace=2`.
+priv fn with_values(address: str, values: Vec<Value>) -> str {
+    let halves = address.split("?")
+    let kept: Vec<str> = []
+    if halves.len() > 1 { for one in halves[1].split("&") { let name = (one.split("="))[0]; if one != "" && !values.any({ v => in_address(v.name) == name }) { kept.push(one.clone()) } } }
+    for v in values { kept.push("${in_address(v.name)}=${in_address(v.value)}") }
+    if kept.is_empty() { halves[0].clone() } else { "${halves[0]}?${std.text.join(kept, "&")}" }
+}
+
+priv fn in_address(text: str) -> str { text.replace("%", "%25").replace(" ", "%20").replace("&", "%26").replace("=", "%3D").replace("#", "%23").replace("?", "%3F").replace("+", "%2B") }
+
+@derive(std.Json) priv struct AskBody { from: str, words: str, minutes: i64 }
+
+priv fn ask_for(p: ProjectRow, id: str, b: AskBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    let part = part_of(p, id)?
+    let words = need_words("words", b.words)?
+    if b.minutes < 1 || b.minutes > MOST_MINUTES { fail bl.invalid("minutes", "A helper gets between 1 and $MOST_MINUTES minutes.") }
+    let tool = chosen_tool()
+    if tool.kind == "" { fail bl.invalid("words", "There is no helper on this computer yet. The settings say how to get one.") }
+    let begin = begin_at(p, part, b.from)?
+    let until = now_ms() + b.minutes * 60_000
+    let version = new_version(p, part, "ask", words, begin, "making", until, tool.kind)?
+    let _ = give_job(p.id, "ask", version, std.json.encode(AskIn { version: version.clone(), commit: begin.commit.clone(), program: p.program.clone(), part, words, until, helper: tool }), 3)?
+    bl.Resp.json(201, Id { id: version })
+}
+
+/// What a running job is told when it asks the next time.
+@derive(std.Json) priv struct Orders { stop: bool = false, until: i64 = 0, words: Vec<str> = [], owns: Vec<str> = [], patches: Vec<str> = [] }
+@derive(sql.Row) priv struct OrderRow { id: str, orders: str, state: str }
+
+/// Adds to the orders of the job that makes a version. False when it is over.
+priv fn order(version: VersionRow, more: Orders) -> bool needs { Shop } fails { bl.Fail } {
+    let .Some(j) = maybe<OrderRow>("SELECT id, orders, state FROM jobs WHERE about = ? AND kind = 'ask' AND state != 'done'", [sql.text(version.id)])? else { return false }
+    let orders = std.json.decode<Orders>(j.orders) ?? Orders {}
+    if more.stop { orders.stop = true }
+    if more.until > 0 { orders.until = more.until }
+    orders.words.append_cloned(more.words)
+    orders.owns.append_cloned(more.owns)
+    orders.patches.append_cloned(more.patches)
+    let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(orders)), sql.text(j.id)])?
+    if orders.stop && j.state == "waiting" {
+        // Nobody has begun, so there is nothing to wait for.
+        let _ = run("UPDATE jobs SET state = 'done' WHERE id = ?", [sql.text(j.id)])?
+        let _ = run("UPDATE versions SET state = 'broken', trouble = 'You stopped it before it began.', ended = ? WHERE id = ?", [sql.int(now_ms()), sql.text(version.id)])?
+    }
+    tell(version.project)
+    true
+}
+
+@derive(std.Json) priv struct TimeBody { minutes: i64 }
+@derive(std.Json) priv struct WordsBody { words: str }
+@derive(std.Json) priv struct AllowBody { allow: bool }
+
+priv fn more_time(v: VersionRow, minutes: i64) needs { Shop } fails { bl.Fail } {
+    if minutes < 1 || minutes > MOST_MINUTES { fail bl.invalid("minutes", "Give between 1 and $MOST_MINUTES minutes.") }
+    let until = std.num.max(v.until, now_ms()) + minutes * 60_000
+    if !order(v, Orders { until })? { fail .Conflict }
+    let _ = run("UPDATE versions SET until = ? WHERE id = ?", [sql.int(until), sql.text(v.id)])?
+}
+
+@derive(sql.Row) priv struct HeldWhole { id: str, version: str, owns: str, patch: str, state: str }
+
+/// Lets a change in that nobody asked for, or keeps it out.
+priv fn decide_held(id: str, allow: bool) needs { Shop } fails { bl.Fail } {
+    let h = row<HeldWhole>("SELECT id, version, owns, patch, state FROM held WHERE id = ?", [sql.text(id)])?
+    if h.state != "held" { fail .Conflict }
+    let v = version_of(h.version)?
+    if allow {
+        let owns = list_of<str>(h.owns)
+        let is_told = order(v, Orders { owns, patches: [h.patch.clone()], words: ["The person allows the change that was held back. It is in the files again, and you may change this too: ${std.text.join(owns, ", ")}"] })?
+        if !is_told {
+            if v.made == "" || v.state == "in" { fail .Conflict }
+            let _ = give_job(v.project, "allow", v.id, std.json.encode(AllowIn { version: v.id.clone(), commit: v.made.clone(), patch: h.patch.clone() }), 1)?
+        }
+    }
+    let _ = run("UPDATE held SET state = ? WHERE id = ?", [sql.text(if allow { "allowed" } else { "out" }), sql.text(id)])?
+    tell(v.project)
+}
+
+priv fn put(v: VersionRow) needs { Shop } fails { bl.Fail } {
+    if v.made == "" || v.state != "new" { fail .Conflict }
+    let p = project_of(v.project)?
+    let part = part_of(p, v.part)?
+    let _ = run("UPDATE versions SET state = 'going in', trouble = '' WHERE id = ?", [sql.text(v.id)])?
+    let _ = give_job(p.id, "put", v.id, std.json.encode(PutIn { version: v.id.clone(), commit: v.made.clone(), words: "${part.name}: ${v.words}", tests: list_of<str>(p.tests) }), 1)?
+}
+
+/// Out of sight, but still there: `is_back` brings it back.
+priv fn throw_away(v: VersionRow, is_back: bool) needs { Shop } fails { bl.Fail } {
+    if v.state != (if is_back { "out" } else { "new" }) && !(!is_back && v.state == "broken") { fail .Conflict }
+    let _ = run("UPDATE versions SET state = ? WHERE id = ?", [sql.text(if !is_back { "out" } else if v.made == "" && v.kind == "ask" { "broken" } else { "new" }), sql.text(v.id)])?
+    tell(v.project)
+}
+
+// ── What comes back from the runner ──
+
+/// A job ended. `trouble` says why it did not work.
+priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let bad = trouble != ""
+    match j.kind {
+        "bring" | "parts" => {
+            let why = if bad { trouble.clone() } else {
+                match (try found(j.project, std.json.decode<Found>(answer) catch { _ => fail .Internal })) { .Ok(_) => "", .Err(.Validation(f)) => f[0].message.clone(), .Err(_) => "The studio could not keep what it found. Try again." }
+            }
+            if why != "" { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(why), sql.text(j.project)])? }
+        }
+        "look" => {
+            if j.about != "" { if bad && !j.about.starts_with("part ") { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.about)])? } } else if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.project)])? } else {
+                let input = std.json.decode<LookIn>(j.input) ?? return
+                let p = project_of(j.project)?
+                let known = rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(j.project)])?
+                for part in list_of<Part>(p.parts) { if !known.any({ k => k.part == part.id }) { let _ = give_job(j.project, "look", "part ${part.id}", std.json.encode(LookIn { commit: input.commit.clone(), program: input.program.clone(), shots: [Shot { id: "part ${part.id}", address: part.address.clone() }] }), 9)? } }
+            }
+        }
+        "numbers" => {
+            let v = version_of(j.about)?
+            if bad { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])? } else {
+                let n = std.json.decode<NumbersOut>(answer) ?? return
+                let _ = run("UPDATE versions SET made = ?, kept = ? WHERE id = ?", [sql.text(n.commit), sql.text(std.json.encode(n.kept)), sql.text(v.id)])?
+                see(v, n.commit)?
+            }
+        }
+        "ask" => {
+            let v = version_of(j.about)?
+            let a = std.json.decode<AskOut>(answer) ?? AskOut { commit: "", words: "", cost: 0.0 }
+            let why = if bad { trouble.clone() } else if a.commit == "" { "The helper ended without a change that builds." } else { "" }
+            let made = if a.commit != "" { a.commit.clone() } else { v.made.clone() }
+            let _ = run("UPDATE versions SET state = ?, made = ?, told = ?, trouble = ?, cost = ?, ended = ? WHERE id = ?", [sql.text(if made == "" { "broken" } else { "new" }), sql.text(made), sql.text(if a.words != "" { a.words.clone() } else { v.told.clone() }), sql.text(why), sql.real(a.cost), sql.int(now_ms()), sql.text(v.id)])?
+        }
+        "allow" => {
+            let v = version_of(j.about)?
+            if bad { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])? } else {
+                let a = std.json.decode<AllowOut>(answer) ?? return
+                let _ = run("UPDATE versions SET made = ?, trouble = '' WHERE id = ?", [sql.text(a.commit), sql.text(v.id)])?
+                see(v, a.commit)?
+            }
+        }
+        "put" => {
+            let v = version_of(j.about)?
+            if bad { let _ = run("UPDATE versions SET state = 'new', trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])? } else {
+                let f = std.json.decode<Found>(answer) ?? return
+                let _ = run("UPDATE versions SET state = 'was in' WHERE project = ? AND part = ? AND state = 'in'", [sql.text(v.project), sql.text(v.part)])?
+                let _ = run("UPDATE versions SET state = 'in', trouble = '', ended = ? WHERE id = ?", [sql.int(now_ms()), sql.text(v.id)])?
+                if v.picture != "" { keep_portrait(v.project, v.part, v.picture)? }
+                found(v.project, f)?
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Builds the page of a version and takes its picture.
+priv fn see(v: VersionRow, commit: str) needs { Shop } fails { bl.Fail } {
+    let p = project_of(v.project)?
+    let _ = give_job(p.id, "look", v.id, std.json.encode(LookIn { commit: commit.clone(), program: p.program.clone(), shots: [Shot { id: "version ${v.id}", address: v.address.clone() }] }), 3)?
+}
+
+priv fn keep_portrait(project: str, part: str, picture: str) needs { sql.Db } fails { bl.Fail } { let _ = run("INSERT INTO portraits (project, part, picture) VALUES (?, ?, ?) ON CONFLICT (project, part) DO UPDATE SET picture = excluded.picture", [sql.text(project), sql.text(part), sql.text(picture)])? }
+
+/// Whoever does the work, as the person chose, or the first one that is there.
+priv fn chosen_tool() -> Tool needs { sql.Db, Presence } {
+    let there = Presence.helpers()
+    let kind = sql.query_opt<Choice>("SELECT value FROM choices WHERE name = 'helper'", []) ?? .None
+    let model = sql.query_opt<Choice>("SELECT value FROM choices WHERE name = 'model'", []) ?? .None
+    let wanted = if kind is .Some(k) { k.value.clone() } else { "" }
+    let first = if there.is_empty() { "" } else { there[0].clone() }
+    Tool { kind: if there.contains(wanted) { wanted } else { first }, model: if model is .Some(m) { m.value.clone() } else { "" } }
+}
+
+@derive(sql.Row) priv struct Choice { value: str }

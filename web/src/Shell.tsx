@@ -35,7 +35,12 @@ export function Shell(props: {
           {NAME}
         </a>
         {props.bar}
-        <a class="btn plain icon push" href="/settings" aria-label="Settings" title="Settings">
+        <a
+          class={props.bar ? 'btn plain icon last' : 'btn plain icon push'}
+          href="/settings"
+          aria-label="Settings"
+          title="Settings"
+        >
           <Icon of={Cog} />
         </a>
       </header>

@@ -1,0 +1,281 @@
+/// Reads Blood code in pieces: functions, numbers, types. A part of a game owns some of them, and a helper may change only those.
+namespace runner
+
+/// A piece of a file, with the words above it that explain it. All pieces one after the other are the file again.
+priv struct Piece { name: str, text: str }
+
+priv const OPENERS: Vec<str> = ["pub ", "priv ", "linear ", "shareable "]
+priv const KINDS_OF_PIECE: Vec<str> = ["fn ", "const ", "struct ", "enum ", "service ", "layer ", "bundle ", "trait ", "impl ", "test "]
+
+/// The words of a declaration behind `pub` and the like.
+priv fn bare(line: str) -> str {
+    let rest = line.trim().clone()
+    for _ in 0..3 { for o in OPENERS { if rest.starts_with(o) { rest = rest[o.len()..].trim().clone() } } }
+    rest
+}
+
+priv fn is_name_byte(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.' }
+
+priv fn first_name(text: str) -> str {
+    let end: u64 = 0
+    while end < text.len() && is_name_byte(text.byte(end)) { end += 1 }
+    text[0..end].clone()
+}
+
+/// The name of what a line declares, or nothing.
+priv fn declared(line: str) -> Option<str> {
+    let rest = bare(line)
+    for kind in KINDS_OF_PIECE {
+        if !rest.starts_with(kind) { continue }
+        let after = rest[kind.len()..].trim().clone()
+        if kind == "test " { return .Some("test ${(after.split("{"))[0].trim()}") }
+        if kind == "impl " { return .Some("impl ${whose(after)}") }
+        return .Some(first_name(after))
+    }
+    .None
+}
+
+/// The type that gets the functions of an `impl`: `bloodbit.Game for Play {` is about `Play`.
+priv fn whose(after: str) -> str {
+    let parts = after.split(" for ")
+    first_name(parts[parts.len() - 1].trim())
+}
+
+priv fn is_above(line: str) -> bool { let t = line.trim(); t.starts_with("//") || t.starts_with("@") }
+
+priv fn pieces_of(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let now = Piece { name: "", text: "" }
+    let above = ""
+    let inside = ""
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let whole = if i + 1 < lines.len() { "$line\n" } else { line.clone() }
+        let deep = line.len() - line.trim_start().len()
+        let at_level = line.trim() != "" && (deep == 0 || inside != "" && deep == 4)
+        if at_level && is_above(line) { above.push(whole); continue }
+        let name: Option<str> = if !at_level { .None } else if deep == 4 { if bare(line).starts_with("fn ") { .Some("$inside.${declared(line) ?? ""}") } else { .None } } else if line.starts_with("}") && inside != "" { .Some("end of $inside") } else { declared(line) }
+        if name is .Some(n) {
+            out.push(std.mem.replace(mut now, Piece { name: n.clone(), text: std.mem.take(mut above) }))
+            if deep == 0 { inside = if n.starts_with("impl ") && !line.trim().ends_with("}") { n["impl ".len()..].clone() } else { "" } }
+        }
+        now.text.push(std.mem.take(mut above))
+        now.text.push(whole)
+    }
+    now.text.push(above)
+    out.push(now)
+    // What stands between two pieces, such as the end of an `impl`, has no name of its own.
+    out.filter({ p => p.text != "" })
+}
+
+/// Two pieces with one name count as the first and the second.
+priv fn numbered(all: Vec<Piece>) -> Vec<Piece> {
+    let seen: Map<str, u64> = Map.new<str, u64>()
+    let out: Vec<Piece> = []
+    for p in all {
+        let n = (seen.get_cloned(p.name) ?? 0) + 1
+        seen.insert(p.name.clone(), n)
+        out.push(Piece { name: if n == 1 { p.name.clone() } else { "${p.name} #$n" }, text: p.text.clone() })
+    }
+    out
+}
+
+/// A file after the fence: what may stay, and the names of what was put back.
+priv struct Fenced { text: str, held: Vec<str> }
+
+priv fn place_of(all: Vec<Piece>, name: str) -> Option<u64> { for i in 0..all.len() { if all[i].name == name { return .Some(i) } }; .None }
+
+/// Lets only `may` change between two states of a file. New pieces may come: nothing else in the game uses them yet.
+priv fn fence_file(old: str, new: str, may: Vec<str>) -> Fenced {
+    let before = numbered(pieces_of(old))
+    let after = numbered(pieces_of(new))
+    let out: Vec<Piece> = []
+    let held: Vec<str> = []
+    for p in after {
+        let .Some(at) = place_of(before, p.name) else { out.push(p.clone()); continue }
+        if before[at].text == p.text || may.contains(p.name) { out.push(p.clone()) } else {
+            held.push(p.name.clone())
+            out.push(before[at].clone())
+        }
+    }
+    for i in 0..before.len() {
+        let gone = before[i]
+        if may.contains(gone.name) || place_of(after, gone.name).is_some() { continue }
+        held.push(gone.name.clone())
+        let at = if i == 0 { 0u64 } else { (place_of(out, before[i - 1].name) ?? 0) + 1 }
+        out.insert(std.num.min(at, out.len()), gone.clone()) ?? ()
+    }
+    Fenced { text: std.text.join(out.map({ p => p.text.clone() }), ""), held }
+}
+
+/// The names in a file that a part can own: no tests, and not the lines between.
+priv fn names_in(text: str) -> Vec<str> { numbered(pieces_of(text)).map({ p => p.name.clone() }).filter({ n => n != "" && !n.starts_with("test ") && !n.starts_with("end of ") && !n.starts_with("impl ") }) }
+
+// ── The cases of a game ──
+
+priv struct Case { name: str, about: str }
+
+/// The text in quotes that begins at `at`, and where it ends.
+priv fn quoted(text: str, at: u64) -> Option<(str, u64)> {
+    if at >= text.len() || text.byte(at) != '"' { return .None }
+    let out = std.bytes.Bytes.new()
+    let i = at + 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '"' { return .Some((std.text.from_utf8_lossy(out.view_of()), i + 1)) }
+        if b == '\\' && i + 1 < text.len() { i += 1; out.push_byte(if text.byte(i) == 'n' { ' ' } else { text.byte(i) }) } else { out.push_byte(b) }
+        i += 1
+    }
+    .None
+}
+
+/// `const CASES: ... = [("stairs", "The feet stand on the steps"), ...]`
+priv fn cases_in(text: str) -> Vec<Case> {
+    let out: Vec<Case> = []
+    for p in pieces_of(text) {
+        if p.name != "CASES" { continue }
+        let i = (p.text.find("= [") ?? continue) + 3
+        while i < p.text.len() {
+            if p.text.byte(i) != '(' { i += 1; continue }
+            let first = quoted(p.text, i + 1) ?? break
+            i = first.1
+            while i < p.text.len() && (p.text.byte(i) == ',' || p.text.byte(i) == ' ' || p.text.byte(i) == '\n') { i += 1 }
+            let second = quoted(p.text, i) ?? break
+            i = second.1
+            out.push(Case { name: first.0.clone(), about: second.0.clone() })
+        }
+    }
+    out
+}
+
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for b in std.bytes.of_str(text) {
+        if is_name_byte(b) && b != '.' { now.push(std.text.from_utf8_lossy([b])) } else if now != "" { out.push(std.mem.take(mut now)) }
+    }
+    if now != "" { out.push(now) }
+    out
+}
+
+/// `climbs` and `climb` are the same word here.
+priv fn stem(word: str) -> str {
+    let low = word.lower()
+    for end in ["ing", "es", "s", "ed"] { if low.len() > end.len() + 3 && low.ends_with(end) { return low[0..low.len() - end.len()].clone() } }
+    low
+}
+
+/// The lines of the cases that belong to one of them: those that name it, and the functions that they call.
+priv fn code_of_case(cases: str, name: str) -> str {
+    let out = ""
+    let all = pieces_of(cases)
+    for p in all { if p.name != "CASES" { for line in p.text.split("\n") { if line.contains("\"$name\"") { out.push("$line\n") } } } }
+    for p in all { if p.name.starts_with("Cases.") && out.contains("me.${p.name["Cases.".len()..]}(") { out.push(p.text) } }
+    out
+}
+
+/// Which pieces of the game a case is probably about. A person corrects this, so it only has to be a good beginning.
+priv fn guess(cases: str, one: Case, files: Vec<(str, str)>) -> Vec<(str, str)> {
+    let used = words_of(code_of_case(cases, one.name))
+    let said = words_of("${one.name} ${one.about}").filter({ w => w.len() > 3 }).map({ w => stem(w) })
+    let out: Vec<(str, str)> = []
+    for (path, text) in files {
+        for name in names_in(text) {
+            let last = (name.split("."))[name.split(".").len() - 1].clone()
+            if ["main", "window", "start", "parts", "promises"].to_vec().contains(last) { continue }
+            let fits = used.contains(last) && last != "Play" && last != "begin" || last.split("_").any({ w => w.len() > 2 && said.contains(stem(w)) })
+            if fits { out.push((path.clone(), name.clone())) }
+        }
+    }
+    out
+}
+
+// ── Numbers of the sliders ──
+
+/// What became of a number that a person found with a slider.
+@derive(std.Json) pub struct Kept { pub name: str, pub from_: str, pub to: str, pub in_game: bool, pub place: str }
+
+/// The words between the brackets of a call, one for each comma outside of other brackets.
+priv fn arguments(text: str, at: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let deep: i64 = 0
+    let begin = at
+    let i = at
+    let in_quotes = false
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '"' { in_quotes = !in_quotes }
+        if !in_quotes {
+            if b == '(' || b == '[' || b == '{' { deep += 1 }
+            if b == ')' || b == ']' || b == '}' { if deep == 0 { out.push((begin, i)); return out }; deep -= 1 }
+            if b == ',' && deep == 0 { out.push((begin, i)); begin = i + 1 }
+        }
+        i += 1
+    }
+    []
+}
+
+priv fn is_number(text: str) -> bool { (try std.num.parse_f64(text)) is .Ok(_) }
+
+/// A number of Blood with a point has one always.
+priv fn as_code(value: str, like: str) -> str { if like.contains(".") && !value.contains(".") { "$value.0" } else { value.clone() } }
+
+/// Puts another number behind `before`, when a number stands there: `const WALK: f32 = `.
+priv fn put_number(text: str, before: str, value: str) -> Option<(str, str)> {
+    let at = (text.find(before) ?? return .None) + before.len()
+    let end = at
+    while end < text.len() && (is_name_byte(text.byte(end)) || end == at && text.byte(end) == '-') { end += 1 }
+    let old = text[at..end].clone()
+    if !is_number(old) { return .None }
+    .Some(("${text[0..at]}${as_code(value, old)}${text[end..]}", old))
+}
+
+/// Makes a number that a person found the one of the game: the constant, or the field of the game, that the slider begins with.
+priv fn keep_number(mut files: Vec<(str, str)>, cases: str, name: str, value: str) -> Kept {
+    let kept = Kept { name: name.clone(), from_: "", to: value.clone(), in_game: false, place: "" }
+    let .Some(c) = index_of(files, cases) else { return kept }
+    let text = files[c].1.clone()
+    let at = (text.find(".number(mut app, ${std.json.encode(name)},") ?? return kept) + ".number(".len()
+    let args = arguments(text, at)
+    if args.len() < 3 { return kept }
+    let first = text[args[2].0..args[2].1].trim().clone()
+    if is_number(first) {
+        // `play.slide = me.box.number(...)`: the field `slide` of the game begins with the same number.
+        let line = text[(text[0..at].rfind("\n") ?? 0)..at].clone()
+        let left = (line.split("="))[0].trim().clone()
+        let field = (left.split("."))[left.split(".").len() - 1].clone()
+        kept.from_ = first.clone()
+        files[c].1 = "${text[0..args[2].0]} ${as_code(value, first)}${text[args[2].1..]}"
+        kept.place = cases.clone()
+        if line.contains("=") && left.contains(".") {
+            for i in 0..files.len() {
+                if i == c { continue }
+                for kind in ["f32", "f64"] {
+                    if put_number(files[i].1, " $field: $kind = ", value) is .Some(p) {
+                        if (std.num.parse_f64(p.1) ?? 0.0) != (std.num.parse_f64(first) ?? 1.0) { continue }
+                        files[i].1 = p.0.clone()
+                        kept.in_game = true
+                        kept.place = files[i].0.clone()
+                        return kept
+                    }
+                }
+            }
+        }
+        return kept
+    }
+    for i in 0..files.len() {
+        for kind in ["f32", "f64"] {
+            if put_number(files[i].1, "const $first: $kind = ", value) is .Some(p) {
+                files[i].1 = p.0.clone()
+                kept.from_ = p.1.clone()
+                kept.in_game = i != c
+                kept.place = files[i].0.clone()
+                return kept
+            }
+        }
+    }
+    kept
+}
+
+priv fn index_of(files: Vec<(str, str)>, path: str) -> Option<u64> { for i in 0..files.len() { if files[i].0 == path { return .Some(i) } }; .None }
