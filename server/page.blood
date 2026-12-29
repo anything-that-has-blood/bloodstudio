@@ -8,7 +8,8 @@ const ABOUT: str = "Make games and videos together with AI helpers, and see what
 
 priv fn site(req: bl.Req) -> bl.Resp needs { Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
     let Site { page, brand, local, .. } = Settings.site()
-    let is_file = req.path.contains(".")
+    // The first page as a file would still have our name in it.
+    let is_file = req.path.contains(".") && req.path != "/index.html"
     let resp = if papers().contains(req.path[1..]) { bl.serve_file(brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page, brand), req.path[1..], req)? } else { view(page)? }
     // Built files have the hash of what is in them in their names.
     let out = resp.with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" }).with_header("content-security-policy", POLICY)
@@ -18,9 +19,11 @@ priv fn site(req: bl.Req) -> bl.Resp needs { Settings, Pantry, std.sys.Fs } fail
 
 priv fn view(page: str) -> bl.Resp needs { Settings, std.sys.Fs } fails { bl.Fail } {
     let raw = std.sys.Fs.read("$page/index.html") catch { _ => fail .NotFound }
-    let Site { origin, name, .. } = Settings.site()
+    let Site { origin, name, brand, .. } = Settings.site()
     let shown = escape(name)
-    let about = "<meta name=\"description\" content=\"$ABOUT\"><meta property=\"og:title\" content=\"$shown\"><meta property=\"og:description\" content=\"$ABOUT\"><meta property=\"og:image\" content=\"${escape(origin)}/cover.jpg\">"
+    let has_cover = std.sys.Fs.exists("${home_of_file("/cover.jpg", page, brand)}/cover.jpg") ?? false
+    let cover = if has_cover { "<meta property=\"og:image\" content=\"${escape(origin)}/cover.jpg\">" } else { "" }
+    let about = "<meta name=\"description\" content=\"$ABOUT\"><meta property=\"og:title\" content=\"$shown\"><meta property=\"og:description\" content=\"$ABOUT\">$cover"
     bl.Resp.html(200, std.text.from_utf8_lossy(raw).replace(OUR_NAME, shown).replace("</head>", "$about</head>"))
 }
 
@@ -42,5 +45,16 @@ test "another name takes the place of ours everywhere in the page" {
         std.sys.write_text("page/index.html", "<head><meta name=\"application-name\" content=\"bloodstudio\"><title>bloodstudio</title></head>")?
         let html = view("page")?.body
         assert !html.contains("bloodstudio") && html.contains("<title>Paint &amp; &quot;Box&quot;</title>")
+    }
+}
+
+test "a link shows a picture only when there is one" {
+    provide { std.sys.MemFs, Settings.Of(Site { origin: "https://paint.test", runner_key: "", brand: "brand" }) } {
+        std.sys.Fs.make_dir_all("page")?
+        std.sys.Fs.make_dir_all("brand")?
+        std.sys.write_text("page/index.html", "<head></head>")?
+        assert !view("page")?.body.contains("og:image")
+        std.sys.write_text("brand/cover.jpg", "a picture")?
+        assert view("page")?.body.contains("content=\"https://paint.test/cover.jpg\"")
     }
 }

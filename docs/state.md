@@ -12,7 +12,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | **proven** 2026-12-29, has no picture |
 | 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | open |
 | 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | open |
-| 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **working** (the session of 0.3 and 0.7) |
+| 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **built** 2026-12-29: the program holds it on all screens until 1.2. Not proven for the image: `name.mjs --image` needs Docker |
 | 0.7 | Install the released command, and start it without the sources | `sh tools/release.sh`, then `sh tools/try/one.sh dist/NAME` and `sh tools/try/install.sh dist`; for Linux the run of `release.yml` | **proven** 2026-12-29 |
 | 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | **proven** 2026-12-29 |
 | 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | **proven** 2026-12-29 |
@@ -67,3 +67,4 @@ One line for each thing that the next agent must know and cannot see in the code
 
 - The false helper is a command `claude` that `falseHelper` in `tools/try/kit.mjs` makes. The words of the wish choose its script, so it needs no settings in its environment. (0.3)
 - `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. SIGTERM ends it with 143 and no last line, SIGINT with 0 and a last line of `error_during_execution`. (0.3)
+- A walk that reads the answers of a page must limit how long it waits: Playwright never gives the text of an answer whose page was left meanwhile. (0.6)
