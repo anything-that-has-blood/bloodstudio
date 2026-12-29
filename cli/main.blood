@@ -41,6 +41,7 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fa
         }
         "server" => return run_server()
         "runner" => runner.work()
+        "attach" => attach(rest.get_cloned(0) ?? "", rest.get_cloned(1) ?? "", rest.get_cloned(2) ?? "")?
         "version" | "--version" => say(VERSION)
         "help" | "--help" | "-h" => say(HELP)
         other => fail Trouble { why: "There is no command \"$other\".\n\n$HELP" }
@@ -78,10 +79,20 @@ priv fn port_of(text: str) -> u16 fails { Trouble } {
     port.to_u16()
 }
 
-/// The built page, beside this program or where tools/build.sh puts it.
-priv fn page_folder(program: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
-    let folder = program[0..program.rfind("/") ?? 0].clone()
-    for page in [std.sys.Env.var("PAGE") ?? "", "$folder/page", "$folder/../web/dist"] { if page != "" && is_there("$page/index.html") { return page.clone() } }
+/// The built page: the one in PAGE, the one that is attached to this program, or the one that tools/build.sh made. `unpacked` is
+/// the folder in the cache that other versions may not clear away while this one runs.
+priv struct Page { folder: str, unpacked: Option<str> }
+
+priv fn page_of(program: str) -> Page needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Trouble } {
+    let named = std.sys.Env.var("PAGE") ?? ""
+    if named != "" && is_there("$named/index.html") { return Page { folder: named, unpacked: .None } }
+    let inside = attached(program) catch { _ => fail Trouble { why: "$program cannot be read." } }
+    if inside is .Some(a) {
+        let folder = unpack(program, a, cache_folder(), "${std.sys.Process.pid()}")?
+        return Page { folder: "$folder/page", unpacked: .Some(folder) }
+    }
+    let beside = program[0..program.rfind("/") ?? 0].clone()
+    for folder in ["$beside/page", "$beside/../web/dist"] { if is_there("$folder/index.html") { return Page { folder: folder.clone(), unpacked: .None } } }
     fail Trouble { why: "The page is missing. Run sh tools/build.sh first." }
 }
 
@@ -96,7 +107,7 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one, such as --port ${if port < 60_000 { port + 10 } else { port - 10 }}." } }
     let data = data_folder(flags)
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
-    let page = page_folder(program)?
+    let Page { folder: page, unpacked } = page_of(program)?
     let host = flags.get_cloned("host") ?? ""
     let address = if local { "127.0.0.1" } else { setting(flags, "address", "ADDRESS", "127.0.0.1") }
     if address_of(address) is .None { fail Trouble { why: "--address is a number such as 127.0.0.1, or 0.0.0.0 for all." } }
@@ -109,7 +120,10 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     helpers.push_linear(helper(program, ["server"], env))
     helpers.push_linear(helper(program, ["runner"], env))
     say("Open $origin\nThe projects are in $data. Ctrl-C stops it.")
-    supervise(move helpers)?
+    let held: Option<std.os.Fd> = if unpacked is .Some(folder) { (try hold(folder)).ok() } else { .None }
+    let ended = try supervise(move helpers)
+    if move held is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+    if ended is .Err(e) { fail e }
 }
 
 priv fn address_of(text: str) -> Option<[u8; 4]> {

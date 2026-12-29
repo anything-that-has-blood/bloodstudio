@@ -21,4 +21,13 @@ sh tools/build.sh                # bin/bloodstudio and web/dist
 bin/bloodstudio local            # then open http://localhost:8090
 ```
 
+## Release it
+
+People get one program for each system, with the page in it. It needs no Node and no sources. Building games with it needs Blood and Clang.
+
+1. Raise `VERSION` in `cli/main.blood`, commit, and push the tag `v` and that version. GitHub builds and tries the Linux programs and makes a draft.
+2. On a Mac: `sh tools/publish.sh`. It adds the macOS programs, the installer and the checksums, and publishes the draft.
+
+`sh tools/release.sh` makes the programs of this computer in `dist/`, and `sh tools/try/one.sh dist/NAME` tries one alone in an empty home.
+
 MIT, see [LICENSE](LICENSE).

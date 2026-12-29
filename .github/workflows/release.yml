@@ -1,0 +1,89 @@
+# Builds the Linux programs of a release and tries them. For a tag it puts them into a draft, which tools/publish.sh finishes on a Mac.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['**']
+    paths: [cli/**, runner/**, server/**, tools/build.sh, tools/release.sh, tools/install.sh, tools/try/one.sh, tools/try/install.sh, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            name: linux-x86_64
+            archive: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - runner: ubuntu-24.04-arm
+            name: linux-arm64
+            archive: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      BLOOD_VERSION: 0.0.25
+      INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: The tag is the version of the program
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^const VERSION. str = "\(.*\)"$/\1/p' cli/main.blood)"
+
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 6 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
+          for again in 1 2 3; do sh install.sh --version "$BLOOD_VERSION" && break || sleep 10; done
+          test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "${{ matrix.archive }}"
+
+      - name: Install clang 19 and musl
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-19 lld-19 musl-tools
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26.15.1
+
+      - run: sh tools/release.sh
+
+      - name: Try it here, on a small system and on an old one
+        run: |
+          one="dist/bloodstudio-${{ matrix.name }}"
+          file "$one" | tee /dev/stderr | grep -qE 'static(ally|-pie) linked'
+          sh tools/try/one.sh "$one"
+          sh tools/try/install.sh dist
+          # The second one is Debian 11 with curl in it.
+          for system in alpine:3.20 buildpack-deps:bullseye-curl; do
+            echo "== $system"
+            docker run --rm -v "$PWD:/here:ro" $system sh /here/tools/try/one.sh "/here/$one"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/bloodstudio-linux-* --draft --verify-tag --title "bloodstudio ${GITHUB_REF_NAME#v}" --generate-notes

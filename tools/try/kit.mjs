@@ -75,7 +75,7 @@ export const start = async ({ mode = 'local', data = folder('data'), env = {}, a
 const kept = '/opt/pw-browsers/chromium-*/chrome-linux*/chrome'
 const chrome = () =>
   process.env.CHROME_BIN ??
-  [...globSync(kept), ...globSync(`${process.env.HOME}/.cache/ms-playwright/chromium-*/*/chrome`), '/usr/bin/google-chrome', '/usr/bin/chromium'].find((path) => existsSync(path))
+  [...globSync(kept), ...globSync(`${process.env.HOME}/.cache/ms-playwright/chromium-*/*/chrome`), '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => existsSync(path))
 
 /** Lets a computer without a graphics card draw with WebGPU, slowly. */
 const SOFTWARE = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']

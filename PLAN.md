@@ -73,6 +73,12 @@ Here two more things take time: Blood and bloodbit must be in the image to build
 So: **10 minutes from the push to the image**, with tests in jobs side by side, and 5 s from a changed line to the changed studio of a developer. Row 0.5 measures both.
 The builds of a project are kept between jobs, so that only its first one is slow.
 
+### The command
+
+**What people install is a released program, never a script and never a copy of the sources.** `bloodstudio` is one file for each of macOS and Linux, on ARM and x86-64. The page is attached to its end
+and unpacked once for each version into the cache folder, as in blooddesign. Each release has checksums, and `install.sh` only downloads the program, compares its checksum and puts it in its place.
+`tools/release.sh` builds, `.github/workflows/release.yml` makes the draft with the Linux programs, and `tools/publish.sh` finishes it on a Mac. Only the owner says when a version is published.
+
 ### The fence
 
 What keeps an agent on its task. It lives in the runner and trusts no helper:
