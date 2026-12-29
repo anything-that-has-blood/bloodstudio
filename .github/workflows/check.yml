@@ -50,11 +50,12 @@ jobs:
       fail-fast: false
       matrix:
         walks:
+          # The longest first: the last ones may wait for a free computer.
+          - compare
           - shell login helper bring
           - entry inside
           - engine
           - mechanic sliders
-          - compare
           - ask stop
           - fence
           - put
