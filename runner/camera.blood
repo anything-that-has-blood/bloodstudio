@@ -3,12 +3,12 @@ namespace runner
 
 /// Chrome reads from 3 and writes to 4, so nobody else on this computer can speak to it. Between two messages is a zero.
 const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
-/// The game lays itself out for a window of this size, and draws half as many points in each direction: four times less work.
+/// Its menus are laid out as in a window that is 1280 wide, as in the page of the studio, so that a picture and the game look the same.
 const WIDE: u32 = 1280
 const HIGH: u32 = 720
 /// Turns of 1/60 s, a picture of the last one, and nothing drawn before it that nobody sees.
-const HOW: str = "BLOODBIT_PICTURE=page&BLOODBIT_WINDOW=1&BLOODBIT_SPARING=1&BLOODBIT_SAMPLES=1"
-/// A picture takes about 7 s. One that takes so long will never come.
+const HOW: str = "BLOODBIT_PICTURE=page&BLOODBIT_WINDOW=1&BLOODBIT_SPARING=1&BLOODBIT_LAID=1280"
+/// A picture takes about 8 s. One that takes so long will never come.
 const PATIENCE: u64 = 90 * A_SECOND
 /// Draws WebGPU on the processor.
 const SOFTWARE: Vec<str> = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
@@ -36,14 +36,12 @@ priv fn chrome_program() -> str needs { std.sys.Env, std.sys.Fs } fails { Troubl
 
 priv fn open_chrome(profile: str, address: str) -> Chrome needs { Tools } fails { Trouble } {
     std.sys.Fs.remove_tree(profile) ?? ()
-    let command = std.sys.command("/bin/sh")
     // It finds the server of the studio and no other address.
     let host = (address.split("://")[1].split("/"))[0].split(":")[0].clone()
-    command.args = ["-c", PIPES.clone(), chrome_program()?, "--headless=new", "--no-first-run", "--disable-extensions", "--no-sandbox", "--disable-dev-shm-usage", "--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE $host", "--remote-debugging-pipe", "--user-data-dir=$profile"]
-    for w in SOFTWARE { command.args.push(w.clone()) }
-    command.args.push("about:blank")
-    command.env = .Some(given_env([]))
-    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
+    let words = [chrome_program()?, "--headless=new", "--no-first-run", "--disable-extensions", "--no-sandbox", "--disable-dev-shm-usage", "--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE $host", "--remote-debugging-pipe", "--user-data-dir=$profile"].to_vec()
+    for w in SOFTWARE { words.push(w.clone()) }
+    words.push("about:blank")
+    let child = start("", PIPES, words, [], .Pipe, .Null) catch { _ => fail Trouble { why: "Chrome does not start, so there are no pictures." } }
     Chrome { child: move child, heard: std.bytes.Bytes.new(), seen: 0, last: 0, session: "" }
 }
 
@@ -104,7 +102,7 @@ fn Chrome.shoot(mut c: Chrome, page: str, address: str, seconds: f64) -> Vec<u8>
     let until = std.sys.Clock.now() + PATIENCE
     let target = deep(c.ask("Target.createTarget", "{\"url\":\"about:blank\"}", until)?, ["result", "targetId"])
     c.session = deep(c.ask("Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}", until)?, ["result", "sessionId"])
-    let _ = c.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$WIDE,\"height\":$HIGH,\"deviceScaleFactor\":0.5,\"mobile\":false}", until)?
+    let _ = c.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$WIDE,\"height\":$HIGH,\"deviceScaleFactor\":0.75,\"mobile\":false}", until)?
     let _ = c.ask("Page.enable", "{}", until)?
     if address != "" {
         let script = "document.addEventListener('bloodbit', () => { bloodbit.send('sandbox outside'); bloodbit.send(${std.json.encode("sandbox go $address")}); })"

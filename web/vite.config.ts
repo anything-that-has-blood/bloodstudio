@@ -7,5 +7,5 @@ const server = { target: `http://127.0.0.1:${process.env.PORT ?? 8090}`, changeO
 export default defineConfig({
   plugins: [solid()],
   build: { assetsDir: 'built', target: 'es2024' },
-  server: { port: Number(process.env.PAGE_PORT ?? 5190), strictPort: true, proxy: { '/api': server, '/files': server } },
+  server: { port: Number(process.env.PAGE_PORT ?? 5190), strictPort: true, proxy: { '/api': server, '/files': server, '/look': server } },
 })

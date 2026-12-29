@@ -14,8 +14,8 @@ export type Project = {
   created: number
   opened: number
 }
-/** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has. */
-export type State = { runner: number; helpers: string[]; helper: string; model: string }
+/** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has, `known` once it said so. */
+export type State = { runner: number; known: boolean; helpers: string[]; helper: string; model: string }
 
 export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }
 export type Step = { id: number; at: number; words: string; page: string; picture: string; trouble: string }

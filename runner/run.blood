@@ -28,6 +28,40 @@ priv fn run(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> R
     Ran { good: got.status == .Code(0), out: got.stdout.clone(), err: std.text.from_utf8_lossy(got.stderr) }
 }
 
+/// Ends a program and all that it started when the runner is gone, also when somebody killed it: otherwise a helper would go on
+/// alone, and a build would write into a copy that another runner has by then. It needs a group of its own.
+/// `kill -KILL -- -$me` does nothing in the shell of Debian.
+const WHILE_THE_RUNNER_LIVES: str = r#"runner=$PPID; me=$$; (while kill -0 $runner && kill -0 $me; do sleep 1; done; kill -9 -$me) </dev/null >/dev/null 2>&1 & "#
+
+/// Starts a program that takes long. `how` is what the shell does with the words, such as `exec "$0" "$@"`.
+priv fn start(cwd: str, how: str, words: Vec<str>, more: Vec<(str, str)>, stdin: std.sys.StdinMode, stderr: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", "$WHILE_THE_RUNNER_LIVES$how"]
+    command.args.append_cloned(words)
+    command.cwd = cwd.clone()
+    command.env = .Some(given_env(more))
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: stdin, stdout: .Capture, stderr: stderr.clone(), own_group: true, reset_sigpipe: true })?
+}
+
+const AS_IT_IS: str = r#"exec "$0" "$@""#
+
+/// Runs a build or a test. All that it says is in `out`.
+priv fn run_long(cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools } fails { Trouble } {
+    let child = start(cwd, AS_IT_IS, words, [], .Null, .MergeStdout) catch { _ => fail Trouble { why: "The program \"${words[0]}\" cannot be started. Install it first." } }
+    let said = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + seconds * A_SECOND
+    let late = false
+    while true {
+        let got = std.sys.IoChild.read_stdout_within(mut child, mut said, A_SECOND) catch { e => if e.kind == .TimedOut || e.kind == .WouldBlock { 1 } else { 0 } }
+        if got == 0 || said.len() > MOST_SAID { break }
+        if std.sys.Clock.now() > until { late = true; break }
+    }
+    let end: Option<std.sys.Exit> = if late { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
+    std.sys.IoChild.abort(move child)
+    if late { fail Trouble { why: "\"${words[0]}\" took longer than $seconds seconds." } }
+    Ran { good: end == .Some(.Code(0)), out: said.view_of().to_vec(), err: "" }
+}
+
 // ── Git ──
 
 /// Where the history of a project is. The copies in which the studio works have no way to it.
@@ -64,7 +98,7 @@ priv fn last_line(text: str) -> str { let all = text.trim().split("\n"); all[all
 
 fn Repo.head(r: Repo) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let got = r.git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?
-    if !got.good { fail Trouble { why: "Nothing is committed in ${r.folder} yet. Commit the game there first." } }
+    if !got.good { fail Trouble { why: "The game in ${r.folder} has no history in Git yet. Keep it there first." } }
     got.text().trim().clone()
 }
 
@@ -99,8 +133,9 @@ fn Repo.forget(r: Repo, version: str) needs { std.sys.Process, std.sys.Env } fai
 fn Repo.advance(r: Repo, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let got = git_in(r.folder, ["merge", "--ff-only", "--quiet", commit.clone()])?
     if !got.good {
-        let held = got.err.contains("would be overwritten")
-        fail Trouble { why: if held { "Files in ${r.folder} were changed outside the studio and are not committed. Commit them or take them back, then do this again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
+        // Git writes each file that would be lost on a line of its own, after a tab.
+        let held = got.err.split("\n").filter({ line => line.starts_with("\t") }).map({ line => line.trim().clone() })
+        fail Trouble { why: if held.len() > 0 { "There is work in ${std.text.join(held, ", ")} that is only in the folder of the game, and it would be lost. Keep it in the history of the game or take it back there, then put this in again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
     }
 }
 
@@ -113,12 +148,17 @@ const MOST_SLOTS: u64 = 4
 /// What never belongs to a version.
 const NOT_OURS: Vec<str> = [":(exclude).studio", ":(exclude)bloodbit"]
 
+/// One certain copy, when nobody works in it.
+priv fn this_slot(home: str, repo: Repo, n: u64) -> Option<Slot> needs { Tools } fails { Trouble } {
+    let got = std.sys.Fs.try_lock_path("$home/slot-$n.lock") catch { _ => fail Trouble { why: "The folder $home cannot be used." } }
+    if move got is .Some(lock) { .Some(Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock }) } else { .None }
+}
+
 priv fn take_slot(home: str, repo: Repo) -> Slot needs { Tools } fails { Trouble } {
     std.sys.Fs.make_dir_all(home) catch { _ => fail Trouble { why: "The folder $home cannot be made." } }
     for _ in 0..600 {
         for n in 1..=MOST_SLOTS {
-            let got = std.sys.Fs.try_lock_path("$home/slot-$n.lock") catch { _ => fail Trouble { why: "The folder $home cannot be used." } }
-            if move got is .Some(lock) { return Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock } }
+            if this_slot(home, repo, n)? is .Some(slot) { return slot }
         }
         wait(500)
     }
@@ -209,8 +249,8 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str) -> str nee
     if !(std.sys.Fs.read_text("$ready/packages/bit/web.blood") ?? "").contains("--try") { fail Trouble { why: "The engine of this game is older than the studio needs. Bring it to a newer one with \"sh bloodbit/tools/update.sh\", commit it, and bring the game again." } }
     let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
     for words in steps {
-        let got = run(ready, words, [], 1200)?
-        if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.err)}" } }
+        let got = run_long(ready, words, 1200)?
+        if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.text())}" } }
     }
     std.sys.write_text("$ready/.ready", "") ?? ()
     ready

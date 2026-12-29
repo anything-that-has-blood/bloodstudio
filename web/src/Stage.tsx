@@ -70,6 +70,9 @@ export function useGame() {
 }
 export type Game = ReturnType<typeof useGame>
 
+/** The menus of the game look as in a window of this width, only smaller. Otherwise they would lie over each other. */
+const AS_WIDE = 'BLOODBIT_LAID=1280'
+
 /** A game in a closed frame, at one address of its sandbox. The frame stays when only the address changes. */
 export function Stage(props: { of: Game; page: string; address: string; title: string }) {
   let frame!: HTMLIFrameElement
@@ -107,7 +110,7 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
   return (
     <iframe
       ref={frame}
-      src={`/look/${page()}/index.html`}
+      src={`/look/${page()}/index.html?${AS_WIDE}`}
       title={props.title}
       sandbox="allow-scripts allow-pointer-lock"
       allow="autoplay; gamepad; fullscreen"

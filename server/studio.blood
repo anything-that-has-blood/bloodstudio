@@ -199,6 +199,7 @@ priv fn ask_for(p: ProjectRow, id: str, b: AskBody) -> bl.Resp needs { Shop, Pre
     let part = part_of(p, id)?
     let words = need_words("words", b.words)?
     if b.minutes < 1 || b.minutes > MOST_MINUTES { fail bl.invalid("minutes", "A helper gets between 1 and $MOST_MINUTES minutes.") }
+    if Presence.helpers() is .None { fail bl.invalid("words", "The studio has just started. Try again in a moment.") }
     let tool = chosen_tool()
     if tool.kind == "" { fail bl.invalid("words", "There is no helper on this computer yet. The settings say how to get one.") }
     let begin = begin_at(p, part, b.from)?
@@ -286,7 +287,11 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
             let why = if bad { trouble.clone() } else {
                 match (try found(j.project, std.json.decode<Found>(answer) catch { _ => fail .Internal })) { .Ok(_) => "", .Err(.Validation(f)) => f[0].message.clone(), .Err(_) => "The studio could not keep what it found. Try again." }
             }
-            if why != "" { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(why), sql.text(j.project)])? }
+            if why != "" { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(why), sql.text(j.project)])? } else {
+                let p = project_of(j.project)?
+                let _ = run("DELETE FROM jobs WHERE project = ? AND kind = 'warm' AND state = 'waiting'", [sql.text(p.id)])?
+                let _ = give_job(p.id, "warm", "", std.json.encode(LookIn { commit: p.head.clone(), program: p.program.clone(), shots: [] }), 20)?
+            }
         }
         "look" => {
             if j.about != "" { if bad && !j.about.starts_with("part ") { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.about)])? } } else if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.project)])? } else {
@@ -343,7 +348,7 @@ priv fn keep_portrait(project: str, part: str, picture: str) needs { sql.Db } fa
 
 /// Whoever does the work, as the person chose, or the first one that is there.
 priv fn chosen_tool() -> Tool needs { sql.Db, Presence } {
-    let there = Presence.helpers()
+    let there = Presence.helpers() ?? []
     let kind = sql.query_opt<Choice>("SELECT value FROM choices WHERE name = 'helper'", []) ?? .None
     let model = sql.query_opt<Choice>("SELECT value FROM choices WHERE name = 'model'", []) ?? .None
     let wanted = if kind is .Some(k) { k.value.clone() } else { "" }

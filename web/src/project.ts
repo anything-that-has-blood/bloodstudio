@@ -21,27 +21,29 @@ export function open(id: string) {
   const [lost, setLost] = createSignal('')
   /** How far the clock of the server is ahead of ours. */
   const [ahead, setAhead] = createSignal(0)
-  let asks = false
+  let asks: Promise<void> | undefined
   let more = false
-  const again = async () => {
-    // Several changes in a moment are one question.
+  /** Loads it, and ends when what is here is as new as this question. Several changes in a moment are one question. */
+  const again = () => {
     if (asks) {
       more = true
-      return
+      return asks
     }
-    asks = true
-    do {
-      more = false
-      try {
-        const next = await get<Whole>(`/projects/${id}`)
-        setLost('')
-        setAhead(next.now - Date.now())
-        setNow(() => next)
-      } catch (error) {
-        setLost(why(error))
-      }
-    } while (more)
-    asks = false
+    asks = (async () => {
+      do {
+        more = false
+        try {
+          const next = await get<Whole>(`/projects/${id}`)
+          setLost('')
+          setAhead(next.now - Date.now())
+          setNow(() => next)
+        } catch (error) {
+          setLost(why(error))
+        }
+      } while (more)
+      asks = undefined
+    })()
+    return asks
   }
   const line = new EventSource(`/api/projects/${id}/live`)
   line.onopen = () => again()

@@ -30,6 +30,7 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
         "ask" => ask_helper(job, read<AskIn>(job.input)?)?
         "put" => put_in(job, read<PutIn>(job.input)?)?
         "allow" => allow(job, read<AllowIn>(job.input)?)?
+        "warm" => warm(job, read<LookIn>(job.input)?)?
         "parts" => keep_parts(job, read<PartsIn>(job.input)?)?
         "drop" => { repo_of(job.folder)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
         _ => fail Trouble { why: "The runner does not know how to do this. Bring it to the version of the studio." }
@@ -70,7 +71,7 @@ priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str) -
     slot.show(commit, engines())?
     let out = "${slot.path}/dist/$program-web"
     std.sys.Fs.remove_tree(out) ?? ()
-    let got = run(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], [], 900)?
+    let got = run_long(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], 900)?
     if !got.good || !(std.sys.Fs.exists("$out/index.html") ?? false) { fail Trouble { why: "This does not build. ${mistakes(got)}" } }
     let page = deep(Home.post("/internal/page", "{\"project\":${std.json.encode(job.project)},\"tree\":\"$tree\",\"program\":${std.json.encode(program)}}").1, ["page"])
     if page == "" { fail Trouble { why: "The server does not answer. Try again." } }
@@ -80,6 +81,30 @@ priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str) -
     }
     let _ = Home.post("/internal/ready", "{\"page\":\"$page\"}")
     page
+}
+
+/// Copies that are built ahead: one for the short work, and one for each of two helpers.
+const WARM: u64 = 3
+
+/// The first build in a copy takes a minute, and each one after it a few seconds. So it happens before somebody waits for it.
+priv fn warm(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let home = slots_of(job.project)
+    let engine = repo.word(["rev-parse", "${l.commit}:bloodbit"])?
+    std.sys.Fs.make_dir_all(home) ?? ()
+    for n in 1..=WARM {
+        let mark = "$home/slot-$n.warm"
+        if (std.sys.Fs.read_text(mark) ?? "") == engine { continue }
+        if this_slot(home, repo, n)? is .Some(slot) {
+            let got = try {
+                slot.show(l.commit, engines())?
+                run_long(slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", l.program.clone()], 900)?
+            }
+            give_back(move slot)
+            if got is .Ok(_) { std.sys.write_text(mark, engine) ?? () }
+        }
+    }
+    "{}"
 }
 
 /// The first mistakes that the compiler names, and not its whole report.
@@ -154,7 +179,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
     let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test \"$@\"", "sh"].to_vec()
     for t in tests { words.push(t.replace("/", ".")) }
-    let got = run(slot.path, words, [], 600)?
+    let got = run_long(slot.path, words, 600)?
     if got.good { return }
     let failed: Vec<str> = []
     for line in "${got.text()}\n${got.err}".split("\n") {

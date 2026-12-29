@@ -1,0 +1,117 @@
+# Checks each change, side by side, and tries the finished image. From `main` the image goes to ghcr.io.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/ready
+        with:
+          walks: code
+      - run: blood pkg fetch && blood check && blood test
+      - run: cd web && npm ci --no-audit --no-fund && npm run check
+      - run: node --no-warnings tools/try/finished.mjs
+      - run: node --no-warnings tools/try/times.mjs
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/ready
+      - run: sh tools/build.sh
+      - run: tar cf built.tar bin web/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built
+          path: built.tar
+          retention-days: 3
+
+  walks:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        walks:
+          - shell login helper bring
+          - mechanic sliders
+          - compare
+          - ask stop
+          - fence put
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/ready
+        with:
+          built: yes
+          walks: ${{ matrix.walks }}
+      - name: ${{ matrix.walks }}
+        run: for one in ${{ matrix.walks }}; do echo "== $one"; node --no-warnings "tools/try/$one.mjs"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures of ${{ matrix.walks }}
+          path: dist/try
+          retention-days: 7
+
+  image:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/ready
+        with:
+          built: yes
+          walks: image
+      - run: sh tools/image.sh
+      - run: node --no-warnings tools/try/image.mjs
+      # It gets the name `latest` only when all the walks are over.
+      - name: Send it to the registry by the hash of its commit
+        if: github.ref == 'refs/heads/main'
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA"
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag bloodstudio "$image" && docker push -q "$image"
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [code, walks, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - name: Call it the latest
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image:latest" "$image:$GITHUB_SHA"
+      - name: At most 10 minutes from the push to the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          begin="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at)"
+          took=$(( $(date +%s) - $(date -d "$begin" +%s) ))
+          echo "From the push to the image: $((took / 60)) min $((took % 60)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$took" -le 600

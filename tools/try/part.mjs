@@ -4,14 +4,24 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync,
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ENGINE, engines, game, kept } from './game.mjs'
+import { docker, IMAGE, startImage } from './container.mjs'
 import { folder, program, start, until, visit } from './kit.mjs'
+import { signIn } from './owner.mjs'
 
-export const ask = async (home, method, path, body) => {
-  const answer = await fetch(`${home}/api${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
+/** With `--image` a walk tries the finished image and not the program. */
+export const inImage = process.argv.includes('--image')
+
+/** `at` is the address of a studio, or a studio in which somebody signed in. */
+export const ask = async (at, method, path, body) => {
+  const { home, headers = {} } = typeof at === 'string' ? { home: at } : at
+  const answer = await fetch(`${home}/api${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) })
   const text = await answer.text()
   if (!answer.ok) throw new Error(`${method} ${path}: ${answer.status} ${text}`)
   return text ? JSON.parse(text) : undefined
 }
+
+/** Where the walks build. Blood checks everything anew in a folder that it does not know, which takes a minute. */
+export const work = join(kept, 'work')
 
 /** The project as it is after it came in, with all pictures. It is made once for each build of the program: that takes a minute. */
 const brought = async () => {
@@ -21,33 +31,58 @@ const brought = async () => {
   for (const old of readdirSync(kept)) if (old.startsWith('brought-')) rmSync(join(kept, old), { recursive: true, force: true })
   const half = mkdtempSync(join(kept, 'half-'))
   cpSync(game(), join(half, 'game'), { recursive: true })
-  const studio = await start({ data: join(half, 'data'), env: { ENGINES: engines } })
+  const studio = await start({ data: join(half, 'data'), env: { ENGINES: engines, WORK: work } })
   const { id } = await ask(studio.home, 'POST', '/projects', { from: join(half, 'game') })
   await until(async () => {
     const p = await ask(studio.home, 'GET', `/projects/${id}`)
+    if (p.trouble) throw new Error(p.trouble)
     return p.page && p.work.length === 0
   }, 'the pictures of the game', 300_000)
   await studio.stop()
-  rmSync(join(half, 'data/work'), { recursive: true, force: true })
   renameSync(half, ready)
   return ready
 }
 
-/** A studio with the game in it. `script` is what its false helper does. */
-export const bring = async ({ script, env = {}, mode, args } = {}) => {
+/** Where the project of a walk lies: its data and its game, both as they were after it came in. */
+const placed = async (game) => {
   const from = await brought()
   const data = join(folder('data'), 'data')
-  const at = join(folder('game'), 'three-embers')
   cpSync(join(from, 'data'), data, { recursive: true })
-  cpSync(join(from, 'game'), at, { recursive: true })
   const db = new DatabaseSync(join(data, 'studio.db'))
-  db.prepare('UPDATE projects SET folder = ?, source = ?').run(at, at)
+  db.prepare('UPDATE projects SET folder = ?, source = ?').run(game, game)
   const { id } = db.prepare('SELECT id FROM projects').get()
   db.close()
-  const helper = script && `node ${join(import.meta.dirname, 'own-helper.mjs')} ${script}`
-  const studio = await start({ data, mode, args, env: { ENGINES: engines, ...(helper ? { HELPER: helper } : {}), ...env } })
-  const whole = () => ask(studio.home, 'GET', `/projects/${id}`)
+  return { from: join(from, 'game'), data, id }
+}
+
+/** Runs a helper of ours in the place of a real one. */
+const helperOf = (script) => (script ? { HELPER: `node ${join(import.meta.dirname, 'own-helper.mjs')} ${script}` } : {})
+
+/** A studio with the game in it. `script` is what its false helper does, and `brand` a folder with another logo and colours. */
+export const bring = async ({ script, env = {}, brand, args, mode = inImage ? 'serve' : 'local' } = {}) => {
+  const at = inImage ? '/app/data/home/three-embers' : join(folder('game'), 'three-embers')
+  const { from, data, id } = await placed(at)
+  let studio
+  if (inImage) {
+    studio = await startImage({
+      env: { ...helperOf(script), ...(brand ? { BRAND: '/brand' } : {}), ...env },
+      // The image has no Node, which only our helper needs. Its scripts are at the same place as outside.
+      words: ['--volume', `${process.execPath}:/usr/local/bin/node:ro`, '--volume', `${import.meta.dirname}:${import.meta.dirname}:ro`, ...(brand ? ['--volume', `${brand}:/brand:ro`] : [])],
+      fill: (volume) =>
+        docker('run', '--rm', '--user', 'root', '--entrypoint', 'sh', '--volume', `${volume}:/to`, '--volume', `${data}:/data:ro`, '--volume', `${from}:/game:ro`, IMAGE, '-c', 'cp -r /data/. /to/ && mkdir -p /to/home && cp -r /game /to/home/three-embers && chown -R app /to'),
+    })
+  } else {
+    cpSync(from, at, { recursive: true })
+    studio = await start({ data, mode, args, env: { ENGINES: engines, WORK: work, ...helperOf(script), ...(brand ? { BRAND: brand } : {}), ...env } })
+  }
   const page = await visit()
+  if (mode === 'serve') {
+    const { headers, cookies } = await signIn({ near: studio.home, said: studio.said })
+    studio.headers = headers
+    await page.context().addCookies(cookies)
+  }
+  const whole = () => ask(studio, 'GET', `/projects/${id}`)
+  await until(async () => (await ask(studio, 'GET', '/state')).known, 'the runner', 20_000)
   return { studio: { ...studio, id, whole, at: `${studio.home}/p/${id}` }, page, folder: at }
 }
 
@@ -68,6 +103,8 @@ const points = async (page, address) => {
 
 /** What the game shows now, as points of colour. */
 export const picture = async (page) => points(page, `data:image/png;base64,${(await page.locator('.stage').first().screenshot()).toString('base64')}`)
+/** The same for the game in one named place of the page. */
+export const seen = async (page, name) => points(page, `data:image/png;base64,${(await page.getByRole('region', { name }).locator('.stage').screenshot()).toString('base64')}`)
 
 /** How many of a hundred points are different. */
 export const apart = (a, b) => {

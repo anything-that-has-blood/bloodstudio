@@ -14,7 +14,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
 @derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str> }
 @derive(std.Json) priv struct PasswordBody { password: str, secret: str = "" }
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
-@derive(std.Json) priv struct StateAnswer { runner: i64, helpers: Vec<str>, helper: str, model: str }
+@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
 @derive(std.Json, sql.Row) pub struct Project { pub id: str, pub name: str, pub kind: str, pub folder: str, pub created: i64, pub opened: i64 }
 
@@ -44,7 +44,7 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails 
         }
         .State => {
             let seen = Presence.seen()
-            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, helpers: Presence.helpers(), helper: chosen_tool().kind, model: chosen_tool().model })
+            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: Presence.helpers() ?? [], helper: chosen_tool().kind, model: chosen_tool().model })
         }
         .Choose => {
             let b = req.json<ChoiceBody>()?

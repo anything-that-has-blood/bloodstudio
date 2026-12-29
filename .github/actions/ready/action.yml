@@ -1,0 +1,59 @@
+name: Ready
+description: Blood, clang 19, Node and what the walks need, with the built program when `built` says so.
+inputs:
+  built:
+    default: ''
+    description: Not empty, the program and the page come from the job `build`.
+  walks:
+    default: ''
+    description: Not empty, the browser and the cache of the games come too.
+runs:
+  using: composite
+  steps:
+    - name: Install Blood
+      shell: bash
+      env:
+        BLOOD_VERSION: 0.0.25
+        INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+        ARCHIVE_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSLO --retry 6 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+        echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
+        for again in 1 2 3; do sh install.sh --version "$BLOOD_VERSION" && break || sleep 10; done
+        test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
+    # The clang that comes with this Ubuntu is too old for what Blood writes for WebAssembly.
+    - name: Install clang 19
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends clang-19 lld-19
+        echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+    - uses: actions/setup-node@v7.2.0
+      with:
+        node-version: 26.15.1
+    - name: Take the built program
+      if: inputs.built != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: built
+    - name: Unpack it
+      if: inputs.built != ''
+      shell: bash
+      run: tar xf built.tar && rm built.tar
+    - name: The browser of the walks
+      if: inputs.walks != ''
+      shell: bash
+      run: |
+        cd tools/try
+        npm ci --no-audit --no-fund
+        npx playwright-core install --with-deps chromium-headless-shell
+    - name: Games that were built before
+      if: inputs.walks != ''
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/studio-try
+          ~/.cache/blood
+        key: games-${{ hashFiles('tools/try/game.mjs') }}-${{ inputs.walks }}
+        restore-keys: games-${{ hashFiles('tools/try/game.mjs') }}-

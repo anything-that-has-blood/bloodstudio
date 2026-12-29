@@ -118,10 +118,10 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     let env: Vec<(str, str)> = [("LOCAL", if local { "1" } else { "" }), ("ADDRESS", address), ("PORT", "$port"), ("DATA", data.clone()), ("PAGE", page), ("RUNNER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("ORIGIN", origin.clone()), ("LOCAL_HOST", host)]
     let helpers: Vec<Helper> = Vec.new_linear()
     helpers.push_linear(helper(program, ["server"], env))
-    // Two pairs of hands for the short work, and room for two helpers at a time.
-    for (lane, name) in [("hands", "hands-1"), ("hands", "hands-2"), ("helper", "helper-1"), ("helper", "helper-2")] {
+    // Two pairs of hands for the short work, of which one also builds ahead, and room for two helpers at a time.
+    for (lane, name) in [("hands", "hands-1"), ("hands and warm", "hands-2"), ("helper", "helper-1"), ("helper", "helper-2")] {
         let more = env.clone()
-        more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", name.clone()), ("WORK", "$data/work")])
+        more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", name.clone()), ("WORK", setting(flags, "work", "WORK", "$data/work"))])
         helpers.push_linear(helper(program, ["runner"], more))
     }
     say("Open $origin\nThe projects are in $data. Ctrl-C stops it.")

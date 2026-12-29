@@ -21,7 +21,7 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
     right.say(words)
   }
   const ready = () => left.there() && right.there()
-  const rows = createMemo(() => differences(left.told()?.knobs ?? [], right.told()?.knobs ?? []))
+  const rows = createMemo(() => (ready() ? differences(left.told()?.knobs ?? [], right.told()?.knobs ?? []) : []))
   const place = (l: string, r: string) => partAt(props.of.id, props.part.id, `${r}/with/${l}`)
   const side = (shown: Shown, game: Game, label: string, to: (id: string) => string) => (
     <section class="theatre" aria-label={label}>

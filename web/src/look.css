@@ -361,7 +361,9 @@ textarea.input {
 }
 
 .centre h1 {
+  flex: none;
   overflow: hidden;
+  max-width: 60%;
   font-size: 16px;
   font-weight: 600;
   line-height: 22px;
@@ -569,7 +571,7 @@ fieldset {
   margin: 12px;
   padding: 6px 12px;
   border-radius: var(--r);
-  background: rgb(12 11 11 / 80%);
+  background: #0c0b0b;
   color: #f1f0ef;
 }
 
@@ -584,7 +586,7 @@ fieldset {
 
 .two {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1001,6 +1003,15 @@ dialog.sheet h2 {
     width: auto;
     border-top: 1px solid var(--line);
     border-left: 0;
+  }
+
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .clock {
+    flex-wrap: wrap;
   }
 }
 

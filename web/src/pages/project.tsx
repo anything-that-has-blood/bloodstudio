@@ -178,6 +178,7 @@ const HOW: Record<string, string> = {
   put: 'Trying a version in the game',
   numbers: 'Writing numbers into the game',
   ask: 'A helper works',
+  warm: 'Getting ready for helpers',
   allow: 'Bringing a change back',
 }
 

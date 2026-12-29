@@ -106,7 +106,7 @@ const GET: [string, string][] = [
 /** Who changes the parts when somebody asks. */
 function Helper() {
   const saving = useWork()
-  const state = load<State>('/state')
+  const state = load<State>('/state', 2000, (s) => !!s?.helper)
   const [model, setModel] = createSignal<string>()
   const save = async (helper: string, name: string) => {
     await post('/choices', { helper, model: name })
@@ -119,7 +119,7 @@ function Helper() {
       <p class="quiet">
         It changes a part when you ask. It works on this computer, with the account that is signed in there.
       </p>
-      <Show when={state.now()}>
+      <Show when={state.now()?.known && state.now()}>
         {(now) => (
           <Show
             when={now().helpers.length > 0}

@@ -28,7 +28,7 @@ await walk({
     const v = await newest()
     assert.equal(v.held.length, 4, 'the same thing twice is one question')
     assert.match(made(v.id, 'game/game.blood'), /JUMP: f32 = 1\.5/)
-    assert.match(made(v.id, 'game/game.blood'), /LIMIT: f32 = 175\.0/)
+    assert.match(made(v.id, 'game/game.blood'), /LIMIT: f32 = 75\.0/)
   },
   'let in while the helper works, it is there at once': async () => {
     const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: 'LIMIT' }).first()
@@ -44,7 +44,7 @@ await walk({
     await page2.locator('.row', { hasText: 'README.md' }).first().getByRole('button', { name: 'Keep it out' }).click()
     await page2.getByText('README.md').waitFor({ state: 'detached' })
     await page2.getByRole('button', { name: '2 changes were decided' }).click()
-    await page2.getByText(/Kept out: the file in README\.md/).waitFor()
+    await page2.getByText(/Kept out: README\.md/).waitFor()
   },
   'let in afterwards, it becomes a part of the version': async () => {
     const before = await newest()

@@ -10,18 +10,18 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 0.1 | Start the studio with one command and see the shell of the design | `sh tools/check.sh` | **proven** 2026-12-29 |
 | 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | **proven** 2026-12-29 |
 | 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | **proven** 2026-12-29, has no picture |
-| 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | open |
-| 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | open |
+| 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | **proven** 2026-12-29, has no picture |
+| 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | **working** (the session of 1.1) |
 | 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **built** 2026-12-29: the program holds it on all screens until 1.2. Not proven for the image: `name.mjs --image` needs Docker |
 | 0.7 | Install the released command, and start it without the sources | `sh tools/release.sh`, then `sh tools/try/one.sh dist/NAME` and `sh tools/try/install.sh dist`; for Linux the run of `release.yml` | **proven** 2026-12-29 |
 | 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | **proven** 2026-12-29 |
 | 1.2 | See and play one mechanic alone in the page | `node tools/try/mechanic.mjs` | **proven** 2026-12-29 |
-| 1.3 | Move its sliders, and keep the numbers as a version | `node tools/try/sliders.mjs` | **working** (the session of 1.1) |
-| 1.4 | Ask for a change and watch a picture of each step | `node tools/try/ask.mjs` | **working** (the session of 1.1) |
-| 1.5 | Stop a helper, or let its time end, and keep what works | `node tools/try/stop.mjs` | **working** (the session of 1.1) |
-| 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | **working** (the session of 1.1) |
-| 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **working** (the session of 1.1) |
-| 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **working** (the session of 1.1) |
+| 1.3 | Move its sliders, and keep the numbers as a version | `node tools/try/sliders.mjs` | **proven** 2026-12-29 |
+| 1.4 | Ask for a change and watch a picture of each step | `node tools/try/ask.mjs` | **proven** 2026-12-29 |
+| 1.5 | Stop a helper, or let its time end, and keep what works | `node tools/try/stop.mjs` | **proven** 2026-12-29 |
+| 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | **proven** 2026-12-29 |
+| 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **proven** 2026-12-29 |
+| 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **proven** 2026-12-29 |
 | 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | open |
 | 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | open |
@@ -68,3 +68,11 @@ One line for each thing that the next agent must know and cannot see in the code
 - The false helper is a command `claude` that `falseHelper` in `tools/try/kit.mjs` makes. The words of the wish choose its script, so it needs no settings in its environment. (0.3)
 - `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. SIGTERM ends it with 143 and no last line, SIGINT with 0 and a last line of `error_during_execution`. (0.3)
 - A walk that reads the answers of a page must limit how long it waits: Playwright never gives the text of an answer whose page was left meanwhile. (0.6)
+- In dash `kill -KILL -- -$pid` does nothing. `kill -9 -$pid` ends the group. (1.5)
+- Blood keeps what it knows for each absolute folder: a new working copy builds in 60 to 73 s, and a known one in 4 to 6 s. So the runner has copies with fixed names and builds three ahead (`warm`), and the walks share one folder. `~/.cache/blood` grows by some 100 MB for each such folder, and nothing clears it yet. (1.4, 7.4)
+- Without a graphics card a whole Chrome shows games late or black, and the small headless one of Playwright shows them. (1.2)
+- A game in a small frame is loaded with `BLOODBIT_LAID=1280`, so that its menus are laid out as in a window of that width. (1.2)
+- `sandbox to N` goes to a moment with even turns and without pictures, and a case begins with the same time and chance. Two games then show the same picture to the last point, so `compare.mjs` allows no difference. (1.7)
+- A changed line in a function is in the studio of `sh tools/dev.sh` after 4.5 s, a changed constant after 6.8 s, a changed page after 0.1 s. (0.5)
+- The walks fight for the processor. Run one at a time, or the ones with a time in them fail. (all)
+- A walk that wants the finished image and not the program gets `--image`: `bring` of `tools/try/part.mjs` does the rest. (0.6)

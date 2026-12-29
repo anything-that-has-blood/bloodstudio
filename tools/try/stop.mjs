@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { shoot, until, walk } from './kit.mjs'
-import { ask, bring } from './part.mjs'
+import { engines } from './game.mjs'
+import { shoot, start, until, walk } from './kit.mjs'
+import { ask, bring, work } from './part.mjs'
 
 const script = join(import.meta.dirname, 'scripts/slow.mjs')
 let studio
@@ -67,5 +68,13 @@ await walk({
     await page.goto('about:blank')
     await studio.stop('SIGKILL')
     await until(() => alive() === '', 'the helper ends', 10_000)
+    const again = await start({ data: studio.data, env: { ENGINES: engines, WORK: work } })
+    const v = await until(async () => {
+      const now = (await ask(again.home, 'GET', `/projects/${studio.id}`)).versions[0]
+      return now.state === 'new' && now
+    }, 'the version after a new start', 30_000)
+    assert.equal(v.words, 'Once more.')
+    assert.equal(v.steps.length, 1)
+    assert(v.steps[0].picture)
   },
 })

@@ -9,6 +9,7 @@ blood test
 (cd web && npm ci --no-audit --no-fund && npm run check)
 sh tools/build.sh --dev
 (cd tools/try && npm ci --no-audit --no-fund)
+node --no-warnings tools/try/finished.mjs
 # Walks at the same time: each has a program, a folder and a port of its own. Those of one line share the engine that the first one makes.
 # The CI runs all of tools/try.
 mkdir -p dist/try

@@ -12,7 +12,7 @@ import {
   SkipForward,
 } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
+import { type Held, type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
 import { load } from '../load'
 import { HELPERS, helperName, kindOf, type Project, partAt, pictureAt, span } from '../project'
 import { go } from '../route'
@@ -82,19 +82,58 @@ export function PartPage(props: { of: Project; part: Part; at: string[] }) {
       all().find((s) => s.version && ['making', 'going in', 'new'].includes(s.version.state)) ?? (all().at(-1) as Shown)
     )
   })
+  /** The address names a version that is not among them. Another one in its place would mislead. */
+  const missing = createMemo(() => {
+    const id = props.at[0]
+    return id && picked().id !== id && picked().version?.id !== id ? id : undefined
+  })
   const compared = createMemo(() => (props.at[1] === 'with' ? all().find((s) => s.id === props.at[2]) : undefined))
   const making = () => picked().version?.state === 'making'
   return (
     <Show
       when={compared()}
       fallback={
-        <Show when={making()} fallback={<Look of={props.of} part={props.part} all={all()} now={picked()} />}>
-          <Making of={props.of} part={props.part} v={picked().version as Version} />
+        <Show when={!missing()} fallback={<Gone of={props.of} part={props.part} id={missing() ?? ''} />}>
+          <Show when={making()} fallback={<Look of={props.of} part={props.part} all={all()} now={picked()} />}>
+            <Making of={props.of} part={props.part} v={picked().version as Version} />
+          </Show>
         </Show>
       }
     >
       {(other) => <Compare of={props.of} part={props.part} left={other()} right={picked()} />}
     </Show>
+  )
+}
+
+/** A version that somebody threw away, or that never was. */
+function Gone(props: { of: Project; part: Part; id: string }) {
+  const bringing = useWork()
+  const v = () => props.of.now()?.versions.find((one) => one.id === props.id)
+  return (
+    <Shell
+      title={props.part.name}
+      bar={<Bar of={props.of} />}
+      menu={menuOf(props.of)}
+      list={<PartList of={props.of} kind={props.part.kind} />}
+    >
+      <p>
+        {v() ? `Version ${v()?.number} is thrown away.` : 'This version does not exist.'}{' '}
+        <a href={partAt(props.of.id, props.part.id)}>Go to {props.part.name}</a>
+      </p>
+      <Show when={v()}>
+        <Act
+          of={bringing}
+          what="back"
+          text="Bring it back"
+          now="Bringing it back"
+          do={async () => {
+            await post(`/versions/${props.id}/back`)
+            await props.of.again()
+          }}
+        />
+      </Show>
+      <Trouble of={bringing} />
+    </Shell>
   )
 }
 
@@ -137,6 +176,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
                   text: 'Bring it back',
                   do: async () => {
                     await post(`/versions/${gone.id}/back`)
+                    await props.of.again()
                     go(partAt(props.of.id, props.part.id, gone.id))
                   },
                 })
@@ -381,6 +421,10 @@ function Strip(props: { steps: Step[]; begun: number; picked?: number | undefine
   )
 }
 
+/** The names in a file that it is about, or nothing when it is about the whole file. */
+const inside = (h: Held) =>
+  ['the file', 'a new file', 'the file was taken away'].includes(h.what) ? '' : `${h.what} in `
+
 /** What a helper changed without being asked. It is out until the person lets it in. */
 function HeldBack(props: { v: Version }) {
   const deciding = useWork()
@@ -396,7 +440,9 @@ function HeldBack(props: { v: Version }) {
             <div>
               <strong>Held back after {span(h().at - props.v.begun)}</strong>
               <p>
-                It began to change {h().what === 'the file' ? '' : `${h().what} in `}
+                It began to{' '}
+                {h().what === 'a new file' ? 'make' : h().what === 'the file was taken away' ? 'take away' : 'change'}{' '}
+                {inside(h())}
                 <span class="mono">{h().file}</span>. You did not ask for that.
               </p>
             </div>
@@ -435,7 +481,8 @@ function HeldBack(props: { v: Version }) {
               {(h) => (
                 <li class="quiet small">
                   {h().state === 'allowed' ? 'Let in: ' : 'Kept out: '}
-                  {h().what} in <span class="mono">{h().file}</span>
+                  {inside(h())}
+                  <span class="mono">{h().file}</span>
                 </li>
               )}
             </For>
@@ -591,7 +638,8 @@ function Slider(props: { knob: () => Knob | undefined; say: (words: string) => v
   const value = () => held() ?? now().value
   const set = (to: string) => props.say(`set ${first.name} ${to}`)
   const name = first.name.slice(0, 1).toUpperCase() + first.name.slice(1)
-  const fine = Math.max((first.high - first.low) / 200, 0.001)
+  // Round steps: what somebody picks becomes a number in the code.
+  const fine = 10 ** Math.floor(Math.log10((first.high - first.low || 1) / 100))
   if (first.kind === 'press')
     return (
       <button type="button" class="btn" onClick={() => props.say(`press ${first.name}`)}>
@@ -657,10 +705,10 @@ let lastMinutes = 20
 
 function Ask(props: { of: Project; part: Part; now: Shown }) {
   const asking = useWork()
-  const state = load<State>('/state')
+  const state = load<State>('/state', 1000, (s) => !!s?.helper)
   const [words, setWords] = createSignal('')
   const [minutes, setMinutes] = createSignal(lastMinutes)
-  const none = () => state.now() && !state.now()?.helper
+  const none = () => state.now()?.known && !state.now()?.helper
   const send = async () => {
     const made = await post<{ id: string }>(`/projects/${props.of.id}/parts/${encodeURIComponent(props.part.id)}/ask`, {
       from: props.now.id === 'game' ? '' : props.now.id,
@@ -693,7 +741,7 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
         />
         <div class="row">
           <a class="quiet small" href="/settings">
-            {none() ? 'No helper yet' : HELPERS[state.now()?.helper ?? '']}
+            {none() ? 'No helper yet' : (HELPERS[state.now()?.helper ?? ''] ?? 'Looking for a helper')}
           </a>
           <select
             class="plain push"
@@ -716,7 +764,7 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
             class="btn main icon"
             aria-label="Ask"
             title="Ask"
-            disabled={asking.busy() !== '' || words().trim() === ''}
+            disabled={asking.busy() !== '' || words().trim() === '' || !state.now()?.helper}
           >
             <Show when={asking.busy()} fallback={<Icon of={ArrowUp} />}>
               <i class="spin" />

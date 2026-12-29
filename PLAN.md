@@ -109,6 +109,13 @@ Needs from bloodbit, as pull requests: cases in `tools/bit web`; the sandbox ans
 ### Milestone 2: what makes it a studio
 All kinds of parts, the overview with things to point at, idea and look, ideas and held back work, history, Source with changes from outside.
 
+Ideas for it, from a look at [Bleed](https://github.com/R44VC0RP/bleed), a design tool in Blood (December 2026):
+- A shader is a part like a mechanic: its numbers become sliders by themselves, and a small gallery of ready ones is where a person starts. bloodbit has the compiler, and changes numbers while the game runs. (2.1)
+- A picture for a helper can have a number on each thing in it, so that person and helper mean the same one. (2.3)
+- All that a helper did for one wish is one step back. (2.6)
+- Rules of the look warn a helper and never stop a person. (2.4)
+- The key of an outside agent ends by itself, and may only read, only remark, or change. (4.3)
+
 ### Milestone 3: on the server
 Login for the owner, the fence in containers, `SECURITY.md`, backups, updates, HTTPS behind a proxy, limits for disk and memory. **After this the image is ready for a
 server.** The owner starts it there under its own name whenever they want, apart from this work.

@@ -33,7 +33,7 @@ await walk({
   'each part has a picture of its own': async () => {
     const seen = await until(
       async () => {
-        const all = await page.locator('.cards img').evaluateAll((list) => list.filter((el) => el.complete && el.naturalWidth === 640).map((el) => el.src))
+        const all = await page.locator('.cards img').evaluateAll((list) => list.filter((el) => el.complete && el.naturalWidth === 960).map((el) => el.src))
         return all.length === 6 && all
       },
       'pictures',

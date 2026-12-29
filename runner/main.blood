@@ -47,7 +47,8 @@ pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
 priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 
 priv fn ask_for_work() needs { Tools } {
-    let lane = if (std.sys.Env.var("LANE") ?? "") == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"numbers\",\"put\",\"drop\",\"look\"]" }
+    let lane_name = std.sys.Env.var("LANE") ?? ""
+    let lane = if lane_name == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"numbers\",\"put\",\"drop\",\"look\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
     while true {
