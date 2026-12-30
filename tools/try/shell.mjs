@@ -70,5 +70,7 @@ await walk({
     await page.goto(studio.home)
     await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     forgive('Failed to fetch')
+    // The page before may have asked just when the server was gone.
+    forgive('ERR_CONNECTION_REFUSED')
   },
 })
