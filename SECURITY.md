@@ -24,7 +24,9 @@ On a computer of your own (`bloodstudio local`) there are no such users: a helpe
 
 | Threat | Answer | Test | Open |
 | --- | --- | --- | --- |
-| Somebody guesses the password | A slow hash (Argon2id), and few tries a minute | `login.mjs` | nothing |
+| Somebody guesses the password | A slow hash (Argon2id), and few tries a minute for each visitor, as the proxy names them | `login.mjs`, `proxy.mjs --image` | nothing |
+| Somebody listens on the way | HTTPS from the proxy in front. Cookies go no other way, and a browser that was there once does not try without it again | `proxy.mjs --image` | nothing |
+| Somebody finds a backup | Nobody is signed in with it, the password in it is only a slow hash, and no key of a model is in it. It does have the games | `backup.mjs --image` | minor: it is not encrypted, so keep it where nobody else gets at it |
 | Somebody else sets up the studio first | Only the link in the log chooses the password, and it works once | `login.mjs` | nothing |
 | Another website uses the login of the owner | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
 | The code of a game reads or changes the studio | The game runs in a closed frame with an origin of its own, and reaches only its own files | `mechanic.mjs` | nothing |

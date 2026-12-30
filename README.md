@@ -30,7 +30,7 @@ The graphics card takes the small pictures of the parts when Chrome can use it, 
 ## Run it on a server
 
 ```sh
-docker run -d --name studio --restart unless-stopped --cap-add NET_ADMIN -p 127.0.0.1:8090:8090 -v studio:/app/data -e ORIGIN=https://studio.example.com ghcr.io/anything-that-has-blood/bloodstudio
+docker run -d --name studio --restart unless-stopped --cap-add NET_ADMIN -p 127.0.0.1:8090:8090 -v studio:/app/data -e ORIGIN=https://studio.example.com -e PROXY=forwarded ghcr.io/anything-that-has-blood/bloodstudio
 docker logs studio      # has a link that chooses the password of the owner, once
 ```
 
@@ -39,11 +39,24 @@ docker logs studio      # has a link that chooses the password of the owner, onc
 | Setting | What it does |
 | --- | --- |
 | `ORIGIN` | The address that people open |
+| `PROXY` | `forwarded` or `cloudflare`: what is in front of it. See below |
 | `NAME`, `CONTACT`, `BRAND` | Another name, whom people ask, and a folder with another logo and colours |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The model of the helpers. No helper ever sees the key |
 | `HELPER_HOSTS` | More addresses that helpers may reach, with commas between them |
 
 Put the program of the helper, such as `claude`, into `bin` in the data folder.
+
+### At an address of its own
+
+Put a proxy with HTTPS in front of it. With [Caddy](https://caddyserver.com) on the same computer these lines in the `Caddyfile` are all, and it gets the certificate by itself:
+
+```
+studio.example.com {
+	reverse_proxy 127.0.0.1:8090
+}
+```
+
+Start the studio with `-e ORIGIN=https://studio.example.com -e PROXY=forwarded`. `PROXY=forwarded` counts tries of the password for each visitor, from what the proxy says about them, and `PROXY=cloudflare` does it behind Cloudflare. Use neither without a proxy: a visitor could then say anything. Keep the port on `127.0.0.1`, so that nobody goes around the proxy.
 
 ### Back it up, and update
 

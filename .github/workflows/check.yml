@@ -53,12 +53,12 @@ jobs:
         walks:
           # Each job needs a minute before its first walk, so there are few of them, of about the same length. The longest first: the last ones may
           # wait for a free computer.
-          - fence
-          - compare engine
-          - put entry
+          - ask stop
+          - fence entry
+          - put
+          - inside bring name
           - mechanic sliders shell login helper
-          - ask stop name
-          - inside bring
+          - compare engine
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -122,6 +122,7 @@ jobs:
           - kill --image
           - fence --image
           - backup --image
+          - proxy --image
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready

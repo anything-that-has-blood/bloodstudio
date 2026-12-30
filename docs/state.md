@@ -39,7 +39,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | **working** (the session of 1.1) |
-| 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | open |
+| 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |

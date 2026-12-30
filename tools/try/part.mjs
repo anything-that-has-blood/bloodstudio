@@ -60,12 +60,13 @@ const placed = async (game) => {
 const helperOf = (script) => (script ? { HELPER: `node ${join(import.meta.dirname, 'own-helper.mjs')} ${script}` } : {})
 
 /** A studio with the game in it. `script` is what its false helper does, `brand` a folder with another logo and colours, and with `guest` nobody signed in. */
-export const bring = async ({ script, env = {}, brand, args, words = [], guest = false, mode = inImage ? 'serve' : 'local' } = {}) => {
+export const bring = async ({ script, env = {}, brand, args, words = [], guest = false, port, visitor, mode = inImage ? 'serve' : 'local' } = {}) => {
   const at = inImage ? '/app/data/home/three-embers' : join(folder('game'), 'three-embers')
   const { from, data, id } = await placed(at)
   let studio
   if (inImage) {
     studio = await startImage({
+      port,
       env: { ...helperOf(script), ...(brand ? { BRAND: '/brand' } : {}), ...env },
       // The image has no Node, which only our helper needs. Its scripts are at the same place as outside.
       words: ['--volume', `${process.execPath}:/usr/local/bin/node:ro`, '--volume', `${import.meta.dirname}:${import.meta.dirname}:ro`, ...(brand ? ['--volume', `${brand}:/brand:ro`] : []), ...words],
@@ -75,9 +76,9 @@ export const bring = async ({ script, env = {}, brand, args, words = [], guest =
   } else {
     cpSync(from, at, { recursive: true })
     const all = { ENGINES: engines, WORK: work, ...helperOf(script), ...(brand ? { BRAND: brand } : {}), ...env }
-    studio = { ...(await start({ data, mode, args, env: all })), env: all }
+    studio = { ...(await start({ data, mode, args, port, env: all })), env: all }
   }
-  const page = await visit()
+  const page = await visit(visitor)
   if (mode === 'serve' && !guest) {
     const { headers, cookies } = await signIn({ near: studio.home, said: studio.said })
     studio.headers = headers
