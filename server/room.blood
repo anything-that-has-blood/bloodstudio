@@ -1,0 +1,31 @@
+/// Room on the disk, as the server sees it: what it says about it, and what it does not keep.
+namespace server
+
+@derive(std.Json) priv struct RoomIn { free: i64, total: i64 }
+@derive(std.Json) priv struct RoomOut { projects: Vec<str>, gone: Vec<str>, tidy: bool }
+
+/// With less than this people hear of it: a new game needs 2 GB for its copies and what is built from them.
+const TIGHT: i64 = 4_000_000_000
+/// With less than this nothing new begins, so that the database can still write down what is going on.
+const FULL: i64 = 1_000_000_000
+const TIDY_MS: i64 = 3_600_000
+/// A handler does not take long: the rest is for the next time.
+const MOST_AT_ONCE: i64 = 40
+
+priv fn need_room() needs { Presence } fails { bl.Fail } {
+    if Presence.room() >= 0 && Presence.room() < FULL { fail bl.invalid("room", "The disk of the studio is full, so nothing new can begin. Take projects that you do not need off the list, or give it more room.") }
+}
+
+/// Pages that no project and no version shows any more, pictures of nothing, and jobs of last week. What people made is never here.
+priv fn clear_old() needs { Shop } fails { bl.Fail } {
+    let data = Settings.site().data
+    let old = now_ms() - DAY
+    for one in rows<Id>("SELECT id FROM pages WHERE at < ? AND id NOT IN (SELECT page FROM projects UNION SELECT page FROM versions) LIMIT ?", [sql.int(old), sql.int(MOST_AT_ONCE)])? {
+        let _ = run("DELETE FROM pages WHERE id = ?", [sql.text(one.id)])?
+        std.sys.Fs.remove_tree("$data/pages/${one.id}") ?? ()
+    }
+    let _ = run("DELETE FROM jobs WHERE state = 'done' AND at < ?", [sql.int(now_ms() - 7 * DAY)])?
+    for f in std.sys.Fs.list(parcels()) ?? [] {
+        if count("SELECT COUNT(*) FROM jobs WHERE id = ? AND state != 'done'", [sql.text((f.name.split("-"))[0])])? == 0 { std.sys.Fs.remove("${parcels()}/${f.name}") ?? () }
+    }
+}

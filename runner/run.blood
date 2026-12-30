@@ -451,6 +451,8 @@ fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { T
         if !got.good { fail Trouble { why: "The packages of this game cannot be loaded: ${last_line(got.text())}" } }
     }
     std.sys.write_text(mark, engine) ?? ()
+    // For room.blood: somebody uses it.
+    std.sys.write_text("$engines/$engine.ready", "") ?? ()
 }
 
 /// A helper worked in this copy, so its engine is not trusted any more.

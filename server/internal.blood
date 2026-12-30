@@ -17,12 +17,23 @@ pub service Presence {
     /// When a computer of the owner was last heard of, and 0 for never.
     fn pulse_of(computer: str) -> i64
     fn pulse(computer: str, at: i64)
+    /// How much of the disk is free, in bytes, and -1 until the runner measured it.
+    fn room() -> i64
+    fn measure(free: i64)
+    /// Projects that are off the list, and whose copies the runner has not cleared yet.
+    fn leave(project: str)
+    fn left() -> Vec<str> from {}
+    /// Whether it is time to clear up. Whoever asks does it.
+    fn is_untidy(now: i64) -> bool
 }
 
 pub layer Presence.Memory: Presence {
     let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
     let there: std.sync.Mutex<Option<Vec<str>>> = std.sync.Mutex.new(.None)
     let pulses: std.sync.Mutex<Map<str, i64>> = std.sync.Mutex.new(Map.new())
+    let free: std.sync.Mutex<i64> = std.sync.Mutex.new(-1i64)
+    let gone: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    let tidied: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
     let lying: std.sync.Mutex<Option<Around>> = std.sync.Mutex.new(.None)
 
     fn seen() -> i64 { last.with({ mut at => at }) }
@@ -32,6 +43,11 @@ pub layer Presence.Memory: Presence {
     fn around() -> Option<Around> { lying.with({ mut all => all.clone() }) }
     fn lie(around: Around) { lying.with({ mut all => all = .Some(around.clone()) }) }
     fn pulse_of(computer: str) -> i64 { pulses.with({ mut all => all.get_cloned(computer) ?? 0 }) }
+    fn room() -> i64 { free.with({ mut n => n }) }
+    fn measure(now: i64) { free.with({ mut n => n = now }) }
+    fn leave(project: str) { gone.with({ mut all => all.push(project.clone()) }) }
+    fn left() -> Vec<str> { gone.with({ mut all => std.mem.take(mut all) }) }
+    fn is_untidy(now: i64) -> bool { tidied.with({ mut at => if now - at < TIDY_MS { false } else { at = now; true } }) }
     fn pulse(computer: str, at: i64) { pulses.with({ mut all => { all.insert(computer.clone(), at); () } }) }
 }
 
@@ -104,6 +120,12 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/take" => take(req.json<TakeIn>()?)?
         "/internal/told" => told(req.json<ToldIn>()?)?
         "/internal/around" => { Presence.lie(req.json<Around>()?); bl.Resp.empty(204) }
+        "/internal/room" => {
+            Presence.measure(req.json<RoomIn>()?.free)
+            let tidy = Presence.is_untidy(now_ms())
+            if tidy { clear_old()? }
+            bl.Resp.json(200, RoomOut { projects: rows<Id>("SELECT id FROM projects", [])?.map({ p => p.id.clone() }), gone: Presence.left(), tidy })
+        }
         "/internal/done" => {
             let d = req.json<Done>()?
             let j = row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(d.job)])?

@@ -284,6 +284,15 @@ textarea.input {
   height: 100dvh;
 }
 
+.tight {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
 .top {
   display: flex;
   grid-column: 1 / -1;
@@ -356,7 +365,7 @@ textarea.input {
 
 .centre {
   display: grid;
-  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-rows: 48px auto minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -380,6 +389,7 @@ textarea.input {
 }
 
 .centre > .body {
+  grid-row: 3;
   overflow: auto;
   padding: 16px;
 }

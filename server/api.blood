@@ -14,7 +14,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
 @derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str> }
 @derive(std.Json) priv struct PasswordBody { password: str, secret: str = "" }
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
-@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer> }
+@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer>, room: i64, tight: bool }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
 /// The games on this computer that are no project yet. `looked`: whether the runner has said it.
 @derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, games: Vec<Lying> }
@@ -55,7 +55,7 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
         .State => {
             let seen = Presence.seen()
             let tool = chosen_tool()
-            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers()?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), fence: Settings.site().fence.clone() })
+            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers()?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), room: Presence.room(), tight: Presence.room() >= 0 && Presence.room() < TIGHT, fence: Settings.site().fence.clone() })
         }
         .Choose => {
             let b = req.json<ChoiceBody>()?

@@ -57,7 +57,7 @@ jobs:
           - fence entry
           - put
           - inside bring name
-          - mechanic sliders shell login helper
+          - mechanic sliders shell login helper room
           - compare engine
     steps:
       - uses: actions/checkout@v7.0.1
@@ -123,6 +123,7 @@ jobs:
           - fence --image
           - backup --image
           - proxy --image
+          - clear --image
           - runner
           - runner --image
     steps:

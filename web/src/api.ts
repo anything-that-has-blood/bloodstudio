@@ -31,6 +31,9 @@ export type State = {
   fence: '' | 'on' | 'off'
   /** Those of the owner whose helpers work for this studio. A helper there is called `claude@ID`. */
   computers: { id: string; name: string; near: boolean }[]
+  /** How many bytes of its disk are free, or -1. `tight`: so few that somebody should do something. */
+  room: number
+  tight: boolean
 }
 
 export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }

@@ -68,6 +68,10 @@ bloodstudio connect https://studio.example.com CODE
 
 The code works once. Later `bloodstudio connect https://studio.example.com` is enough. The computer gets the files of a game and not its history, and the studio puts what comes back into the game only when you say so.
 
+### How much room it needs
+
+A project takes about 1.5 GB for its copies and what is built from them, and each step of a helper 12 MB for a day. The studio clears by itself what nobody needs: copies that nobody used for two weeks, old steps, and all but the game of a project that you take off the list. Below 4 GB of free disk each page says so, and below 1 GB nothing new begins.
+
 ### Back it up, and update
 
 ```sh

@@ -86,7 +86,8 @@ priv fn projects() -> Vec<ProjectCard> needs { Shop } fails { bl.Fail } {
 @derive(std.Json) priv struct NewProject { from: str }
 @derive(std.Json, sql.Row) priv struct Id { id: str }
 
-priv fn new_project(b: NewProject) -> bl.Resp needs { Shop } fails { bl.Fail } {
+priv fn new_project(b: NewProject) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    need_room()?
     let from = without_end(b.from.trim(), "/")
     if from == "" { fail bl.invalid("from", "Say where the game is: a folder, or an address such as https://github.com/you/game.") }
     if from.len() > 500 || from.contains("\n") { fail bl.invalid("from", "This is neither a folder nor an address.") }
@@ -101,11 +102,12 @@ priv fn new_project(b: NewProject) -> bl.Resp needs { Shop } fails { bl.Fail } {
 priv fn last_of(path: str, sign: str) -> str { let all = path.split(sign); all[all.len() - 1].clone() }
 
 /// Takes a project off the list. Its folder stays as it is.
-priv fn forget(p: ProjectRow) needs { Shop } fails { bl.Fail } {
+priv fn forget(p: ProjectRow) needs { Shop, Presence } fails { bl.Fail } {
     let going = count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'running'", [sql.text(p.id)])?
     if going > 0 { fail bl.invalid("project", "Something is still being done in this project. Wait for it, or stop it.") }
     let pages = rows<Id>("SELECT id FROM pages WHERE project = ?", [sql.text(p.id)])?
     let _ = run("DELETE FROM projects WHERE id = ?", [sql.text(p.id)])?
+    Presence.leave(p.id)
     for one in pages { std.sys.Fs.remove_tree("${Settings.site().data}/pages/${one.id}") ?? () }
 }
 
@@ -202,7 +204,8 @@ priv fn new_version(p: ProjectRow, part: Part, kind: str, words: str, b: Begin, 
 @derive(std.Json) priv struct KeepBody { from: str, values: Vec<Value>, words: str }
 
 /// Numbers of the sliders as a version. It is there at once, as the same page with other numbers, and the runner writes them into the files.
-priv fn keep_numbers(p: ProjectRow, id: str, b: KeepBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
+priv fn keep_numbers(p: ProjectRow, id: str, b: KeepBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    need_room()?
     let part = part_of(p, id)?
     if b.values.is_empty() || b.values.len() > 60 { fail bl.invalid("values", "Move a slider first.") }
     for v in b.values { if v.name.len() > 200 || v.value.len() > 200 || v.name.trim() == "" { fail bl.invalid("values", "One of these numbers cannot be kept.") } }
@@ -230,6 +233,7 @@ priv fn in_address(text: str) -> str { text.replace("%", "%25").replace(" ", "%2
 
 priv fn ask_for(p: ProjectRow, id: str, b: AskBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let part = part_of(p, id)?
+    need_room()?
     let words = need_words("words", b.words)?
     if b.minutes < 1 || b.minutes > MOST_MINUTES { fail bl.invalid("minutes", "A helper gets between 1 and $MOST_MINUTES minutes.") }
     let tool = chosen_tool()

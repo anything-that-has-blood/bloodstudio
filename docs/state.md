@@ -40,7 +40,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
-| 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs` | **working** (the session of 1.1) |
+| 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs`, and `node tools/try/clear.mjs --image` | **proven** 2026-12-30 |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
@@ -73,7 +73,7 @@ One line for each thing that the next agent must know and cannot see in the code
 - `claude -p --output-format stream-json` needs `--verbose`. With `--input-format stream-json` it takes more messages while it works: that is how a helper can hear what was held back. SIGTERM ends it with 143 and no last line, SIGINT with 0 and a last line of `error_during_execution`. (0.3)
 - A walk that reads the answers of a page must limit how long it waits: Playwright never gives the text of an answer whose page was left meanwhile. (0.6)
 - In dash `kill -KILL -- -$pid` does nothing. `kill -9 -$pid` ends the group. (1.5)
-- Blood keeps what it knows for each absolute folder: a new working copy builds in 60 to 73 s, and a known one in 4 to 6 s. So the runner has copies with fixed names and builds three ahead (`warm`), and the walks share one folder. `~/.cache/blood` grows by some 100 MB for each such folder, and nothing clears it yet. (1.4, 7.4)
+- Blood keeps what it knows for each absolute folder: a new working copy builds in 60 to 73 s, and a known one in 4 to 6 s. So the runner has copies with fixed names and builds three ahead (`warm`), and the walks share one folder. `~/.cache/blood` grows by 300 MB for each such folder. `runner/room.blood` clears both. (1.4, 3.7)
 - Without a graphics card a whole Chrome shows games late or black, and the small headless one of Playwright shows them. (1.2)
 - A game in a small frame is loaded with `BLOODBIT_LAID=1280`, so that its menus are laid out as in a window of that width. (1.2)
 - `sandbox to N` goes to a moment with even turns and without pictures, and a case begins with the same time and chance. Two games then show the same picture to the last point, so `compare.mjs` allows no difference. (1.7)

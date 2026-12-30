@@ -2,7 +2,9 @@ import type { IconNode } from 'bloodicons/nodes'
 import { Settings as Cog } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, For, Show } from 'solid-js'
+import type { State } from './api'
 import { NAME } from './brand'
+import { load } from './load'
 import { path } from './route'
 import { Icon } from './ui'
 
@@ -76,6 +78,7 @@ export function Shell(props: {
           </Show>
           <div class="row push">{props.actions}</div>
         </header>
+        <Room />
         <div class="body">{props.children}</div>
       </main>
       <Show when={props.right}>
@@ -84,6 +87,23 @@ export function Shell(props: {
         </aside>
       </Show>
     </div>
+  )
+}
+
+/** Says it before the disk is full. */
+function Room() {
+  const state = load<State>('/state', 15_000)
+  const left = () => (state.now()?.room ?? 0) / 1e9
+  return (
+    <Show when={state.now()?.tight}>
+      <p class="tight" role="status">
+        <i class="dot warn" />
+        <span>
+          The disk of the studio is nearly full: {left().toFixed(1)} GB are left. Take projects that you do not need off{' '}
+          <a href="/">the list</a>, or give it more room.
+        </span>
+      </p>
+    </Show>
   )
 }
 

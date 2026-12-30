@@ -82,10 +82,20 @@ priv fn ask_for_work() needs { Tools } {
     // Where games of this computer may lie. Only one runner looks.
     let places = (std.sys.Env.var("LOOK_IN") ?? "").split(":").filter({ p => p.starts_with("/") }).map({ p => p.clone() })
     let looked = 0u64
+    let measured = 0u64
     while true {
         if name == "hands-1" && (looked == 0 || !places.is_empty() && std.sys.Clock.now() - looked > LOOK_AGAIN) {
             // The server may just start: then it hears it a moment later.
             if Home.post("/internal/around", std.json.encode(Around { places: places.clone(), games: games_in(places) })).0 == 204 { looked = std.sys.Clock.now() }
+        }
+        if name == "hands-1" && (measured == 0 || std.sys.Clock.now() - measured > MEASURE_AGAIN) {
+            measured = std.sys.Clock.now()
+            look_after_room()
+        }
+        // The studio knows nothing of the disk of another computer.
+        if name == "far-1" && (measured == 0 || std.sys.Clock.now() - measured > 240 * MEASURE_AGAIN) {
+            measured = std.sys.Clock.now()
+            let _ = try tidy_up([], OLD_COPY)
         }
         let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
         if status != 200 {
@@ -110,6 +120,7 @@ priv fn ask_for_work() needs { Tools } {
 @derive(std.Json) priv struct Around { places: Vec<str>, games: Vec<Lying> }
 /// In nanoseconds.
 const LOOK_AGAIN: u64 = 120_000_000_000
+const MEASURE_AGAIN: u64 = 15_000_000_000
 const MOST_GAMES: u64 = 40
 
 /// The folders with a game: beside its engine is a `workspace.blood` that names it. Hidden folders and those of other programs are left out.

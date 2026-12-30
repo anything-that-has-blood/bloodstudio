@@ -1,0 +1,89 @@
+/// Room on the disk: how much is left, and what nobody needs any more.
+namespace runner
+
+@derive(std.Json) priv struct RoomIn { free: i64, total: i64 }
+/// `projects` are all that the studio has, and `gone` those that somebody just took off the list. `tidy`: it is time to look for what can go.
+@derive(std.Json) priv struct RoomOut { projects: Vec<str>, gone: Vec<str>, tidy: bool }
+
+/// A copy that nobody used for so many days is made again when somebody needs it. That takes a minute.
+const OLD_COPY: str = "14"
+const OLD_ENGINE: str = "30"
+
+/// The least room of the disks that the studio uses, in bytes.
+priv fn room_here() -> RoomIn needs { Tools } {
+    let out = RoomIn { free: -1, total: 0 }
+    for folder in [std.sys.Env.var_non_empty("DATA") ?? "", workshop()] {
+        if folder == "" || !(std.sys.Fs.exists(folder) ?? false) { continue }
+        let got = run("/", ["df", "-Pk", folder.clone()], [("LC_ALL", "C")], 10) catch { _ => continue }
+        let lines = got.text().trim().split("\n")
+        let words = lines[lines.len() - 1].split(" ").filter({ w => w != "" })
+        // The name of the disk can have blanks, so it counts from the end.
+        if words.len() < 6 { continue }
+        let at = 0u64
+        for i in 3u64..words.len() { if at == 0 && words[i].ends_with("%") { at = i } }
+        if at == 0 { continue }
+        let (free, total) = (std.num.parse_i64(words[at - 1]) ?? continue, std.num.parse_i64(words[at - 3]) ?? continue)
+        if out.free < 0 || free * 1024 < out.free { out = RoomIn { free: free * 1024, total: total * 1024 } }
+    }
+    out
+}
+
+/// Says how much room there is, and clears away what the studio does not need any more.
+priv fn look_after_room() needs { Tools } {
+    let (status, body) = Home.post("/internal/room", std.json.encode(room_here()))
+    if status != 200 { return }
+    let r = std.json.decode<RoomOut>(body) ?? return
+    for id in r.gone { if is_name(id) { let _ = try clear_copies(id, "") } }
+    if r.tidy { let _ = try tidy_up(r.projects, "1") }
+}
+
+priv fn is_name(id: str) -> bool { id != "" && std.bytes.of_str(id).all({ b => b >= 'a' && b <= 'z' || b >= '0' && b <= '9' }) }
+
+/// Takes away the copies of a project in which nobody works, or only those that nobody used for `days`. The game itself stays, also when it lies beside them.
+priv fn clear_copies(project: str, days: str) needs { Tools } fails { Trouble } {
+    let home = slots_of(project)
+    for n in 1..=MOST_SLOTS {
+        if !(std.sys.Fs.exists("$home/slot-$n") ?? false) { continue }
+        // Each use of a copy writes its index.
+        let is_old = days == "" || run("", ["find", home.clone(), "-maxdepth", "1", "-name", "slot-$n.index", "-mtime", "-$days"], [], 30)?.text().trim() == ""
+        if !is_old { continue }
+        let .Some(lock) = std.sys.Fs.try_lock_path("$home/slot-$n.lock") ?? .None else { continue }
+        clear_folder("$home/slot-$n", worker(n))
+        for end in [".index", ".engine", ".warm", ".patch"] { std.sys.Fs.remove("$home/slot-$n$end") ?? () }
+        std.sys.Fs.Lock.release(move lock)
+    }
+    // Nothing is left of one that was only looked at.
+    let left = (std.sys.Fs.list(home) ?? []).filter({ f => !f.name.ends_with(".lock") })
+    if left.is_empty() && days == "" { std.sys.Fs.remove_tree(home) ?? () }
+}
+
+/// `others` is after how many days the copies of a project go that is not among `projects`.
+priv fn tidy_up(projects: Vec<str>, others: str) needs { Tools } fails { Trouble } {
+    let work = workshop()
+    for f in std.sys.Fs.list("$work/projects") ?? [] {
+        if !is_name(f.name) { continue }
+        // One that this studio does not know can belong to another one that works in the same folder.
+        clear_copies(f.name, if projects.contains(f.name) { OLD_COPY } else { others })?
+    }
+    // What a build or a picture left behind when it ended in the middle.
+    let _ = run("", ["sh", "-c", r#"find "$1" -maxdepth 1 \( -name 'parcel-*' -o -name 'chrome-*' -o -name 'whole-*' \) -mtime +0 -exec rm -rf {} +"#, "sh", work.clone()], [], 120)?
+    // Each game that comes into a copy marks its engine as used.
+    let _ = run("", ["sh", "-c", r#"cd "$1" 2>/dev/null || exit 0; find . -maxdepth 1 -name '*.ready' -mtime +"$2" | while read -r one; do name=${one%.ready}; rm -f "$one"; rm -rf "$name" "$name.lock"; done"#, "sh", engines(), OLD_ENGINE], [], 300)?
+    forget_builds()?
+}
+
+/// Blood keeps what it built for each folder, 300 MB for a copy of a game. It goes when the copy is gone, and only for copies of ours.
+priv fn forget_builds() needs { Tools } fails { Trouble } {
+    let script = r#"cd "$1/blood/v1/ws" 2>/dev/null || exit 0
+for one in */origin; do
+  [ -f "$one" ] || continue
+  place=$(sed -n 's/.*"physical_path":"\([^"\\]*\)".*/\1/p' "$one")
+  case "$place" in "$2"/projects/*|"$2"/engines/*|"$3"/*) [ -e "$place" ] || rm -rf "${one%/origin}" ;; esac
+done"#
+    if is_fenced() {
+        for n in 1..=4u64 { let _ = shell_as(worker(n), script, ["${workshop()}/seats/${worker(n)}/cache", workshop(), engines()])? }
+    } else {
+        let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache"
+        let _ = run("", ["sh", "-c", script, "sh", cache, workshop(), engines()], [], 300)?
+    }
+}
