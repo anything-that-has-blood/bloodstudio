@@ -101,7 +101,8 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
   const begin = () => {
     clearInterval(knock)
     game.hold(frame)
-    knock = setInterval(() => (untrack(game.awake) ? clearInterval(knock) : game.say('outside')), KNOCK)
+    if (untrack(address))
+      knock = setInterval(() => (untrack(game.awake) ? clearInterval(knock) : game.say('outside')), KNOCK)
   }
   onSettled(() => begin())
   // The project is loaded anew at each change in it. Only another place or a game that wakes up is a reason to go there.

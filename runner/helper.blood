@@ -52,7 +52,7 @@ You may add new functions and files beside them. Everything else is put back aft
 HOW TO WORK
 - `sh .studio/studio look` builds the game, takes the picture that the person sees, and tells you what was held back. The picture is then in .studio/look.webp: open it. Do this after each small step, and always at the end.
 - `sh .studio/studio later \"WORDS\"` keeps an idea that is not the task. Do not build it.
-- The part can be seen at ${a.part.address}. Its file cases.blood has the sliders: give one to each number that the person may want to change, with `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`.
+- ${if a.part.address == "" { "This game has no file cases.blood, so the person sees the beginning of the whole game." } else { "The part can be seen at ${a.part.address}. Its file cases.blood has the sliders: give one to each number that the person may want to change, with `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`." }}
 - AGENTS.md and bloodbit/docs explain the game and the engine. There is no Git here.
 - Do only what they asked, in small steps, and stop when it is done. Your last words go to the person: one or two plain sentences without code about what is different now."
 }

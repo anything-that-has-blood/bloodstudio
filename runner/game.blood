@@ -1,7 +1,7 @@
 /// Finds out what a game is made of: its parts, and which files and pieces of code each one owns.
 namespace runner
 
-/// A part of a game. `owns` has files, such as `assets/bell.ogg`, and pieces of code, such as `game/game.blood#Play.turn`.
+/// A part of a game. `owns` has files, such as `assets/bell.ogg`, and pieces of code, such as `game/game.blood#Play.turn`. Without an address it cannot be seen alone.
 @derive(std.Json) pub struct Part { pub id: str, pub kind: str, pub name: str, pub about: str = "", pub address: str = "", pub owns: Vec<str> = [] }
 
 /// What a person can choose from when they say what a part owns.
@@ -117,6 +117,8 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
     let listed = std.json.decode<Listed>(repo.file(commit, LIST)? ?? "") ?? Listed { parts: [] }
     for i in 0..parts.len() { if listed.parts.find({ l => l.id == parts[i].id }) is .Some(l) { parts[i] = l.clone() } }
     for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
+    // Only a file cases.blood brings the sandbox, and nothing else goes to an address.
+    if cases is .None { for i in 0..parts.len() { parts[i].address = "" } }
     Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files).map({ f => repo.package(commit, f)? }), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }), idea: (repo.file(commit, IDEA)? ?? "").trim().clone(), look: (repo.file(commit, LOOK)? ?? "").trim().clone(), past: past_of(repo, commit)? }
 }
 

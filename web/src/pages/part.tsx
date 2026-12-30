@@ -276,7 +276,7 @@ function Theatre(props: { of: Project; now: Shown; game: Game; title: string; co
         >
           {(page) => <Stage of={props.game} page={page()} address={props.now.address} title={props.title} />}
         </Show>
-        <Show when={props.now.page && !props.game.there()}>
+        <Show when={props.now.page && props.now.address && !props.game.there()}>
           <Show when={props.now.picture}>
             <img class="cover" src={pictureAt(props.now.picture)} alt="" />
           </Show>
@@ -654,9 +654,11 @@ function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
         when={names().length > 0}
         fallback={
           <p class="quiet">
-            {props.game.there()
-              ? 'This part has no sliders. Ask a helper to give it some.'
-              : 'They come with the game.'}
+            {!props.now.address
+              ? 'This game shows no part alone, so there are no sliders. Here one sees the whole game.'
+              : props.game.there()
+                ? 'This part has no sliders. Ask a helper to give it some.'
+                : 'They come with the game.'}
           </p>
         }
       >

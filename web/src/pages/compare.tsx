@@ -32,7 +32,7 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
           address={shown.address}
           title={`${props.part.name}, ${shown.name.toLowerCase()}`}
         />
-        <Show when={!game.there()}>
+        <Show when={shown.address && !game.there()}>
           <p class="over" role="status">
             <i class="spin" /> It begins in a moment
           </p>
@@ -116,9 +116,11 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
             when={rows().length > 0}
             fallback={
               <p class="quiet">
-                {ready()
-                  ? 'The settings of both are the same. The difference is in how it is made.'
-                  : 'It comes with the games.'}
+                {!props.right.address
+                  ? 'This game shows no part alone, so it has no settings to compare.'
+                  : ready()
+                    ? 'The settings of both are the same. The difference is in how it is made.'
+                    : 'It comes with the games.'}
               </p>
             }
           >

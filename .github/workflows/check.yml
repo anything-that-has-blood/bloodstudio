@@ -56,7 +56,7 @@ jobs:
           - engine new bring
           - fence name history
           - ask stop sliders
-          - inside mechanic play room
+          - inside mechanic play room plain
           - put shell login helper people
           - compare entry idea
     steps:

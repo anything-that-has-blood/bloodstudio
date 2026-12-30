@@ -495,7 +495,7 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
                 let p = project_of(j.project)?
                 let known = rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(j.project)])?
                 let shots: Vec<Shot> = []
-                for part in list_of<Part>(p.parts) { if !known.any({ k => k.part == part.id }) { shots.push(Shot { id: "part ${part.id}", address: part.address.clone() }) } }
+                for part in list_of<Part>(p.parts) { if part.address != "" && !known.any({ k => k.part == part.id }) { shots.push(Shot { id: "part ${part.id}", address: part.address.clone() }) } }
                 // Few at a time, so that a picture for which somebody waits gets its turn between them.
                 let at = 0
                 while at < shots.len() {
