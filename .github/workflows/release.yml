@@ -4,8 +4,11 @@ name: Release
 on:
   push:
     tags: ['v*']
-    branches: ['**']
-    paths: [cli/**, runner/**, server/**, tools/build.sh, tools/release.sh, tools/install.sh, tools/try/one.sh, tools/try/install.sh, .github/workflows/release.yml]
+  # On `main` it begins when the checks are over, so that they do not wait for its computers.
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +16,8 @@ permissions:
 
 jobs:
   linux:
+    # A branch of a fork can have the name `main` too.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'cancelled')
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +35,8 @@ jobs:
       INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: The tag is the version of the program
         if: github.ref_type == 'tag'
