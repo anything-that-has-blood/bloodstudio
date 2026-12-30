@@ -1,11 +1,12 @@
 // Row 1.6: what a helper changes without being asked is held back. The person lets it in, or not.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { docker } from './container.mjs'
 import { git } from './game.mjs'
-import { shoot, sleep, soundFor, until, walk } from './kit.mjs'
+import { folder as newFolder, shoot, sleep, soundFor, until, walk } from './kit.mjs'
 import { ask, bring, inImage } from './part.mjs'
 
 /** A name and words that would do something if the page took them as HTML. */
@@ -18,6 +19,17 @@ const made = (id, file) => (inImage ? studio.inside('git', '-C', folder, 'show',
 const newest = async () => (await studio.whole()).versions[0]
 /** On a server the kernel keeps a helper in. On the computer of a person it is a program of that person, as Claude Code is without us. */
 const onServer = (steps) => (inImage ? steps : {})
+/** The processes that watch the helpers of this studio. */
+const watchers = () =>
+  readdirSync('/proc').filter((id) => {
+    if (!/^\d+$/.test(id)) return false
+    try {
+      const has = readFileSync(`/proc/${id}/environ`, 'utf8').split('\0')
+      return has.includes('LANE=helper') && has.some((one) => one.startsWith('SERVER=') && one.endsWith(`:${studio.port}`)) && readFileSync(`/proc/${id}/cmdline`, 'utf8').split('\0')[1] === 'runner'
+    } catch {
+      return false
+    }
+  })
 const heard = []
 const begin = async () => {
   await page.goto(`${studio.at}/part/jump/game`)
@@ -75,6 +87,32 @@ await walk({
     assert.equal(there('status', '--short'), '')
     assert.equal(there('log', '--oneline').split('\n').length, 1)
   },
+  ...(inImage
+    ? {}
+    : {
+        'let in just when the helper tries it again, the newer change counts': async () => {
+          await page.context().close()
+          await studio.stop()
+          const go = join(newFolder('again'), 'go')
+          ;({ studio, page, folder } = await bring({ script: `${join(import.meta.dirname, 'scripts/again.mjs')} ${go}` }))
+          await begin()
+          const ids = watchers().map(Number)
+          assert.equal(ids.length, 2, 'there is room for two helpers')
+          for (const id of ids) process.kill(id, 'SIGSTOP')
+          try {
+            await page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: 'LIMIT' }).first().getByRole('button', { name: 'Allow it' }).click()
+            await page.getByRole('button', { name: 'One change was decided' }).waitFor()
+            writeFileSync(go, '')
+            await until(() => existsSync(`${go}.done`), 'it tries again')
+            await sleep(500)
+          } finally {
+            for (const id of ids) process.kill(id, 'SIGCONT')
+          }
+          await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 90_000 })
+          await page.getByText('Now it says const LIMIT: f32 = 500.0.').first().waitFor()
+          assert.match(made((await newest()).id, 'game/game.blood'), /LIMIT: f32 = 500\.0/)
+        },
+      }),
   ...onServer({
     'on a server it finds no way out, and the person sees where it wanted to go': async () => {
       await page.context().close()

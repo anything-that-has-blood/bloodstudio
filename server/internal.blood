@@ -291,6 +291,13 @@ priv fn address_after(v: VersionRow) -> str {
     if left.is_empty() { halves[0].clone() } else { "${halves[0]}?${std.text.join(left, "&")}" }
 }
 
+/// The person allowed a change just when the helper made it again. The runner did not hear of that yet, so it gets the newer one.
+priv fn order_newer(job: str, old: str, new: str) needs { Shop } fails { bl.Fail } {
+    let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(job)])?.orders) ?? Orders {}
+    let patches = orders.patches.map({ p => if p == old { new.clone() } else { p.clone() } })
+    let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { patches, ..orders })), sql.text(job)])?
+}
+
 priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
     let j = running(s.job)?
     let v = version_of(j.about)?
@@ -301,8 +308,12 @@ priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
         if s.page != "" { let _ = run("UPDATE versions SET made = ?, page = ?, picture = CASE WHEN ? = '' THEN picture ELSE ? END WHERE id = ?", [sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.picture), sql.text(v.id)])? }
     }
     for h in s.held {
-        let same = maybe<Id>("SELECT id FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(v.id), sql.text(h.file), sql.text(h.what)])?
-        if same is .Some(old) { let _ = run("UPDATE held SET patch = ? WHERE id = ? AND state = 'held'", [sql.text(h.patch), sql.text(old.id)])?; continue }
+        let same = maybe<HeldWhole>("SELECT id, version, owns, patch, state FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(v.id), sql.text(h.file), sql.text(h.what)])?
+        if same is .Some(old) {
+            let _ = run("UPDATE held SET patch = ? WHERE id = ? AND state != 'out'", [sql.text(h.patch), sql.text(old.id)])?
+            if old.state == "allowed" { order_newer(j.id, old.patch, h.patch)? }
+            continue
+        }
         let _ = run("INSERT INTO held (id, version, at, file, what, owns, patch) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(v.id), sql.int(now), sql.text(h.file), sql.text(h.what), sql.text(std.json.encode(h.owns)), sql.text(h.patch)])?
     }
     tell(v.project)
