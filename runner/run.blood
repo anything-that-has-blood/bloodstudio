@@ -89,7 +89,7 @@ priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran need
 ///
 /// The game may lie in a folder of a repository that holds more: `inner` is that folder, and empty for the whole. Then the studio looks at `inner` alone. Its copies
 /// have only that, and what they give back goes into the same folder of the next commit.
-struct Repo { git: str, folder: str, top: str, inner: str }
+struct Repo { git: str, folder: str, top: str, inner: str, name: str = "", mail: str = "" }
 
 const NO_PROMPT: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0")]
 /// Git without any login of this computer, for an address that somebody else gave. It goes with `-c credential.helper=`, which forgets the helpers of the whole system.
@@ -108,6 +108,9 @@ priv fn repo_of(folder: str) -> Repo needs { std.sys.Process, std.sys.Env } fail
     if lines.len() < 3 { fail Trouble { why: "The folder $folder has only a history and no files. Give a folder with the files of the game." } }
     Repo { git: lines[0].clone(), folder: folder.clone(), top: lines[1].clone(), inner: without_end(lines[2]) }
 }
+
+/// The same for a job, which knows who asked for it.
+priv fn repo_for(job: Job) -> Repo needs { std.sys.Process, std.sys.Env } fails { Trouble } { Repo { name: job.name.clone(), mail: job.mail.clone(), ..repo_of(job.folder)? } }
 
 priv fn without_end(path: str) -> str { if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() } }
 
@@ -179,16 +182,23 @@ fn Repo.files(r: Repo, tree: str) -> Vec<str> needs { std.sys.Process, std.sys.E
     r.git(["ls-tree", "-r", "-z", "--name-only", tree.clone()])?.text().split("\0").filter({ f => f != "" })
 }
 
-/// The person who asked is the author when Git knows their name.
+/// The person who asked is the author when the studio or Git knows their name.
 fn Repo.author(r: Repo) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let name = git_in(r.folder, ["config", "user.name"])?.text().trim().clone()
     let mail = git_in(r.folder, ["config", "user.email"])?.text().trim().clone()
-    let (n, m) = if name != "" && mail != "" { (name, mail) } else { ("studio", "studio@localhost") }
+    let (n, m) = if r.name != "" && r.mail != "" { (r.name.clone(), r.mail.clone()) } else if name != "" && mail != "" { (name, mail) } else { (if r.name != "" { r.name.clone() } else { "studio" }, "studio@localhost") }
     [("GIT_AUTHOR_NAME", n.clone()), ("GIT_AUTHOR_EMAIL", m.clone()), ("GIT_COMMITTER_NAME", n), ("GIT_COMMITTER_EMAIL", m)]
 }
 
 fn Repo.commit(r: Repo, tree: str, parent: str, words: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    let got = run("", ["git", "--git-dir", r.git.clone(), "commit-tree", tree.clone(), "-p", parent.clone(), "-m", words.clone()], r.author()?, 60)?
+    r.commit_on(tree, [parent.clone()], words)?
+}
+
+/// The same after several states, which it brings together.
+fn Repo.commit_on(r: Repo, tree: str, parents: Vec<str>, words: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let all = ["git", "--git-dir", r.git.clone(), "commit-tree", tree.clone(), "-m", words.clone()].to_vec()
+    for p in parents { all.append_cloned(["-p", p.clone()]) }
+    let got = run("", all, r.author()?, 60)?
     if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
     got.text().trim().clone()
 }
@@ -583,7 +593,7 @@ priv fn why_not_loaded(url: str, said: str, local: bool, alone: bool) -> str {
     } else if local {
         "$what When the game is on this computer already, open its folder instead. Otherwise sign in once in a terminal, with: gh auth login. Say yes when it asks about Git, then try again."
     } else {
-        "$what This studio runs on a server, and that server has no login for GitHub yet. A computer that you connected does not lend it its own. The page \"Private games\" in the README says how to give it one. Then try again."
+        "$what This studio runs on a server, and that server has no login for it. Connect GitHub in the settings and let the studio see this game there, then try again."
     }
 }
 

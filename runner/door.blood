@@ -1,8 +1,10 @@
-/// The process at the door of a server. It alone has the keys with which GitHub and Google know this studio, and asks them who somebody is.
+/// The process at the door of a server. It alone has the keys with which GitHub and Google know this studio, and asks them who somebody is. It also runs the errands
+/// to GitHub for which a page waits.
 namespace runner
 
 @derive(std.Json) priv struct SocialCall { login: bl.auth.Login, state: str, code: str }
-@derive(std.Json) priv struct Knock { id: str, input: str }
+@derive(std.Json) priv struct Knock { id: str, kind: str = "login", input: str }
+@derive(std.Json) priv struct Errand { id: str, answer: str }
 @derive(std.Json) priv struct KnownBody { id: str, email: str = "", name: str = "", trouble: str = "" }
 
 const GOOGLE: str = "https://oauth2.googleapis.com"
@@ -22,17 +24,18 @@ priv layer Doors(move google: str, move github: str, move github_api: str): bl.a
 
 priv fn setting(name: str, usual: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? usual.clone() }
 
-priv fn keep_door() needs { Tools, http.Client } {
+priv fn keep_door() needs { Tools } {
     while true {
         let (status, body) = Home.post("/internal/knock", "{}")
         if status != 200 { wait(if status == 204 { 200 } else { 1000 }); continue }
         let k = std.json.decode<Knock>(body) ?? continue
+        if k.kind != "login" { let _ = Home.post("/internal/brought", std.json.encode(Errand { id: k.id.clone(), answer: run_errand(k.kind, k.input) })); continue }
         let known = match (try ask_who(k)) { .Ok(one) => one, .Err(e) => KnownBody { id: k.id.clone(), trouble: e.why.clone() } }
         let _ = Home.post("/internal/who", std.json.encode(known))
     }
 }
 
-priv fn ask_who(k: Knock) -> KnownBody needs { Tools, http.Client } fails { Trouble } {
+priv fn ask_who(k: Knock) -> KnownBody needs { Tools } fails { Trouble } {
     let c = std.json.decode<SocialCall>(k.input) catch { _ => fail Trouble { why: "This is not a login." } }
     let (name, door) = match c.login.provider {
         "google" => ("Google", bl.auth.google(setting("GOOGLE_ID", ""), std.Redacted.new(setting("GOOGLE_SECRET", ""))))

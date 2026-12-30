@@ -58,8 +58,8 @@ const MOST_TRIES: i64 = 3
 const MOST_STARTS: i64 = 10
 
 @derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
-@derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64, place: str }
-@derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str, workspace: str }
+@derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64, place: str, author: str }
+@derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str, workspace: str, name: str, mail: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 @derive(std.Json) priv struct PageOf { project: str, tree: str, program: str }
 @derive(std.Json) priv struct PageBody { page: str }
@@ -73,7 +73,9 @@ const MOST_STARTS: i64 = 10
 
 /// What was held back when it is no file, but a place outside that a helper wanted to reach.
 const AN_ADDRESS: str = "an address"
-const JOB: str = "SELECT id, project, kind, input, about, tries, place FROM jobs WHERE"
+/// What changes the game itself.
+const WRITERS: str = "'put', 'back', 'engine', 'idea', 'parts', 'fetch', 'send'"
+const JOB: str = "SELECT id, project, kind, input, about, tries, place, author FROM jobs WHERE"
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let data = Settings.site().data
@@ -201,6 +203,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         }
         "/internal/knock" => next_login()?
         "/internal/who" => { let k = req.json<KnownBody>()?; who_it_is(k)? }
+        "/internal/brought" => { brought(req.json<Errand>()?)?; bl.Resp.empty(204) }
         "/internal/step" => { step(req.json<StepIn>()?)?; bl.Resp.empty(204) }
         _ => fail .NotFound
     }
@@ -242,12 +245,14 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
     let values = asked.map({ k => sql.text(k) })
     let marks = std.text.join(asked.map({ _ => "?" }), ",")
     values.push(sql.text(place))
-    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND place = ? ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
+    // Two of these at the same moment would each begin from a game that the other one changes.
+    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND place = ? AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(j.id)])?
     let input = if j.kind == "ask" { begin_now(j, now)? } else { j.input.clone() }
     tell(j.project)
     let p = project_of(j.project)?
-    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input, workspace: p.workspace.clone() })
+    let (name, mail) = if place == "" { signature(j)? } else { ("", "") }
+    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input, workspace: p.workspace.clone(), name, mail })
 }
 
 /// The time of a helper begins when it begins, and not while it waits for another one.

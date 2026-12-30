@@ -80,17 +80,15 @@ whoever has its address there.
 
 ### Private games
 
-The studio opens an address on GitHub with the login that Git has where the studio runs, and only for whoever runs it. On your own computer that is yours: `gh auth login` is enough. A server has none, so give it one that can only read the games you want to work on:
+On your own computer the studio opens an address on GitHub with the login that Git has there: `gh auth login` is enough. On a server, whoever runs it presses "Connect GitHub" in the settings. GitHub then asks two things: whether to make an app for this studio, and which repositories it may see. After that:
 
-1. On GitHub, make a [fine-grained token](https://github.com/settings/personal-access-tokens/new): choose "Only select repositories" and, under "Contents", "Read-only".
-2. On the server, let Git keep a login, then open the repository once. It asks for a name, which is yours on GitHub, and a password, which is the token:
+- "Open a game" lists these repositories. When one holds several games, it asks which.
+- What others push comes in when somebody opens the game, and again before a version goes into it.
+- What you make stays in the studio until you press "Send to GitHub". It goes to the branch from which the game came, and never overwrites anything. When both sides changed the same place, or the branch is protected, it goes to a branch `studio/...` beside it, and the studio gives you the link to compare the two.
 
-```sh
-docker exec --user app studio git config --global credential.helper store
-docker exec -it --user app studio git ls-remote https://github.com/YOU/GAME HEAD
-```
+Only whoever runs the studio can use the connection, and only in their own workspaces. The key of the app lies in the data folder, where helpers cannot look, and in no backup: after a restore on another server, connect GitHub again. "Disconnect" forgets the key, and [your apps](https://github.com/settings/apps) at GitHub is where you delete the app itself. It belongs to your account and sees the repositories of that account, not those of an organization.
 
-The token lies in the data folder, readable, where helpers cannot look. It is not in a backup. To take it away, delete it on GitHub. What you make stays in the studio: it does not send anything to GitHub yet.
+Without the app, or for GitLab and Codeberg, a server uses the login that Git has in its container, such as a token in `git config --global credential.helper store`. To send, that token needs the right to write.
 
 ### Let your own computer do the work
 

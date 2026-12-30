@@ -7,6 +7,7 @@ import { kindOf, pictureAt } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, menuUnder, Sheet, Trouble, useWork } from '../ui'
+import { OnGitHub } from './github'
 
 export const HOME = (): Place[] => [
   { text: 'Projects', icon: FolderOpen, to: '/' },
@@ -264,6 +265,9 @@ export function Open(props: { me: Me }) {
               </Show>
             </Show>
           </section>
+        </Show>
+        <Show when={props.me.runs && !props.me.local && workspace()?.role === 'owner'}>
+          <OnGitHub open={open} />
         </Show>
         <section class="stack">
           <h3>{props.me.local ? 'Somewhere else' : 'At an address'}</h3>

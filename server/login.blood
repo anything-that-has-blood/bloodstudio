@@ -121,10 +121,10 @@ priv fn new_account(email: str, name: str, password: str, proven: i64) -> User n
 /// What the browser brings back. `first` is the secret of the link in the log, when somebody came from there.
 @derive(std.Json) priv struct SocialBody { kind: str, key: str, state: str, code: str, first: str = "" }
 @derive(std.Json) priv struct SocialCall { login: bl.auth.Login, state: str, code: str }
-@derive(std.Json) priv struct Knock { id: str, input: str }
+@derive(std.Json) priv struct Knock { id: str, kind: str, input: str }
 @derive(std.Json) priv struct KnownBody { id: str, email: str = "", name: str = "", trouble: str = "" }
 @derive(std.Json) priv struct SecretBody { secret: str }
-@derive(sql.Row) priv struct LoginRow { id: str, input: str, first: str }
+@derive(sql.Row) priv struct LoginRow { id: str, kind: str, input: str, first: str }
 @derive(sql.Row) priv struct LinkRow { email: str, name: str, first: str, expires: i64 }
 const LINK_MS: i64 = 900_000
 const PATIENCE_MS: u64 = 25_000
@@ -156,14 +156,14 @@ priv fn come_back(b: SocialBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
 
 /// The process at the door asks for the next one.
 priv fn next_login() -> bl.Resp needs { Shop } fails { bl.Fail } {
-    let .Some(l) = maybe<LoginRow>("SELECT id, input, first FROM logins WHERE state = 'waiting' ORDER BY at LIMIT 1", [])? else { return bl.Resp.empty(204) }
+    let .Some(l) = maybe<LoginRow>("SELECT id, kind, input, first FROM logins WHERE state = 'waiting' ORDER BY at LIMIT 1", [])? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE logins SET state = 'asked' WHERE id = ?", [sql.text(l.id)])?
-    bl.Resp.json(200, Knock { id: l.id.clone(), input: l.input.clone() })
+    bl.Resp.json(200, Knock { id: l.id.clone(), kind: l.kind.clone(), input: l.input.clone() })
 }
 
 /// It knows who somebody is. Whoever began the login gets a secret that lets them in once.
 priv fn who_it_is(k: KnownBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
-    let l = row<LoginRow>("SELECT id, input, first FROM logins WHERE id = ? AND state = 'asked'", [sql.text(k.id)])?
+    let l = row<LoginRow>("SELECT id, kind, input, first FROM logins WHERE id = ? AND state = 'asked' AND kind = 'login'", [sql.text(k.id)])?
     let _ = run("DELETE FROM logins WHERE id = ?", [sql.text(k.id)])?
     let address = std.text.lower(k.email.trim())
     let why = if k.trouble != "" { k.trouble.clone() } else if l.first == "" && is_fresh()? { "Nobody has made the first account of this studio yet. The link for that is in the log of the server." } else if l.first == "" && !may_enter(address)? { "$address has no invitation here. Ask somebody in this studio to invite exactly this address." } else { "" }

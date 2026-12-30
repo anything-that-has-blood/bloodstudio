@@ -1,7 +1,7 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
@@ -14,6 +14,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
+    .get("/api/github", .GitHub).post("/api/github/{what}", .GitHubDo).post("/api/projects/{p}/send", .Send)
 
 /// `fresh`: nobody has made the first account yet. `google` and `github`: whether these say who somebody is. `open`: whether anybody may make an account.
 /// `runs`: whether this is who runs the studio. `begins`: whether they may have a workspace of their own. `safe`: whether others may change games here.
@@ -92,19 +93,23 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
             bl.Resp.empty(204)
         }
         .NewComputer => new_computer(user)?
+        .GitHub => { need_first(user)?; bl.Resp.json(200, github_answer()).with_header("cache-control", "no-store") }
+        .GitHubDo => { need_first(user)?; do_at_github(req.param("what") ?? "", req)? }
+        .Send => { send(reach(user, req.param("p") ?? "", .Editor)?, user)?; bl.Resp.empty(204) }
         .ForgetComputer => { forget_computer(req.param("c") ?? "", user)?; bl.Resp.empty(204) }
         .NewProject => new_project(enter(user, req.param("w") ?? "")?, req.json<NewProject>()?)?
         .Project => {
             let id = req.param("p") ?? ""
             let _ = may(user, id, .Viewer)?
             let _ = run("UPDATE projects SET opened = ? WHERE id = ? AND opened < ?", [sql.int(now_ms()), sql.text(id), sql.int(now_ms() - 60_000)])?
+            look_outside(id, user)?
             project_answer(id, user)?
         }
         .Forget => { forget(reach(user, req.param("p") ?? "", .Admin)?)?; bl.Resp.empty(204) }
         .Again => { again(reach(user, req.param("p") ?? "", .Editor)?, user)?; bl.Resp.empty(204) }
-        .Engine => { renew_engine(reach(user, req.param("p") ?? "", .Editor)?)?; bl.Resp.empty(204) }
+        .Engine => { renew_engine(reach(user, req.param("p") ?? "", .Editor)?, user)?; bl.Resp.empty(204) }
         .Live => bl.Resp.live("project ${reach(user, req.param("p") ?? "", .Viewer)?.id}")
-        .Part => { correct_part(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<PartBody>()?)?; bl.Resp.empty(204) }
+        .Part => { correct_part(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<PartBody>()?, user)?; bl.Resp.empty(204) }
         .Keep => keep_numbers(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<KeepBody>()?, user)?
         .Ask => ask_for(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<AskBody>()?, user)?
         .Stop => { if !order(reach_version(user, req.param("v") ?? "")?, Orders { stop: true })? { fail .Conflict }; bl.Resp.empty(204) }
@@ -114,13 +119,13 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
             if !order(reach_helper(user, req.param("v") ?? "")?, Orders { words: [words] })? { fail .Conflict }
             bl.Resp.empty(204)
         }
-        .Put => { put(reach_version(user, req.param("v") ?? "")?)?; bl.Resp.empty(204) }
+        .Put => { put(reach_version(user, req.param("v") ?? "")?, user)?; bl.Resp.empty(204) }
         .Out => { throw_away(reach_version(user, req.param("v") ?? "")?, false)?; bl.Resp.empty(204) }
         .Back => { throw_away(reach_version(user, req.param("v") ?? "")?, true)?; bl.Resp.empty(204) }
         .Held => { decide_held(req.param("h") ?? "", req.json<AllowBody>()?.allow, user)?; bl.Resp.empty(204) }
         .Play => { build_to_play(reach(user, req.param("p") ?? "", .Viewer)?)?; bl.Resp.empty(204) }
-        .Idea => { write_idea(reach(user, req.param("p") ?? "", .Editor)?, req.json<IdeaBody>()?)?; bl.Resp.empty(204) }
-        .To => { go_back(reach(user, req.param("p") ?? "", .Editor)?, req.json<ToBody>()?.commit)?; bl.Resp.empty(204) }
+        .Idea => { write_idea(reach(user, req.param("p") ?? "", .Editor)?, req.json<IdeaBody>()?, user)?; bl.Resp.empty(204) }
+        .To => { go_back(reach(user, req.param("p") ?? "", .Editor)?, req.json<ToBody>()?.commit, user)?; bl.Resp.empty(204) }
         .NewPart => new_part(reach(user, req.param("p") ?? "", .Editor)?, req.json<NewPartBody>()?, user)?
         .Later => { keep_for_later(reach(user, req.param("p") ?? "", .Viewer)?, req.json<LaterBody>()?, user)?; bl.Resp.empty(204) }
         .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state, user)?; bl.Resp.empty(204) }

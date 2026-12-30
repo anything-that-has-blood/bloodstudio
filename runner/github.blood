@@ -1,0 +1,190 @@
+/// The connection with GitHub: an app that whoever runs the server made there with one button. It opens the repositories that they chose, and no others.
+///
+/// Its key lies in the data folder, apart from the database, so that no backup has it. Each errand gets a login of its own from it, which ends within an hour.
+namespace runner
+
+/// What GitHub says of an app when it is made.
+@derive(std.Json) priv struct NewApp { id: i64, slug: str, pem: str, owner: AppOwner }
+@derive(std.Json) priv struct AppOwner { login: str, id: i64 }
+/// What the studio keeps of it, beside the key.
+@derive(std.Json) priv struct App { id: i64, slug: str, login: str, owner: i64 }
+@derive(std.Json) priv struct Installation { id: i64, suspended_at: Option<str> = .None }
+@derive(std.Json) priv struct NewToken { token: str }
+@derive(std.Json) priv struct Repository { full_name: str, pushed_at: Option<str> = .None }
+@derive(std.Json) priv struct RepositoryPage { repositories: Vec<Repository> }
+@derive(std.Json) priv struct Branch { default_branch: str }
+@derive(std.Json) priv struct Leaf { path: str, type: str }
+@derive(std.Json) priv struct Leaves { tree: Vec<Leaf> }
+
+@derive(std.Json) priv struct CodeIn { code: str }
+@derive(std.Json) priv struct RepoIn { repo: str }
+/// A game in a repository: its folder there, which is empty for the whole, and the address that opens it.
+@derive(std.Json) priv struct There { folder: str, address: str }
+@derive(std.Json) priv struct ReposOut { repos: Vec<str> }
+@derive(std.Json) priv struct GamesOut { games: Vec<There> }
+@derive(std.Json) priv struct AppOut { slug: str }
+
+const MOST_ANSWER: u64 = 32_000_000
+const MOST_PAGES: u64 = 10
+const A_PAGE: u64 = 100
+
+priv fn github_home() -> str needs { std.sys.Env } { "${std.sys.Env.var("DATA") ?? "data"}/github" }
+
+priv fn github_app() -> Option<App> needs { std.sys.Env, std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${github_home()}/app.json") catch { _ => return .None }
+    .Some(std.json.decode<App>(text) catch { _ => return .None })
+}
+
+/// Asks GitHub. A status of 0 means that there was no answer.
+priv fn ask_github(method: http.Method, path: str, token: str, body: str) -> (u16, str) needs { Tools } {
+    try {
+        let req = http.ClientRequest.new(method, "${setting("GITHUB_API", GITHUB_API)}$path").with_max_response_bytes(MOST_ANSWER).with_header("accept", "application/vnd.github+json")?.with_header("user-agent", "studio")?.with_header("x-github-api-version", "2022-11-28")?
+        if token != "" { req = req.with_bearer(token)? }
+        if body != "" { req = req.with_json_body(body) }
+        let r = http.Client.execute(req)?
+        (r.status, r.text()?)
+    } catch { _ => (0, "") }
+}
+
+priv fn heard<T: std.Json>(answer: (u16, str)) -> T fails { Trouble } {
+    if answer.0 == 0 { fail Trouble { why: "GitHub did not answer. Try again." } }
+    if answer.0 >= 300 { fail Trouble { why: "GitHub said no (${answer.0}). Look whether the connection is still there on GitHub, or connect it again in the settings." } }
+    std.json.decode<T>(answer.1) catch { _ => fail Trouble { why: "GitHub gave an answer that the studio does not understand." } }
+}
+
+priv fn part_of_pass(text: str) -> str { std.enc.base64_str(std.bytes.of_str(text), .UrlNoPad) }
+
+/// Shows for some minutes that the studio is this app.
+priv fn pass_of(app: App) -> str needs { Tools } fails { Trouble } {
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let text = "${part_of_pass("{\"alg\":\"RS256\",\"typ\":\"JWT\"}")}.${part_of_pass("{\"iss\":\"${app.id}\",\"iat\":${now - 60},\"exp\":${now + 480}}")}"
+    let file = "${github_home()}/pass-${std.sys.Process.pid()}"
+    std.sys.write_text(file, text) catch { _ => fail Trouble { why: "The folder ${github_home()} cannot be used." } }
+    let got = try run("", ["openssl", "dgst", "-sha256", "-sign", "${github_home()}/key.pem", file.clone()], [], 20)
+    std.sys.Fs.remove(file) ?? ()
+    let signed = match got { .Ok(r) => r, .Err(e) => fail e }
+    if !signed.good { fail Trouble { why: "The key for GitHub does not work. Connect GitHub again in the settings." } }
+    "$text.${std.enc.base64_str(signed.out, .UrlNoPad)}"
+}
+
+/// A login for one installation, or for a single repository in it when `repo` names one.
+priv fn token_of(app: App, installation: i64, repo: str, may: str) -> str needs { Tools } fails { Trouble } {
+    let only = if repo == "" { "" } else { "\"repositories\":[${std.json.encode(repo)}]," }
+    heard<NewToken>(ask_github(.Post, "/app/installations/$installation/access_tokens", pass_of(app)?, "{$only\"permissions\":{\"contents\":\"$may\",\"metadata\":\"read\"}}"))?.token.clone()
+}
+
+/// The repository of an address on GitHub, such as `you/game`. Nothing for any other place.
+priv fn repo_at(url: str) -> Option<str> {
+    if !url.starts_with("$GITHUB/") { return .None }
+    let path = url["$GITHUB/".len()..].clone()
+    let name = if path.ends_with(".git") { path[0..path.len() - ".git".len()].clone() } else { path }
+    if is_repo(name) { .Some(name) } else { .None }
+}
+
+/// It becomes a part of an address.
+priv fn is_repo(name: str) -> bool {
+    let halves = name.split("/")
+    halves.len() == 2 && halves.all({ one => one != "" && one != "." && one != ".." && std.bytes.of_str(one).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.' }) })
+}
+
+test "a repository is found in its address" {
+    assert repo_at("https://github.com/you/my.game") == .Some("you/my.game") && repo_at("https://github.com/you/game.git") == .Some("you/game")
+    for bad in ["https://github.com/you", "https://github.com/you/../x", "https://gitlab.com/you/game", "https://github.com.evil.test/you/game", "https://github.com/you/a?b", "git@github.com:you/game"] { assert repo_at(bad) is .None }
+}
+
+/// How Git gets to an address: the words after `git`, and what it finds in its environment. A login is only ever there, because everybody sees the words of a program.
+priv struct Line { words: Vec<str>, env: Vec<(str, str)> }
+
+/// `alone`: without any login, because somebody else than whoever runs the studio asks. Without the app it is the login that Git has here.
+priv fn way_to(url: str, alone: bool, may: str) -> Line needs { Tools } {
+    if alone { return Line { words: ["-c", "credential.helper="], env: ALONE } }
+    let token = try {
+        let repo = repo_at(url) ?? return Line { words: [], env: NO_PROMPT }
+        let app = github_app() ?? return Line { words: [], env: NO_PROMPT }
+        let installation = heard<Installation>(ask_github(.Get, "/repos/$repo/installation", pass_of(app)?, ""))?.id
+        token_of(app, installation, (repo.split("/"))[1], may)?
+    }
+    let .Ok(own) = token else { return Line { words: [], env: NO_PROMPT } }
+    let env = NO_PROMPT.clone()
+    env.append_cloned([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "http.${setting("GITHUB_LOGIN", GITHUB)}/.extraheader"), ("GIT_CONFIG_VALUE_0", "Authorization: Basic ${std.enc.base64_str(std.bytes.of_str("x-access-token:$own"), .Standard)}")])
+    Line { words: ["-c", "credential.helper="], env }
+}
+
+// ── What the page asks ──
+
+/// GitHub made the app and gave a code for it, which counts once.
+priv fn keep_app(code: str) -> AppOut needs { Tools } fails { Trouble } {
+    if code == "" || !std.bytes.of_str(code).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' }) { fail Trouble { why: "This is no answer of GitHub." } }
+    let got = heard<NewApp>(ask_github(.Post, "/app-manifests/$code/conversions", "", "{}"))?
+    let home = github_home()
+    try {
+        std.sys.Fs.remove_tree(home) ?? ()
+        std.sys.Fs.create_dir_mode(home, 0o700)?
+        for (name, text) in [("key.pem", got.pem.clone()), ("app.json", std.json.encode(App { id: got.id, slug: got.slug.clone(), login: got.owner.login.clone(), owner: got.owner.id }))] {
+            std.sys.write_text("$home/$name", text)?
+            if !run("", ["chmod", "600", "$home/$name"], [], 20)?.good { fail Trouble { why: "" } }
+        }
+    } catch { _ => { std.sys.Fs.remove_tree(home) ?? (); fail Trouble { why: "The key of GitHub cannot be kept in $home." } } }
+    AppOut { slug: got.slug.clone() }
+}
+
+priv fn need_app() -> App needs { Tools } fails { Trouble } { github_app() ?? fail Trouble { why: "GitHub is not connected. The settings have a button for it." } }
+
+/// All repositories that somebody let the studio see, the one that changed last first.
+priv fn repos_there() -> ReposOut needs { Tools } fails { Trouble } {
+    let app = need_app()?
+    let all: Vec<(str, str)> = []
+    for one in heard<Vec<Installation>>(ask_github(.Get, "/app/installations?per_page=$A_PAGE", pass_of(app)?, ""))? {
+        if one.suspended_at is .Some(_) { continue }
+        let token = token_of(app, one.id, "", "read")?
+        for n in 1..=MOST_PAGES {
+            let page = heard<RepositoryPage>(ask_github(.Get, "/installation/repositories?per_page=$A_PAGE&page=$n", token, ""))?
+            for r in page.repositories { all.push((r.pushed_at.clone() ?? "", r.full_name.clone())) }
+            if page.repositories.len() < A_PAGE { break }
+        }
+    }
+    all.sort_by({ a, b => std.text.cmp(b.0, a.0) })
+    ReposOut { repos: all.map({ r => r.1.clone() }) }
+}
+
+/// The folder of a game is the one with its engine.
+priv fn games_there(repo: str) -> GamesOut needs { Tools } fails { Trouble } {
+    if !is_repo(repo) { fail Trouble { why: "This is no repository on GitHub." } }
+    let app = need_app()?
+    let installation = heard<Installation>(ask_github(.Get, "/repos/$repo/installation", pass_of(app)?, ""))?.id
+    let token = token_of(app, installation, (repo.split("/"))[1], "read")?
+    let branch = heard<Branch>(ask_github(.Get, "/repos/$repo", token, ""))?.default_branch.clone()
+    let tree = "/repos/$repo/git/trees/"
+    std.enc.push_percent(mut tree, branch, .Component)
+    let leaves = heard<Leaves>(ask_github(.Get, "$tree?recursive=1", token, ""))?
+    GamesOut { games: games_among(repo, branch, leaves.tree) }
+}
+
+priv fn games_among(repo: str, branch: str, leaves: Vec<Leaf>) -> Vec<There> {
+    let out: Vec<There> = []
+    for one in leaves {
+        if one.type != "commit" || last_of(one.path, "/") != "bloodbit" { continue }
+        let folder = folder_of(one.path)
+        out.push(There { address: if folder == "" { "$GITHUB/$repo" } else { "$GITHUB/$repo/tree/$branch/$folder" }, folder })
+    }
+    out
+}
+
+test "each folder with an engine is a game" {
+    let leaves: Vec<Leaf> = [Leaf { path: "README.md", type: "blob" }, Leaf { path: "a/bloodbit", type: "commit" }, Leaf { path: "a/other", type: "commit" }, Leaf { path: "b/c/bloodbit", type: "commit" }]
+    assert games_among("you/games", "main", leaves).map({ g => g.address.clone() }) == ["https://github.com/you/games/tree/main/a", "https://github.com/you/games/tree/main/b/c"]
+    assert games_among("you/game", "main", [Leaf { path: "bloodbit", type: "commit" }])[0].address == "https://github.com/you/game"
+}
+
+/// Does what the page of whoever runs the studio asked, and gives the answer as JSON.
+priv fn run_errand(kind: str, input: str) -> str needs { Tools } {
+    let got = try {
+        match kind {
+            "app" => std.json.encode(keep_app(read<CodeIn>(input)?.code)?)
+            "repos" => std.json.encode(repos_there()?)
+            "games" => std.json.encode(games_there(read<RepoIn>(input)?.repo)?)
+            _ => fail Trouble { why: "The studio does not know how to do this." }
+        }
+    }
+    match got { .Ok(answer) => answer, .Err(e) => "{\"error\":${std.json.encode(e.why)}}" }
+}

@@ -1,0 +1,140 @@
+/// The way between a game here and the address from which it came: what others sent there comes in, and what was made here goes back when somebody says so.
+namespace runner
+
+/// `from_` is the address of the project. `all`: look at the files also when nothing came in.
+@derive(std.Json) priv struct FetchIn { from_: str, alone: bool = false, head: str = "", all: bool = false }
+@derive(std.Json) priv struct SendIn { from_: str, head: str = "", tests: Vec<str> }
+/// `found` is there when the game changed here. `unsent` is how many changes the address does not have, `away` why something did not work there, and `aside`
+/// where the changes lie when they could not go in directly.
+@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str = "", aside: str = "" }
+
+const NEWS: str = "Take in what others changed"
+
+/// The branch on which the game is, here and there.
+fn Repo.branch(r: Repo) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let name = r.git(["symbolic-ref", "--quiet", "--short", "HEAD"])?.text().trim().clone()
+    if name == "" || name.starts_with("-") { fail Trouble { why: "Somebody left the game at an older state, so nothing can come in or go out. Go to the newest one in its folder first." } }
+    name
+}
+
+/// What the address had when the studio last looked, and nothing when it never did.
+fn Repo.there(r: Repo) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } { r.git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/${r.branch()?}"])?.text().trim().clone() }
+
+/// How many changes are only here.
+priv fn unsent_of(r: Repo, commit: str) -> i64 needs { std.sys.Process, std.sys.Env } {
+    try {
+        let there = r.there()?
+        if there == "" { return 0 }
+        std.num.parse_i64(r.word(["rev-list", "--count", "--first-parent", "$there..$commit"])?)?
+    } catch { _ => 0 }
+}
+
+fn Repo.is_before(r: Repo, old: str, new: str) -> bool needs { std.sys.Process, std.sys.Env } fails { Trouble } { r.git(["merge-base", "--is-ancestor", old.clone(), new.clone()])?.good }
+
+fn Repo.reach(r: Repo, way: Line, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["git", "--git-dir", r.git.clone(), "-c", "core.hooksPath=/dev/null"].to_vec()
+    words.append_cloned(way.words)
+    words.append_cloned(args)
+    run("", words, way.env, 300)?
+}
+
+/// Loads what is new at the address. The game stays as it is.
+fn Repo.load(r: Repo, way: Line, url: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let name = r.branch()?
+    let got = r.reach(way, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", url.clone(), "+refs/heads/$name:refs/remotes/origin/$name"])?
+    if !got.good { fail Trouble { why: "The studio could not look for changes at $url: ${last_line(got.err)}" } }
+}
+
+/// Takes in what others sent to the address, when nothing was made here since.
+priv fn renew(job: Job, repo: Repo, from: str, alone: bool) needs { Tools } fails { Trouble } {
+    let url = halves_of(from).0
+    repo.load(way_to(url, alone, "read"), url)?
+    let (head, there) = (repo.head()?, repo.there()?)
+    if there != "" && head != there && repo.is_before(head, there)? { repo.advance(job, there)? }
+}
+
+priv fn fetch(job: Job, f: FetchIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_for(job)?
+    let away = match (try renew(job, repo, f.from_, f.alone)) { .Ok(_) => "", .Err(e) => if f.alone { "" } else { e.why.clone() } }
+    std.json.encode(away_out(repo, f.head, f.all, away, "")?)
+}
+
+priv fn away_out(repo: Repo, known: str, all: bool, away: str, aside: str) -> AwayOut needs { Tools } fails { Trouble } {
+    let head = repo.head()?
+    AwayOut { found: if all || head != known { .Some(find_parts(repo, head)?) } else { .None }, unsent: unsent_of(repo, head), away: away.clone(), aside: aside.clone() }
+}
+
+/// Sends the game to the address from which it came. What is new there comes in first, and has to work together with what is here. Nothing is ever overwritten there:
+/// what cannot go in directly lies beside it, and somebody brings the two together.
+priv fn send(job: Job, s: SendIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_for(job)?
+    let url = halves_of(s.from_).0
+    let way = way_to(url, false, "write")
+    repo.load(way, url)?
+    let (head, there, name) = (repo.head()?, repo.there()?, repo.branch()?)
+    if there != "" && repo.is_before(head, there)? {
+        if head != there { repo.advance(job, there)? }
+        return std.json.encode(away_out(repo, s.head, false, "", "")?)
+    }
+    let place = people_call(url)
+    if there != "" && !repo.is_before(there, head)? {
+        let why = match (try bring_together(job, repo, head, there, s.tests)) { .Ok(one) => one, .Err(e) => fail e }
+        if why != "" { return beside(repo, way, url, head, s, why)? }
+    }
+    let commit = repo.head()?
+    let got = repo.reach(way, ["push", "--quiet", "--no-recurse-submodules", "--", url.clone(), "$commit:refs/heads/$name"])?
+    if !got.good {
+        if is_guarded(got.err) { return beside(repo, way, url, commit, s, "$place does not let anybody change this game directly.")? }
+        fail Trouble { why: if got.err.contains("fetch first") || got.err.contains("non-fast-forward") { "Somebody else sent something at the same moment. Try again." } else { why_not_sent(place, got.err) } }
+    }
+    repo.name(["update-ref", "refs/remotes/origin/$name", commit])?
+    std.json.encode(away_out(repo, s.head, false, "", "")?)
+}
+
+/// Makes one state of both. Gives why that does not work, or nothing when it did.
+priv fn bring_together(job: Job, repo: Repo, head: str, there: str, tests: Vec<str>) -> str needs { Tools } fails { Trouble } {
+    let merged = repo.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", head.clone(), there.clone()])?
+    let lines = merged.text().trim().split("\n")
+    if !merged.good { return if lines.len() > 1 { "The file ${lines[1]} was changed in both places." } else { "The same place was changed here and there." } }
+    let commit = repo.commit_on(lines[0], [head.clone(), there.clone()], NEWS)?
+    // What came in may be about another game in the same repository.
+    if repo.word(["rev-parse", "--verify", repo.at(commit)])? != repo.word(["rev-parse", "--verify", repo.at(head)])? {
+        let slot = take_slot(slots_of(job.project), repo)?
+        let got = try {
+            slot.show(commit, engines())?
+            run_tests(slot, tests)?
+        }
+        give_back(move slot)
+        if got is .Err(e) { return "What is here and what is there do not work together. ${e.why}" }
+    }
+    repo.advance(job, commit)?
+    ""
+}
+
+/// Puts the changes beside the game at the address, under a name of their own.
+priv fn beside(repo: Repo, way: Line, url: str, commit: str, s: SendIn, why: str) -> str needs { Tools } fails { Trouble } {
+    let name = "studio/${commit[0..8]}"
+    let got = repo.reach(way, ["push", "--quiet", "--no-recurse-submodules", "--", url.clone(), "$commit:refs/heads/$name"])?
+    if !got.good { fail Trouble { why: "$why ${why_not_sent(people_call(url), got.err)}" } }
+    let aside = if repo_at(url) is .Some(r) { "$GITHUB/$r/compare/${repo.branch()?}...$name?expand=1" } else { url.clone() }
+    std.json.encode(away_out(repo, s.head, false, "$why So your changes lie beside the game there. Bring them together there, and the studio takes it in.", aside)?)
+}
+
+priv fn is_guarded(said: str) -> bool { ["GH006", "GH013", "rotected branch", "epository rule"].to_vec().any({ sign => said.contains(sign) }) }
+
+priv fn why_not_sent(place: str, said: str) -> str {
+    if ["could not read Username", "Authentication failed", "Permission denied", "ermission to ", "error: 403", "not found"].to_vec().any({ sign => said.contains(sign) }) { "The studio may not change this game on $place. Connect $place in the settings, and let it see this game there." } else { "$place did not take it: ${last_line(said)}" }
+}
+
+test "why something did not arrive" {
+    assert is_guarded("remote: error: GH006: Protected branch update failed for refs/heads/main.") && !is_guarded("! [rejected] main -> main (fetch first)")
+    assert why_not_sent("GitHub", "remote: Permission to you/game.git denied to x.").contains("in the settings") && why_not_sent("GitHub", "error: 500").ends_with("error: 500")
+}
+
+/// What people call the place behind an address.
+priv fn people_call(url: str) -> str {
+    let halves = url.split("://")
+    if halves.len() < 2 { return "its address" }
+    let host = (halves[1].split("/"))[0].clone()
+    match host { "github.com" => "GitHub", "gitlab.com" => "GitLab", "codeberg.org" => "Codeberg", _ => host }
+}

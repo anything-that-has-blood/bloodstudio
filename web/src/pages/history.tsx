@@ -2,6 +2,7 @@ import { createEffect, For, Show } from 'solid-js'
 import { ago, post, type Whole } from '../api'
 import { type Project, partAt, pictureAt } from '../project'
 import { Act, Trouble, tell, useWork } from '../ui'
+import { Sending } from './github'
 import { Doing, Frame, Wrong } from './project'
 
 /** All states of the game, the newest first. Going back makes a new one, so nothing is ever lost. */
@@ -21,6 +22,7 @@ export function History(props: { of: Project }) {
       <div class="stack wide">
         <Trouble of={going} />
         <Wrong of={props.of} />
+        <Sending of={props.of} />
         <Show when={under()}>
           <Doing of={props.of} />
         </Show>

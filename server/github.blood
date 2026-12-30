@@ -1,0 +1,144 @@
+/// The way between a game and the place from which it came, and the connection with GitHub that whoever runs the server makes in the settings.
+///
+/// GitHub calls the studio an app, and asks there which repositories it may see. The key of the app is only in the data folder, see runner/github.blood.
+namespace server
+
+/// How long somebody may take at GitHub.
+const AT_GITHUB_MS: i64 = 3_600_000
+/// How long the studio goes without a look at the address of a game that somebody has open.
+const FETCH_MS: i64 = 300_000
+/// GitHub takes no longer name.
+const LONGEST_NAME: u64 = 34
+
+@derive(std.Json) priv struct AppFile { slug: str, login: str, owner: i64 }
+/// `at` is where one says which repositories the studio may see.
+@derive(std.Json) priv struct GitHubAnswer { connected: bool, login: str, at: str }
+@derive(std.Json) priv struct ManifestAnswer { to: str, manifest: str }
+@derive(std.Json) priv struct Hook { url: str, active: bool }
+@derive(std.Json) priv struct Permissions { contents: str, metadata: str }
+/// What GitHub needs to know of an app that somebody makes there.
+@derive(std.Json) priv struct Manifest { name: str, url: str, redirect_url: str, setup_url: str, setup_on_update: bool, public: bool, default_permissions: Permissions, hook_attributes: Hook }
+@derive(std.Json) priv struct EndBody { code: str, state: str }
+@derive(std.Json) priv struct CodeIn { code: str }
+@derive(std.Json) priv struct RepoIn { repo: str }
+@derive(std.Json) priv struct Errand { id: str, answer: str }
+
+priv fn need_first(user: str) needs { Settings } fails { bl.Fail } {
+    if user != FIRST { fail .Forbidden }
+    if Settings.site().local { fail .NotFound }
+}
+
+priv fn github_app() -> Option<AppFile> needs { Settings, std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${Settings.site().data}/github/app.json") catch { _ => return .None }
+    .Some(std.json.decode<AppFile>(text) catch { _ => return .None })
+}
+
+priv fn github_answer() -> GitHubAnswer needs { Settings, std.sys.Fs } { if github_app() is .Some(a) { GitHubAnswer { connected: true, login: a.login.clone(), at: "https://github.com/apps/${a.slug}/installations/new" } } else { GitHubAnswer { connected: false, login: "", at: "" } } }
+
+priv fn do_at_github(what: str, req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    match what {
+        "begin" => {
+            let state = new_secret()?
+            let _ = run("DELETE FROM begun WHERE expires < ?", [sql.int(now_ms())])?
+            let _ = run("INSERT INTO begun (id, expires) VALUES (?, ?)", [sql.text(hash_of(state)), sql.int(now_ms() + AT_GITHUB_MS)])?
+            bl.Resp.json(200, ManifestAnswer { to: "https://github.com/settings/apps/new?state=$state", manifest: std.json.encode(manifest(Settings.site().origin)) })
+        }
+        "end" => {
+            let b = req.json<EndBody>()?
+            if run("DELETE FROM begun WHERE id = ? AND expires > ?", [sql.text(hash_of(b.state)), sql.int(now_ms())])? == 0 { fail bl.invalid("state", "This connection did not begin here, or it took too long. Begin again in the settings.") }
+            errand("app", std.json.encode(CodeIn { code: b.code.clone() }))?
+        }
+        "repos" => errand("repos", "{}")?
+        "games" => errand("games", std.json.encode(RepoIn { repo: req.json<RepoIn>()?.repo.clone() }))?
+        "forget" => { std.sys.Fs.remove_tree("${Settings.site().data}/github") catch { _ => fail .Internal }; bl.Resp.empty(204) }
+        _ => fail .NotFound
+    }
+}
+
+priv fn manifest(origin: str) -> Manifest {
+    let halves = origin.split("://")
+    let host = halves[halves.len() - 1].replace(":", " ")
+    // Nothing is ever sent to the studio: it asks by itself.
+    Manifest { name: host[0..host.floor_char_boundary(std.num.min(host.len(), LONGEST_NAME))].trim().clone(), url: origin.clone(), redirect_url: "$origin/github", setup_url: "$origin/github", setup_on_update: true, public: false, default_permissions: Permissions { contents: "write", metadata: "read" }, hook_attributes: Hook { url: "$origin/github", active: false } }
+}
+
+/// Something for the process at the door, which speaks with GitHub. The page waits for the answer.
+priv fn errand(kind: str, input: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let id = bl.Later.promise("{\"error\":\"GitHub took too long. Try again.\"}", PATIENCE_MS)?
+    let _ = run("DELETE FROM logins WHERE at < ?", [sql.int(now_ms() - LINK_MS)])?
+    let _ = run("INSERT INTO logins (id, kind, input, first, at) VALUES (?, ?, ?, '', ?)", [sql.text(id), sql.text(kind), sql.text(input), sql.int(now_ms())])?
+    bl.Resp.later(id, "application/json")
+}
+
+priv fn brought(e: Errand) needs { Shop } fails { bl.Fail } {
+    if run("DELETE FROM logins WHERE id = ? AND state = 'asked' AND kind != 'login'", [sql.text(e.id)])? == 0 { fail .NotFound }
+    let _ = bl.Later.keep(e.id, e.answer)
+}
+
+// ── A game and its address ──
+
+@derive(std.Json) priv struct FetchIn { from_: str, alone: bool, head: str, all: bool }
+@derive(std.Json) priv struct SendIn { from_: str, head: str, tests: Vec<str> }
+@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str, aside: str }
+
+priv fn is_away(source: str) -> bool { source != "" && !source.starts_with("/") }
+
+/// What people call the place behind an address.
+priv fn place_of(source: str) -> str {
+    let halves = source.split("://")
+    let host = (halves[halves.len() - 1].split("/"))[0].clone()
+    match host { "github.com" => "GitHub", "gitlab.com" => "GitLab", "codeberg.org" => "Codeberg", _ => host }
+}
+
+test "a place has the name that people know" {
+    assert place_of("https://github.com/you/game/tree/main/a") == "GitHub" && place_of("https://git.example.com/you/game") == "git.example.com"
+    assert is_away("https://github.com/you/game") && !is_away("/home/you/game") && !is_away("")
+}
+
+/// Whether something already changes the game, or goes to its address.
+priv fn is_written(project: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state != 'done' AND kind IN ($WRITERS, 'bring')", [sql.text(project)])? > 0 }
+
+/// Somebody has the game open, so what others sent to its address comes in, now and then.
+priv fn look_outside(id: str, user: str) needs { Shop } fails { bl.Fail } {
+    let p = project_of(id)?
+    if p.head == "" || !is_away(p.source) || may(user, id, .Viewer)?.rank() < Role.Editor.rank() || is_written(id)? { return }
+    if run("UPDATE projects SET fetched = ? WHERE id = ? AND fetched < ?", [sql.int(now_ms()), sql.text(id), sql.int(now_ms() - FETCH_MS)])? > 0 { look_away(p, user, false)? }
+}
+
+priv fn look_away(p: ProjectRow, user: str, all: bool) needs { Shop } fails { bl.Fail } {
+    let _ = give_job(p.id, "fetch", "", std.json.encode(FetchIn { from_: p.source.clone(), alone: !is_lent(user, p.workspace)?, head: p.head.clone(), all }), if all { 1 } else { 6 })?
+}
+
+priv fn send(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {
+    if !is_away(p.source) { fail .NotFound }
+    // The login of the studio belongs to whoever runs it.
+    if !is_lent(user, p.workspace)? { fail .Forbidden }
+    if p.head == "" || is_going(p.id, "send")? { fail .Conflict }
+    let _ = run("UPDATE projects SET away = '', aside = '' WHERE id = ?", [sql.text(p.id)])?
+    sign(give_job(p.id, "send", "", std.json.encode(SendIn { from_: p.source.clone(), head: p.head.clone(), tests: list_of<str>(p.tests) }), 1)?, user)?
+}
+
+/// The runner was at the address of a game.
+priv fn came_back(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let a = if trouble != "" { AwayOut { found: .None, unsent: -1, away: trouble.clone(), aside: "" } } else { std.json.decode<AwayOut>(answer) catch { _ => fail .Internal } }
+    if a.unsent < 0 { let _ = run("UPDATE projects SET away = ? WHERE id = ?", [sql.text(a.away), sql.text(j.project)])?; return }
+    if a.found is .Some(f) { found(j.project, f, "")?; warm_up(j.project)? }
+    // What lies beside the game there counts until the game has it.
+    let is_waiting = j.kind == "fetch" && a.away == "" && a.unsent > 0
+    let _ = run("UPDATE projects SET unsent = ?1, away = CASE WHEN ?2 AND aside != '' THEN away ELSE ?3 END, aside = CASE WHEN ?2 THEN aside ELSE ?4 END WHERE id = ?5", [sql.int(a.unsent), sql.int(if is_waiting { 1 } else { 0 }), sql.text(a.away), sql.text(a.aside), sql.text(j.project)])?
+}
+
+// ── Who made it ──
+
+@derive(sql.Row) priv struct Called { name: str }
+
+/// Says for whom a job is, whose name then stands at what it changes.
+priv fn sign(job: str, user: str) needs { sql.Db, bl.Log } fails { bl.Fail } { let _ = run("UPDATE jobs SET author = ? WHERE id = ?", [sql.text(user), sql.text(job)])? }
+
+/// The name and the address that go into the history of a game. The address of an account never does, because it may become public there.
+priv fn signature(j: JobRow) -> (str, str) needs { Shop } fails { bl.Fail } {
+    if j.author == "" || Settings.site().local { return ("", "") }
+    let name = if maybe<Called>("SELECT name FROM users WHERE id = ?", [sql.text(j.author)])? is .Some(u) { u.name.replace("<", "").replace(">", "").trim().clone() } else { "" }
+    if j.author != FIRST { return (if name == "" { "studio" } else { name }, "studio@localhost") }
+    (name, if github_app() is .Some(a) { "${a.owner}+${a.login}@users.noreply.github.com" } else { "" })
+}

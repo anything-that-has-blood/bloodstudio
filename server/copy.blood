@@ -13,7 +13,7 @@ pub fn copy_database(data: str, to: str) -> Vec<KeptGame> needs { std.sys.Host }
         if copied.contains(false) { fail .Internal }
     }
     provide { sql.sqlite.Open(to.clone(), sql.sqlite.OpenOptions {}) } {
-        for table in ["sessions", "passes", "links", "logins"] { let _ = sql.exec("DELETE FROM $table", [])? }
+        for table in ["sessions", "passes", "links", "logins", "begun"] { let _ = sql.exec("DELETE FROM $table", [])? }
         sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
         sql.query_as<KeptGame>("SELECT id, name, folder FROM projects ORDER BY id", [])?
     }

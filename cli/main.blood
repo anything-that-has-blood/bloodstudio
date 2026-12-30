@@ -164,7 +164,6 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
         if std.sys.Env.var_non_empty(id).is_some() != std.sys.Env.var_non_empty(secret).is_some() { fail Trouble { why: "$id and $secret belong together: set both or none." } }
         env.push((secret.clone(), ""))
     }
-    let has_door = !local && (std.sys.Env.var_non_empty("GITHUB_ID").is_some() || std.sys.Env.var_non_empty("GOOGLE_ID").is_some())
     let helpers: Vec<Helper> = Vec.new_linear()
     let (starts, words) = without_rights(program, "server", is_fenced)
     helpers.push_linear(helper("", starts, words, env))
@@ -174,7 +173,8 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
         more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", name.clone()), ("EYES", eyes.clone()), ("WORK", work.clone())])
         helpers.push_linear(helper(if is_fenced { "umask 007; " } else { "" }, program, ["runner"], more))
     }
-    if has_door {
+    // A computer of one's own needs neither a login nor an app at GitHub.
+    if !local {
         doors.append_cloned([("LANE", "door"), ("RUNNER_NAME", "door")])
         let (starts, words) = without_rights(program, "runner", is_fenced)
         helpers.push_linear(helper("", starts, words, doors))

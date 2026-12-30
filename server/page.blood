@@ -1,7 +1,7 @@
 /// The page and its files. What is not a file is one of its views, which it finds by itself.
 namespace server
 
-const POLICY: str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const POLICY: str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'"
 /// The name in the built page, which the setting NAME replaces.
 const OUR_NAME: str = "bloodstudio"
 const ABOUT: str = "Make games and videos together with AI helpers, and see what they do."

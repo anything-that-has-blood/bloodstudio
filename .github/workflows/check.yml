@@ -56,8 +56,8 @@ jobs:
           - engine new bring
           - fence name history
           - ask stop sliders
-          - inside mechanic play room plain
-          - put shell login helper people
+          - inside mechanic play room
+          - put shell login helper people plain
           - compare entry idea
     steps:
       - uses: actions/checkout@v7.0.1
@@ -126,6 +126,7 @@ jobs:
           - clear --image
           - limits --image
           - claude --pretend
+          - github
           - runner
           - runner --image
     steps:

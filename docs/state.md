@@ -44,6 +44,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs`, and `node tools/try/clear.mjs --image` | **proven** 2026-12-30 |
 | 3.8 | Go on when a helper eats the memory, starts programs without end, or fills the disk | `node tools/try/limits.mjs --image` | **proven** 2026-12-30 |
 | 3.9 | Work with several people in a workspace, each with an account and what they may do, and log in with GitHub or Google | `node tools/try/people.mjs` | **proven** 2026-12-30, `c6ff9e2`, with a stand-in for GitHub. Nobody tried the real one yet, nor Google |
+| 3.10 | Connect a server with GitHub, choose a game there from a list, get what others changed, and send back what one made | `node tools/try/github.mjs` | **built** 2026-12-30, with a stand-in for GitHub. Nobody tried the real one yet |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-30, not tried on a phone |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |

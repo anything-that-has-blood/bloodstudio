@@ -5,6 +5,7 @@ import { createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-
 import { why } from './api'
 import './look.css'
 import { lookAgain, me } from './me'
+import { FromGitHub } from './pages/github'
 import { Home, Open } from './pages/home'
 import { PeoplePage } from './pages/people'
 import { ProjectPage } from './pages/project'
@@ -62,6 +63,9 @@ function App() {
             </Match>
             <Match when={first() === 'people' && !who().local}>
               <PeoplePage />
+            </Match>
+            <Match when={first() === 'github' && who().runs && !who().local}>
+              <FromGitHub />
             </Match>
             <Match when={first() === 'settings'}>
               <Settings me={who()} />

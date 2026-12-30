@@ -40,6 +40,8 @@ export type Project = {
   picture: string
   parts: { kind: string; many: number }[]
 }
+/** Whether the studio is connected with GitHub, as whom, and where one says there what it may see. */
+export type GitHubState = { connected: boolean; login: string; at: string }
 /** The games on this computer that are no project yet. `looked`: whether the studio has searched. */
 export type Games = { looked: boolean; places: string[]; games: { folder: string; name: string }[] }
 /** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has, `known` once it said so. `fence`: on a server, whether helpers can be kept in. */
@@ -119,6 +121,13 @@ export type Whole = {
   drafts: string[]
   /** The states of the game, the newest first. `at` is in seconds, `version` the one that made it, or empty. */
   past: { commit: string; words: string; at: number; version: string }[]
+  /** Where the game came from, such as GitHub. Empty: it lies here. `unsent` is how many changes that place does not have, `away` what did not work there. */
+  at: string
+  unsent: number
+  away: string
+  /** The address of changes that could not go in directly. */
+  aside: string
+  may_send: boolean
 }
 
 export class Refused extends Error {

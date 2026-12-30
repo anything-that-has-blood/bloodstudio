@@ -8,7 +8,7 @@ namespace runner
 @derive(std.Json) priv struct Value { name: str, value: str }
 @derive(std.Json) priv struct NumbersIn { version: str, commit: str, program: str, values: Vec<Value>, words: str }
 @derive(std.Json) priv struct NumbersOut { commit: str, kept: Vec<Kept> }
-@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str> }
+@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str = "", alone: bool = false }
 @derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
 @derive(std.Json) priv struct AllowOut { commit: str }
 @derive(std.Json) priv struct PartsIn { parts: Vec<Part> }
@@ -41,14 +41,16 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
         "parts" => keep_parts(job, read<PartsIn>(job.input)?)?
         "idea" => {
             let i = read<IdeaIn>(job.input)?
-            write_down(job, repo_of(job.folder)?, [(IDEA.clone(), "${i.idea}\n"), (LOOK.clone(), "${i.look}\n")], "Say what the game is, and how it looks")?
+            write_down(job, repo_for(job)?, [(IDEA.clone(), "${i.idea}\n"), (LOOK.clone(), "${i.look}\n")], "Say what the game is, and how it looks")?
         }
         "back" => go_back(job, read<BackIn>(job.input)?)?
         "play" => {
             let p = read<PlayIn>(job.input)?
-            std.json.encode(LookOut { page: page_for(job, repo_of(job.folder)?, p.commit, p.program)? })
+            std.json.encode(LookOut { page: page_for(job, repo_for(job)?, p.commit, p.program)? })
         }
-        "drop" => { repo_of(job.folder)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
+        "fetch" => fetch(job, read<FetchIn>(job.input)?)?
+        "send" => send(job, read<SendIn>(job.input)?)?
+        "drop" => { repo_for(job)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
         _ => fail Trouble { why: "The runner does not know how to do this. Bring it to the version of the studio." }
     }
 }
@@ -61,10 +63,13 @@ priv fn bring(job: Job, b: BringIn) -> str needs { Tools } fails { Trouble } {
         std.sys.Fs.make_dir_all(slots_of(job.project)) ?? ()
         let (url, branch, inner) = halves_of(b.from_)
         if branch.starts_with("-") || inner.split("/").contains("..") { fail Trouble { why: "This is no address of a game: ${b.from_}" } }
-        let words = if b.alone { ["git", "-c", "credential.helper=", "clone", "--quiet"].to_vec() } else { ["git", "clone", "--quiet"].to_vec() }
+        let way = way_to(url, b.alone, "read")
+        let words = ["git"].to_vec()
+        words.append_cloned(way.words)
+        words.append_cloned(["clone", "--quiet"])
         if branch != "" { words.append_cloned(["--branch", branch.clone()]) }
         words.append_cloned(["--", url.clone(), to.clone()])
-        let got = run("", words, if b.alone { ALONE } else { NO_PROMPT }, 1200)?
+        let got = run("", words, way.env, 1200)?
         if !got.good { fail Trouble { why: why_not_loaded(url, got.err, std.sys.Env.var("LOCAL") == .Some("1"), b.alone) } }
         let there = if inner == "" { to } else { "$to/$inner" }
         if !(std.sys.Fs.exists(there) ?? false) { fail Trouble { why: "There is no folder $inner in $url." } }
@@ -112,7 +117,7 @@ const WARM: u64 = 3
 
 /// The first build in a copy takes a minute, and each one after it a few seconds. So it happens before somebody waits for it.
 priv fn warm(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let home = slots_of(job.project)
     let engine = repo.word(["rev-parse", "--verify", repo.engine_in(l.commit)])?
     std.sys.Fs.make_dir_all(home) ?? ()
@@ -192,7 +197,7 @@ priv fn take_picture(page: str, address: str, seconds: f64) -> str needs { Tools
 }
 
 priv fn look(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
-    let page = page_for(job, repo_of(job.folder)?, l.commit, l.program)?
+    let page = page_for(job, repo_for(job)?, l.commit, l.program)?
     let _ = Home.post("/internal/seen", "{\"job\":\"${job.id}\",\"page\":\"$page\"}")
     let (_, trouble) = take_pictures(job.id, page, l.shots)?
     if trouble != "" { fail Trouble { why: trouble } }
@@ -201,7 +206,7 @@ priv fn look(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
 
 /// Numbers that a person found with the sliders become numbers of the game, as a version.
 priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let files = code_in(repo, n.commit, repo.files(repo.at(n.commit))?)?.filter({ f => !is_test(f.0) })
     let before = files.clone()
     let cases = if files.find({ f => is_cases(f.0, f.1) }) is .Some(f) { f.0.clone() } else { "" }
@@ -220,11 +225,13 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
 
 /// Puts a version in the game: together with what came in since, and only when the tests of the game pass.
 priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     if repo.did(job)? {
         repo.forget(p.version)?
         return std.json.encode(find_parts(repo, repo.head()?)?)
     }
+    // What others sent to its address in the meantime comes first. When nobody answers there, that is no reason to wait.
+    if p.from_ != "" { let _ = try renew(job, repo, p.from_, p.alone) }
     let head = repo.head()?
     let merged = repo.git(["merge-tree", "--write-tree", "--name-only", head.clone(), p.commit.clone()])?
     let lines = merged.text().trim().split("\n")
@@ -250,7 +257,7 @@ const ENGINE: str = "632fb97ee9b3680d0fa82ab3181dcce8e18ffb8d"
 
 /// Gives the game the engine of the studio, but only when it builds with that and its own checks pass.
 priv fn new_engine(job: Job, e: EngineIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
     let head = repo.head()?
     let old = repo.word(["rev-parse", "--verify", repo.engine_in(head)])?
@@ -325,7 +332,7 @@ test "a check that took too long did not fail" {
 
 /// Writes down what a person said about the parts, in the project itself.
 priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let all = (std.json.decode<Listed>(repo.file(repo.head()?, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
     all.append_cloned(p.parts)
     write_down(job, repo, [(LIST.clone(), "{\"parts\":[\n${std.text.join(all.map({ one => "  ${std.json.encode(one)}" }), ",\n")}\n]}\n")], "Say what the parts of the game are")?
@@ -357,7 +364,7 @@ priv fn write_down(job: Job, repo: Repo, files: Vec<(str, str)>, words: str) -> 
 
 /// Makes the game what it was at `commit`, as a new state that follows the present one.
 priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let head = repo.head()?
     if repo.did(job)? { return std.json.encode(find_parts(repo, head)?) }
     let tree = repo.word(["rev-parse", "--verify", repo.at(b.commit)])?
@@ -376,7 +383,7 @@ priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
 
 /// Brings a change back that was held, now that the person wants it.
 priv fn allow(job: Job, a: AllowIn) -> str needs { Tools } fails { Trouble } {
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
         slot.show(a.commit, engines())?

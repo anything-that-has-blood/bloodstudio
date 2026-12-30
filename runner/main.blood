@@ -6,7 +6,7 @@ namespace runner
 /// Why a job did not work, in words for the person who waits for it.
 pub struct Trouble { pub why: str }
 
-@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub folder: str, pub input: str, pub workspace: str = "" }
+@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub folder: str, pub input: str, pub workspace: str = "", pub name: str = "", pub mail: str = "" }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 
 /// The way back to the server.
@@ -61,7 +61,7 @@ pub layer Home.At(move address: str, move key: str, move tries: i64): Home needs
     }
 }
 
-pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
+pub bundle Tools = { Home, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
 
 /// Works until the process ends.
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
@@ -82,7 +82,7 @@ priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mil
 
 priv fn ask_for_work() needs { Tools } {
     let lane_name = std.sys.Env.var("LANE") ?? ""
-    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"idea\",\"back\",\"play\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
+    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"idea\",\"back\",\"play\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\",\"fetch\",\"send\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
     // Where games of this computer may lie. Only one runner looks.

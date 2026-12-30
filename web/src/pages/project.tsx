@@ -15,6 +15,7 @@ import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureA
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, useWork } from '../ui'
+import { Sending } from './github'
 import { History } from './history'
 import { IdeaPage } from './idea'
 import { NewPart } from './new'
@@ -223,6 +224,8 @@ const HOW: Record<string, string> = {
   idea: 'Writing it down in the game',
   back: 'Building and checking the game as it was',
   play: 'Building the whole game',
+  fetch: 'Looking for what others changed',
+  send: 'Sending the game to where it came from',
   engine: 'Trying the game with a newer engine. This takes a few minutes',
 }
 
@@ -322,6 +325,7 @@ function Overview(props: { of: Project }) {
         <Trouble of={looking} />
         <Wrong of={props.of} />
         <Doing of={props.of} />
+        <Sending of={props.of} />
         <For each={KINDS.filter((k) => found().some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
           {(k) => (
             <section class="stack">

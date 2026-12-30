@@ -6,6 +6,7 @@ import { lookAgain } from '../me'
 import { helperOf } from '../project'
 import { Shell } from '../Shell'
 import { Act, copyText, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
+import { GitHub } from './github'
 import { Here, HOME } from './home'
 
 /** After so many milliseconds without a question, the runner is not there. */
@@ -53,6 +54,9 @@ export function Settings(props: { me: Me }) {
         <Helper runs={props.me.runs} />
         <Show when={!props.me.local}>
           <Computers />
+        </Show>
+        <Show when={props.me.runs && !props.me.local}>
+          <GitHub />
         </Show>
         <section>
           <h2>About</h2>

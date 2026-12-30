@@ -87,7 +87,7 @@ priv fn as_input(kind: str, words: str) -> str { if kind == "claude" { "{\"type\
 
 priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } {
     let words = helper_command(a.helper)?
-    let repo = repo_of(job.folder)?
+    let repo = repo_for(job)?
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
         slot.show(a.commit, engines())?

@@ -1,7 +1,7 @@
 # Runs what tools/image.sh put into release/. Blood, Clang and Chromium are in it because it builds games and takes pictures of them.
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.source=https://github.com/anything-that-has-blood/bloodstudio org.opencontainers.image.licenses=MIT
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates chromium clang curl fonts-noto-color-emoji git lld nftables tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates chromium clang curl fonts-noto-color-emoji git lld nftables openssl tini && rm -rf /var/lib/apt/lists/*
 # See start.sh for the others.
 RUN useradd --system --home-dir /app app && for n in 1 2 3 4; do useradd --uid "900$n" --no-create-home "work$n" && useradd --uid "901$n" --no-create-home "eyes$n" && usermod --append --groups "work$n,eyes$n" app; done
 WORKDIR /app
