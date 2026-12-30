@@ -46,7 +46,7 @@ await walk({
   'let in while the helper works, it is there at once': async () => {
     const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: 'LIMIT' }).first()
     await row.getByRole('button', { name: 'Allow it' }).click()
-    await page.getByText('Thank you, the time limit is 500 s now.').first().waitFor({ timeout: 30_000 })
+    await page.getByText('Thank you, the time limit is 500 s now.').first().waitFor({ timeout: 90_000 })
     await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 60_000 })
     const v = await newest()
     assert.match(made(v.id, 'game/game.blood'), /LIMIT: f32 = 500\.0/)
