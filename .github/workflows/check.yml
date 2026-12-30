@@ -55,10 +55,10 @@ jobs:
           # shortest is the last: it waits for the computer that makes the image.
           - engine new bring
           - fence name history
-          - ask stop sliders
-          - inside mechanic play room
-          - put shell login helper people plain
-          - compare entry idea
+          - ask stop sliders play room
+          - inside mechanic
+          - put shell login helper people plain entry
+          - compare idea
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -76,7 +76,7 @@ jobs:
           retention-days: 7
       # This one builds a game with both engines.
       - name: Keep the games for the next time
-        if: startsWith(matrix.walks, 'compare entry') && steps.ready.outputs.games != 'true'
+        if: startsWith(matrix.walks, 'engine ') && steps.ready.outputs.games != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
