@@ -53,12 +53,13 @@ jobs:
         walks:
           # Each job needs a minute before its first walk, so there are few of them, of about the same length. The longest first: the last ones may
           # wait for a free computer.
+          - compare name
           - ask stop
-          - fence entry
+          - engine entry
+          - fence room
+          - inside bring
           - put
-          - inside bring name
-          - mechanic sliders shell login helper room
-          - compare engine
+          - mechanic sliders shell login helper
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -76,7 +77,7 @@ jobs:
           retention-days: 7
       # This one builds a game with both engines.
       - name: Keep the games for the next time
-        if: matrix.walks == 'compare engine' && steps.ready.outputs.games != 'true'
+        if: matrix.walks == 'compare name' && steps.ready.outputs.games != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
