@@ -50,19 +50,18 @@ jobs:
       fail-fast: false
       matrix:
         walks:
-          # The longest first: the last ones may wait for a free computer.
-          - compare
-          - shell login helper bring
-          - entry inside
-          - engine
-          - mechanic sliders
-          - ask stop
+          # Each job needs a minute before its first walk, so there are few of them, of about the same length. The longest first: the last ones may
+          # wait for a free computer.
           - fence
-          - put
-          - name
+          - compare engine
+          - put entry
+          - mechanic sliders shell login helper
+          - ask stop name
+          - inside bring
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
+        id: ready
         with:
           built: yes
           walks: ${{ matrix.walks }}
@@ -74,6 +73,15 @@ jobs:
           name: pictures of ${{ matrix.walks }}
           path: dist/try
           retention-days: 7
+      # This one builds a game with both engines.
+      - name: Keep the games for the next time
+        if: matrix.walks == 'compare engine' && steps.ready.outputs.games != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/studio-try
+            ~/.cache/blood
+          key: games-all-${{ hashFiles('tools/try/game.mjs') }}
 
   image:
     needs: build

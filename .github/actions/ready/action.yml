@@ -7,6 +7,10 @@ inputs:
   walks:
     default: ''
     description: Not empty, the browser and the cache of the games come too.
+outputs:
+  games:
+    description: Says `true` when the games came with it.
+    value: ${{ steps.games.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -48,12 +52,13 @@ runs:
         cd tools/try
         npm ci --no-audit --no-fund
         npx playwright-core install --with-deps chromium-headless-shell
+    # One for all: it has 5 GB, and GitHub keeps 10 GB for a repository. The job `walks` saves it.
     - name: Games that were built before
+      id: games
       if: inputs.walks != ''
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: |
           ~/.cache/studio-try
           ~/.cache/blood
-        key: games-${{ hashFiles('tools/try/game.mjs') }}-${{ inputs.walks }}
-        restore-keys: games-${{ hashFiles('tools/try/game.mjs') }}-
+        key: games-all-${{ hashFiles('tools/try/game.mjs') }}
