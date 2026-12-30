@@ -41,7 +41,16 @@ const power = async () => {
 }
 /** For what takes only a moment: when it began, or when it is over already. */
 const begun = async (kind) => until(async () => !(await whole()).work.some((w) => w.kind === kind && w.state === 'waiting'), `"${kind}" begins`, 200_000)
-const running = async (kind) => until(async () => (await whole()).work.some((w) => w.kind === kind && w.state === 'running'), `"${kind}" runs`, 200_000)
+const running = async (kind) =>
+  until(
+    async () => {
+      const p = await whole()
+      assert.equal(p.trouble, '', `while it waits for "${kind}"`)
+      return p.work.some((w) => w.kind === kind && w.state === 'running')
+    },
+    `"${kind}" runs`,
+    200_000,
+  )
 
 // Git calls these in the folder of the person. Each one waits at the moment that `stop-at` names, so that the power goes exactly then.
 const HOOK = `at() { [ "$(cat .git/stop-at 2>/dev/null)" = "$1" ] || return 0; echo > .git/here; sleep 60; }`

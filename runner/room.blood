@@ -43,9 +43,10 @@ priv fn is_name(id: str) -> bool { id != "" && std.bytes.of_str(id).all({ b => b
 priv fn clear_copies(project: str, days: str) needs { Tools } fails { Trouble } {
     let home = slots_of(project)
     for n in 1..=MOST_SLOTS {
-        if !(std.sys.Fs.exists("$home/slot-$n") ?? false) { continue }
-        // Each use of a copy writes its index.
-        let is_old = days == "" || run("", ["find", home.clone(), "-maxdepth", "1", "-name", "slot-$n.index", "-mtime", "-$days"], [], 30)?.text().trim() == ""
+        if !(std.sys.Fs.exists("$home/slot-$n") ?? false) && !(std.sys.Fs.exists("$home/slot-$n.index") ?? false) { continue }
+        // Each use of a copy writes its index. One without an index only just began, or ended before its files were there.
+        let mark = if std.sys.Fs.exists("$home/slot-$n.index") ?? false { "slot-$n.index" } else { "slot-$n" }
+        let is_old = days == "" || run("", ["find", "$home/$mark", "-maxdepth", "0", "-mtime", "-$days"], [], 30)?.text().trim() == ""
         if !is_old { continue }
         let .Some(lock) = std.sys.Fs.try_lock_path("$home/slot-$n.lock") ?? .None else { continue }
         clear_folder("$home/slot-$n", worker(n))
@@ -55,6 +56,13 @@ priv fn clear_copies(project: str, days: str) needs { Tools } fails { Trouble } 
     // Nothing is left of one that was only looked at.
     let left = (std.sys.Fs.list(home) ?? []).filter({ f => !f.name.ends_with(".lock") })
     if left.is_empty() && days == "" { std.sys.Fs.remove_tree(home) ?? () }
+}
+
+/// Takes away all that a helper left in its copy and its home. The next one gets a new copy.
+fn Slot.empty(s: Slot) needs { Tools } {
+    clear_folder(s.path, s.user)
+    for end in [".index", ".engine", ".warm"] { std.sys.Fs.remove("${s.path}$end") ?? () }
+    if s.user != "" { let _ = try shell_as(s.user, r#"rm -rf "$TMPDIR"/* "$TMPDIR"/.[!.]*"#, []) }
 }
 
 /// `others` is after how many days the copies of a project go that is not among `projects`.
@@ -74,16 +82,24 @@ priv fn tidy_up(projects: Vec<str>, others: str) needs { Tools } fails { Trouble
 
 /// Blood keeps what it built for each folder, 300 MB for a copy of a game. It goes when the copy is gone, and only for copies of ours.
 priv fn forget_builds() needs { Tools } fails { Trouble } {
+    if !is_fenced() { forget_builds_of("", "${std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache"}")?; return }
+    for n in 1..=4u64 { forget_builds_of(worker(n), "${workshop()}/seats/${worker(n)}/cache")? }
+}
+
+priv fn forget_builds_of(user: str, cache: str) needs { Tools } fails { Trouble } {
     let script = r#"cd "$1/blood/v1/ws" 2>/dev/null || exit 0
-for one in */origin; do
-  [ -f "$one" ] || continue
-  place=$(sed -n 's/.*"physical_path":"\([^"\\]*\)".*/\1/p' "$one")
-  case "$place" in "$2"/projects/*|"$2"/engines/*|"$3"/*) [ -e "$place" ] || rm -rf "${one%/origin}" ;; esac
-done"#
-    if is_fenced() {
-        for n in 1..=4u64 { let _ = shell_as(worker(n), script, ["${workshop()}/seats/${worker(n)}/cache", workshop(), engines()])? }
-    } else {
-        let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache"
-        let _ = run("", ["sh", "-c", script, "sh", cache, workshop(), engines()], [], 300)?
+for one in */origin; do [ ! -f "$one" ] || printf '%s %s\n' "${one%/origin}" "$(sed -n 's/.*"physical_path":"\([^"\\]*\)".*/\1/p' "$one")"; done"#
+    for line in shell_as(user, script, [cache.clone()])?.text().split("\n") {
+        let end = line.find(" ") ?? continue
+        let (name, place) = (line[0..end].clone(), line[end + 1..].clone())
+        let is_copy = place.starts_with("${workshop()}/projects/")
+        if !is_plain_name(name) || !is_copy && !place.starts_with("${engines()}/") || (std.sys.Fs.exists(place) ?? true) { continue }
+        // Somebody may make this copy again at this moment. Whoever does has its lock.
+        if !(std.sys.Fs.exists(folder_of(place)) ?? false) { let _ = shell_as(user, r#"rm -rf "$1""#, ["$cache/blood/v1/ws/$name"])?; continue }
+        let .Some(lock) = std.sys.Fs.try_lock_path("$place.lock") ?? .None else { continue }
+        if !(std.sys.Fs.exists(place) ?? true) { let _ = try shell_as(user, r#"rm -rf "$1""#, ["$cache/blood/v1/ws/$name"]) }
+        std.sys.Fs.Lock.release(move lock)
     }
 }
+
+priv fn is_plain_name(name: str) -> bool { name != "" && !name.contains("/") && !name.starts_with(".") }

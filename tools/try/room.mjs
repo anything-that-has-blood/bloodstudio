@@ -1,6 +1,7 @@
 // Row 3.7: the studio says in time that its disk gets full, and keeps nothing there that nobody needs.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { folder, forgive, shoot, soundFor, start, until, walk } from './kit.mjs'
@@ -42,6 +43,13 @@ await walk({
     all.unused = copy(studio.id, 2, 20)
     all.other = copy('anotherstudio', 1, 0)
     all.left = copy('leftover', 1, 3)
+    // One that ended before its files were there, and one that somebody makes at this moment.
+    all.half = copy(studio.id, 3, 0)
+    rmSync(`${all.half.at}.index`)
+    all.begun = copy(studio.id, 4, 0)
+    rmSync(all.begun.at, { recursive: true })
+    const holds = spawn('flock', [join(work, 'projects', studio.id, '.slot-4.lock.lock'), 'sleep', '600'], { stdio: 'ignore', detached: true })
+    const release = () => process.kill(-holds.pid, 'SIGKILL')
     mkdirSync(join(work, 'projects/leftover/game'))
     // Somebody else on this computer builds with Blood too, and took a folder away.
     all.theirs = join(cache, 'blood/v1/ws/theirs')
@@ -61,9 +69,12 @@ await walk({
     await until(() => !existsSync(join(studio.data, 'pages/oldpage')) && !existsSync(all.left.built), 'it is cleared', 60_000)
     for (const { at, built } of [all.unused, all.left]) assert(!existsSync(at) && !existsSync(built) && !existsSync(`${at}.index`), at)
     for (const { at, built } of [all.used, all.other]) assert(existsSync(at) && existsSync(built), at)
+    assert(existsSync(all.half.at) && existsSync(all.half.built), 'it cleared a copy that only just began')
+    assert(existsSync(all.begun.built), 'it cleared what somebody builds')
     assert(existsSync(all.theirs), 'it cleared what is not its own')
     assert(existsSync(join(work, 'projects/leftover/game')), 'it cleared a game')
     assert(!existsSync(join(work, 'parcel-7')))
+    release()
     assert(existsSync(join(studio.data, 'pages/newpage')) && existsSync(join(studio.data, 'pages', all.page)))
   },
   'with little room it says so on each page': async () => {
@@ -90,7 +101,8 @@ await walk({
     await until(async () => (await studio.whole()).work.length === 0, 'it is quiet', 240_000)
     const files = readdirSync(game).length
     await ask(studio, 'DELETE', `/projects/${studio.id}`)
-    await until(() => !existsSync(all.used.at) && !existsSync(join(work, 'projects', studio.id)), 'its copies are gone', 60_000)
+    const left = () => (existsSync(join(work, 'projects', studio.id)) ? readdirSync(join(work, 'projects', studio.id)) : [])
+    await until(() => left().length === 0, 'its copies are gone', 60_000).catch(() => assert.deepEqual(left(), []))
     assert.equal(readdirSync(join(studio.data, 'pages')).length, 0)
     assert.equal(readdirSync(game).length, files)
     assert(readFileSync(join(game, 'game/game.blood'), 'utf8').length > 100)
