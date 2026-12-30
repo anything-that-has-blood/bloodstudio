@@ -11,7 +11,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 0.2 | Start the image with an empty folder | `node tools/try/image.mjs` | **proven** 2026-12-29 |
 | 0.3 | (agents) Use a false helper that follows a script | `node tools/try/helper.mjs` | **proven** 2026-12-29, has no picture |
 | 0.4 | (agents) Ask how far the goal is, with one line for each point | `sh tools/finished.sh` | **proven** 2026-12-29, has no picture |
-| 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | **working** (the session of 1.1) |
+| 0.5 | (agents) Have a change in the studio within 5 s, and in the image within 10 minutes | `node tools/try/times.mjs`, and the run of the CI | **proven** 2026-12-30, 9 min 21 s in [the run of `67c687a`](https://github.com/anything-that-has-blood/bloodstudio/actions/runs/52689995496) |
 | 0.6 | Run it under another name, with another logo and colours | `node tools/try/name.mjs`, again after each new screen | **proven** 2026-12-29, for the program and the image |
 | 0.7 | Install the released command, and start it without the sources | `sh tools/release.sh`, then `sh tools/try/one.sh dist/NAME` and `sh tools/try/install.sh dist`; for Linux the run of `release.yml` | **proven** 2026-12-29 |
 | 1.1 | Bring a game that exists, and correct which part is which file | `node tools/try/bring.mjs` | **proven** 2026-12-29 |
@@ -22,7 +22,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | **proven** 2026-12-29 |
 | 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **proven** 2026-12-29 |
 | 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **proven** 2026-12-29 |
-| 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | open |
+| 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | **built** 2026-12-30, not proven: the CI tries it with the false one, `--pretend` |
 | 1.10 | Open a game that is one folder of a repository with more in it, by its path or by its address on GitHub | `node tools/try/inside.mjs` | **proven** 2026-12-29 |
 | 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
 | 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
@@ -61,10 +61,12 @@ The commands do not exist yet: the first work in a row is its test, which must f
 
 ## Questions for the owner
 
-Nothing waits for these.
+**The work waits for the first one.** All rows of milestone 3 are proven, and [the plan](../PLAN.md#milestone-1-one-mechanic-on-your-own-computer) lets nobody build more before it is answered.
 
-1. How large is the server: processor, memory, disk? Until then the numbers of the goal are for 4 threads and 8 GB.
-2. Shall helpers work on the server with a paid key of a model, or only on a computer of the owner? Until then both are built, and the key is off. (3.2, 3.5)
+1. Is milestone 1 good: does changing one mechanic in the studio feel right, look right, and help? What has to be different?
+2. How large is the server: processor, memory, disk? Until then the numbers of the goal are for 4 threads and 8 GB.
+3. Shall helpers work on the server with a paid key of a model, or only on a computer of the owner? Until then both are built, and the key is off. (3.2, 3.5)
+4. Row 1.9 needs a login of Claude Code. Who has one runs `node tools/try/claude.mjs`.
 
 ## What was learned
 
@@ -100,3 +102,4 @@ One line for each thing that the next agent must know and cannot see in the code
 - `ps -o rss=` counts memory that programs share more than once, so a seat reaches its limit a little early. A build needs 1.3 GB by that count, and the browser 1.5 GB. (3.8)
 - Blood trusts the certificates of the system and does not read `SSL_CERT_FILE`. Chromium has a list of its own: the policy `CACertificates` adds one. (3.5)
 - GitHub runs five jobs of ours at a time. More jobs than that only wait, so the walks are in six, and the programs of a release are built when the checks are over. (0.5)
+- Claude Code says that it is done and then waits for more words, until its input is closed. A helper of our own ends by itself, so only `claude.mjs --pretend` sees whether the studio heard it. (1.9)

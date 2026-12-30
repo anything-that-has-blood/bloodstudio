@@ -3,7 +3,7 @@
 //
 //   { say: 'text' }                      { read: 'path' }    { write: 'path', text }    { edit: 'path', from, to }    { remove: 'path' }
 //   { run: 'command' }                   { wait: ms }        { hear: true }  waits for the next message
-//   { again: true }  from the beginning  { deaf: true }  only force ends it from now on    { crash: code }  ends without a last line
+//   { again: true }  from the beginning  { deaf: true }  only force ends it from now on    { crash: code, error: 'text' }  ends without a last line
 //
 // It guards nothing: a path may lead out of the folder. To hold it back is the work of the runner.
 import { spawn } from 'node:child_process'
@@ -26,7 +26,7 @@ let asked
 try {
   asked = parseArgs({
     allowPositionals: true,
-    options: { print: { ...yes, short: 'p' }, verbose: yes, 'output-format': text, 'input-format': text, resume: { ...text, short: 'r' }, 'session-id': text, model: text, 'permission-mode': text, 'add-dir': texts, 'mcp-config': texts, 'strict-mcp-config': yes, 'setting-sources': text, 'allowedTools': texts, 'disallowedTools': texts, 'append-system-prompt': text },
+    options: { print: { ...yes, short: 'p' }, verbose: yes, 'output-format': text, 'input-format': text, resume: { ...text, short: 'r' }, 'session-id': text, model: text, 'permission-mode': text, 'add-dir': texts, 'mcp-config': texts, 'strict-mcp-config': yes, 'no-session-persistence': yes, 'setting-sources': text, 'allowedTools': texts, 'disallowedTools': texts, 'append-system-prompt': text },
   })
 } catch (error) {
   refuse(`the false helper does not know this: ${error.message}`)
@@ -138,7 +138,10 @@ const turn = async (words) => {
       if ((await next()) === undefined) refuse('the false helper waits for a message, and its input is closed')
     } else if (step.again) at = -1
     else if (step.deaf) deaf = true
-    else if (step.crash) await leave(step.crash)
+    else if (step.crash) {
+      if (step.error) console.error(step.error)
+      await leave(step.crash)
+    }
     else {
       const [name, input, work] = tool(step)
       const id = `toolu_${randomUUID()}`

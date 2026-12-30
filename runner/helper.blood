@@ -20,6 +20,8 @@ struct Making {
     seen: str, good: str = ""
     /// What the helper said since the last step, and all in the end.
     said: str = "", last: str = "", cost: f64 = 0.0
+    /// The last line that is no message, such as why it could not begin.
+    aside: str = ""
     owns: Vec<str>
     heard: std.bytes.Bytes = std.bytes.Bytes.new()
 }
@@ -108,10 +110,11 @@ priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } 
 fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails { Trouble } {
     let ticket = new_ticket(slot.user)
     let _ = refused_places(slot.user)
-    let child = start(slot.user, slot.path, AS_IT_IS, words, model_env(ticket), .Pipe, .Null) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
+    let child = start(slot.user, slot.path, AS_IT_IS, words, model_env(ticket), .Pipe, .MergeStdout) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
     std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, task(m.a)))) ?? ()
     if m.a.helper.kind == "codex" { std.sys.IoChild.close_stdin(mut child) }
     let got = try m.watch(slot, mut child)
+    let end: Option<std.sys.Exit> = if got is .Ok(by_itself) && by_itself { std.sys.IoChild.wait_within(mut child, 2 * A_SECOND) ?? .None } else { .None }
     finish(move child, slot.user)
     end_ticket(ticket)
     if got is .Err(e) { fail e }
@@ -119,38 +122,41 @@ fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails {
     // What is there now counts, also when the time was over.
     if over.contains("disk") { slot.empty() } else { let _ = m.step(slot) }
     if over != "" { fail Trouble { why: "The helper $over" } }
+    if end is .Some(e) && e != .Code(0) { fail Trouble { why: "The helper ended with an error${if m.aside != "" { ": ${m.aside}" } else if m.last != "" { ": ${m.last}" } else { "." }}" } }
 }
 
-/// Runs until the helper is done, its time is over, or the person stops it.
-fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) needs { Tools } fails { Trouble } {
+/// Runs until the helper is done, its time is over, or the person stops it. True when it ended by itself.
+fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) -> bool needs { Tools } fails { Trouble } {
+    // It can say that it is done at any moment. It then waits for more words until nobody has any.
+    let (ended, closed) = (false, false)
     let asked = 0u64
     let changed_at = 0u64
     let state = m.seen.clone()
     let until = m.a.until
-    while true {
+    loop {
         let left = std.sys.IoChild.read_stdout_within(mut child, mut m.heard, 200_000_000) catch { e => if e.kind == .TimedOut || e.kind == .WouldBlock { 1 } else { 0 } }
-        let ended = m.hear()
+        if m.hear() { ended = true }
         m.answer(slot)
         let now = std.sys.Clock.now()
-        if left == 0 { return }
+        if left == 0 { return true }
         if now.saturating_sub(asked) < A_SECOND { continue }
         asked = now
         let places = refused_places(slot.user)
         if !places.is_empty() { let _ = Home.post("/internal/refused", "{\"job\":\"${m.job.id}\",\"places\":${std.json.encode(places)}}") }
         let (status, body) = Home.post("/internal/say", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(m.last)}}")
-        if status == 404 { return }
+        if status == 404 { return false }
         if status == 200 {
             let orders = std.json.decode<Orders>(body) ?? Orders {}
-            if orders.stop { return }
+            if orders.stop { return false }
             if orders.until > 0 { until = orders.until }
             for o in orders.owns { if !m.owns.contains(o) { m.owns.push(o.clone()) } }
             if !orders.patches.is_empty() { let _ = try { slot.hold()?; for p in orders.patches { let _ = try slot.patch(p) } }; slot.let_go() }
             for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false }
         }
-        if ended { std.sys.IoChild.close_stdin(mut child) }
-        if std.sys.Clock.wall().ns / 1_000_000 > until { return }
+        if ended && !closed { std.sys.IoChild.close_stdin(mut child); closed = true }
+        if std.sys.Clock.wall().ns / 1_000_000 > until { return false }
         let tree = slot.tree_of_others() catch { _ => continue }
-        if tree != state { state = tree; changed_at = now } else if state != m.seen && now - changed_at > 2 * A_SECOND { m.step(slot) }
+        if tree != state { state = tree; changed_at = now } else if state != m.seen && now - changed_at > 2 * A_SECOND { let _ = m.step(slot) }
     }
 }
 
@@ -162,6 +168,7 @@ fn Making.hear(mut m: Making) -> bool {
     m.heard.push_str(text[end + 1..])
     let done = false
     for line in text[0..end].clone().split("\n") {
+        if !line.starts_with("{") { if line.trim() != "" { m.aside = line.trim()[0..std.text.floor_char_boundary(line.trim(), std.num.min(line.trim().len(), 300))].clone() }; continue }
         let words = match m.a.helper.kind {
             "claude" => {
                 if deep(line, ["type"]) == "result" { done = true; m.cost += number_in(line, "total_cost_usd"); deep(line, ["result"]) } else if deep(line, ["type"]) == "assistant" { spoken(line) } else { "" }

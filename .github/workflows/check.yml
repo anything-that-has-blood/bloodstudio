@@ -125,6 +125,7 @@ jobs:
           - proxy --image
           - clear --image
           - limits --image
+          - claude --pretend
           - runner
           - runner --image
     steps:
