@@ -27,7 +27,7 @@ get "$home/" > "$t/page"
 grep -q "<title>bloodstudio" "$t/page"
 script="$(grep -oE '/built/[A-Za-z0-9_.-]+\.js' "$t/page" | head -1)"
 test "$(get "$home$script" | wc -c)" -gt 20000
-get "$home/api/projects" > /dev/null
+get "$home/api/workspaces/home/projects" > /dev/null
 echo "the page and its script: ok"
 stop
 # The second time nothing is unpacked again.
