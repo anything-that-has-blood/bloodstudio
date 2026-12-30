@@ -1,6 +1,6 @@
 // Row 1.1: a game whose engine is too old says so where one looks, and one button brings it a newer one.
 import assert from 'node:assert/strict'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ENGINE, engines, game, git } from './game.mjs'
 import { shoot, soundFor, start, until, visit, walk } from './kit.mjs'
@@ -10,9 +10,14 @@ import { ask, work } from './part.mjs'
 const OLD = '3a4e20c5278b3ebc61c0d09c4d563516061bc558'
 const folder = game()
 git(folder, 'update-index', '--cacheinfo', `160000,${OLD},bloodbit`)
+// Large games keep their packages in a folder, so that the name of a package is not its place.
+mkdirSync(join(folder, 'src'))
+git(folder, 'mv', 'game', 'src/game')
+const members = join(folder, 'workspace.blood')
+writeFileSync(members, readFileSync(members, 'utf8').replace('"game"', '"src/*"'))
 // A large game has checks that take longer than the half minute that Blood gives them by itself.
-appendFileSync(join(folder, 'game/game_tests.blood'), '\ntest "a long one" { provide { std.sys.Host } { std.sys.Clock.sleep(std.time.millis(35_000)) } }\n')
-git(folder, 'add', 'game')
+appendFileSync(join(folder, 'src/game/game_tests.blood'), '\ntest "a long one" { provide { std.sys.Host } { std.sys.Clock.sleep(std.time.millis(35_000)) } }\n')
+git(folder, 'add', 'src', 'workspace.blood')
 git(folder, 'commit', '-qm', 'An older engine')
 let page
 let studio

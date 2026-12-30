@@ -204,7 +204,7 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
     let repo = repo_of(job.folder)?
     let files = code_in(repo, n.commit, repo.files(repo.at(n.commit))?)?.filter({ f => !is_test(f.0) })
     let before = files.clone()
-    let cases = "${n.program.replace(".cases", "")}/cases.blood"
+    let cases = if files.find({ f => is_cases(f.0, f.1) }) is .Some(f) { f.0.clone() } else { "" }
     let kept = n.values.map({ v => keep_number(mut files, cases, v.name, v.value) })
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
@@ -291,7 +291,7 @@ const A_CHECK: u64 = 300
 
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
     let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test --timeout $A_CHECK \"$@\"", "sh"].to_vec()
-    for t in tests { words.push(t.replace("/", ".")) }
+    for t in tests { words.push(t.clone()) }
     let got = run_long(slot.user, slot.path, words, 1500)?
     if got.good { return }
     let (failed, slow) = failed_in("${got.text()}\n${got.err}")
