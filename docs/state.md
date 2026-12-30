@@ -27,11 +27,11 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
 | 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
 | 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
-| 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | open |
+| 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | **built** 2026-12-30 for words. A picture and shapes are open |
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
-| 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | open |
-| 2.5 | Keep ideas for later | `node tools/try/later.mjs` | open |
-| 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | open |
+| 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **built** 2026-12-30 |
+| 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **built** 2026-12-30 |
+| 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-30 for the whole game. One part goes back when an old version of it is put in again, which no walk tries yet |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
 | 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | **proven** 2026-12-29 |
@@ -42,7 +42,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
 | 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs`, and `node tools/try/clear.mjs --image` | **proven** 2026-12-30 |
 | 3.8 | Go on when a helper eats the memory, starts programs without end, or fills the disk | `node tools/try/limits.mjs --image` | **proven** 2026-12-30 |
-| 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
+| 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-30, not tried on a phone |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
 | 5.1 | Place, move, turn and take away things in a scene | `node tools/try/arrange.mjs` | open |
@@ -61,9 +61,10 @@ The commands do not exist yet: the first work in a row is its test, which must f
 
 ## Questions for the owner
 
-**The work waits for the first one.** All rows of milestone 3 are proven, and [the plan](../PLAN.md#milestone-1-one-mechanic-on-your-own-computer) lets nobody build more before it is answered.
+**The work waits for the first one.** On 2026-12-30 the owner asked for a small round with a whole game before the verdict: rows 2.2, 2.4, 2.5, 2.6 and 4.1. Nothing more
+is built before it is answered, see [the plan](../PLAN.md#milestone-1-one-mechanic-on-your-own-computer).
 
-1. Is milestone 1 good: does changing one mechanic in the studio feel right, look right, and help? What has to be different?
+1. Is it good: does changing one mechanic, and one round with the whole game, feel right, look right, and help? What has to be different?
 2. How large is the server: processor, memory, disk? Until then the numbers of the goal are for 4 threads and 8 GB.
 3. Shall helpers work on the server with a paid key of a model, or only on a computer of the owner? Until then both are built, and the key is off. (3.2, 3.5)
 4. Row 1.9 needs a login of Claude Code. Who has one runs `node tools/try/claude.mjs`.
@@ -102,4 +103,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - `ps -o rss=` counts memory that programs share more than once, so a seat reaches its limit a little early. A build needs 1.3 GB by that count, and the browser 1.5 GB. (3.8)
 - Blood trusts the certificates of the system and does not read `SSL_CERT_FILE`. Chromium has a list of its own: the policy `CACertificates` adds one. (3.5)
 - GitHub runs five jobs of ours at a time. More jobs than that only wait, so the walks are in six, and the programs of a release are built when the checks are over. (0.5)
+- `props.right` of `Shell` is made anew at each look at it. Whatever a component takes once, such as `wish`, is then gone: keep pieces in a memo. (2.5)
 - Claude Code says that it is done and then waits for more words, until its input is closed. A helper of our own ends by itself, so only `claude.mjs --pretend` sees whether the studio heard it. (1.9)

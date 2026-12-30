@@ -14,7 +14,7 @@ import {
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type Held, type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
 import { load } from '../load'
-import { helperName, helperOf, kindOf, type Project, partAt, pictureAt, span } from '../project'
+import { helperName, helperOf, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
 import { go } from '../route'
 import { Shell } from '../Shell'
 import { type Game, type Knob, Stage, useGame } from '../Stage'
@@ -68,7 +68,8 @@ export const shownOf = (project: Project, part: Part): Shown[] => {
       picture: v.picture,
       version: v,
     }))
-  return [...rest, game]
+  // A new part is not in the game before one of its versions is.
+  return p.drafts.includes(part.id) ? rest : [...rest, game]
 }
 
 export function PartPage(props: { of: Project; part: Part; at: string[] }) {
@@ -150,8 +151,9 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
   const v = () => props.now.version
   const isNew = () => props.now.id !== 'game' && v()?.state === 'new'
   const other = () => props.all.find((s) => s.id !== props.now.id && s.page)
+  const isDraft = () => props.of.now()?.drafts.includes(props.part.id)
   const compare = () => {
-    const to = props.now.id === 'game' ? other() : props.all.at(-1)
+    const to = props.now.id === 'game' || isDraft() ? other() : props.all.at(-1)
     return to && partAt(props.of.id, props.part.id, `${props.now.id}/with/${to.id}`)
   }
   return (
@@ -180,7 +182,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
                     go(partAt(props.of.id, props.part.id, gone.id))
                   },
                 })
-                go(partAt(props.of.id, props.part.id))
+                go(isDraft() && props.all.length < 2 ? `/p/${props.of.id}` : partAt(props.of.id, props.part.id))
               }}
             />
           </Show>
@@ -748,7 +750,10 @@ let lastMinutes = 20
 function Ask(props: { of: Project; part: Part; now: Shown }) {
   const asking = useWork()
   const state = load<State>('/state', 2000, (s) => !!s?.helper && !s.helper.includes('@'))
-  const [words, setWords] = createSignal('')
+  const brought = untrack(() => (wish.now?.part === props.part.id ? wish.now : undefined))
+  wish.now = undefined
+  let idea = brought?.idea
+  const [words, setWords] = createSignal(brought?.words ?? '')
   const [minutes, setMinutes] = createSignal(lastMinutes)
   const none = () => state.now()?.known && !state.now()?.helper
   /** The computer of the chosen helper, when it is not there. */
@@ -760,6 +765,8 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
       minutes: minutes(),
     })
     setWords('')
+    if (idea) await post(`/ideas/${idea}`, { state: 'done' })
+    idea = undefined
     await props.of.again()
     go(partAt(props.of.id, props.part.id, made.id))
   }
@@ -1076,7 +1083,7 @@ function Making(props: { of: Project; part: Part; v: Version }) {
 }
 
 function Ideas(props: { of: Project; part: string }) {
-  const all = createMemo(() => props.of.now()?.ideas.filter((i) => i.part === props.part) ?? [])
+  const all = createMemo(() => props.of.now()?.ideas.filter((i) => i.part === props.part && i.state === 'new') ?? [])
   return (
     <Show when={all().length > 0}>
       <section class="stack">

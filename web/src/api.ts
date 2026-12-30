@@ -82,6 +82,16 @@ export type Whole = {
   ideas: Idea[]
   work: { id: string; kind: string; state: string; about: string }[]
   portraits: { part: string; picture: string }[]
+  /** What the person wrote down about the game, for all who work on it. */
+  idea: string
+  look: string
+  /** The page with the whole game. Empty until somebody wanted to play it. */
+  play: string
+  play_trouble: string
+  /** Which parts are not in the game yet. */
+  drafts: string[]
+  /** The states of the game, the newest first. `at` is in seconds, `version` the one that made it, or empty. */
+  past: { commit: string; words: string; at: number; version: string }[]
 }
 
 export class Refused extends Error {

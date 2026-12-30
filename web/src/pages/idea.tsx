@@ -1,0 +1,152 @@
+import { createSignal, For, Show, untrack } from 'solid-js'
+import { type Idea, post, type Whole } from '../api'
+import { nameOf, type Project, partAt, wish } from '../project'
+import { go } from '../route'
+import { Act, Trouble, tell, useWork } from '../ui'
+import { NewPart } from './new'
+import { Doing, Frame, Wrong } from './project'
+
+/** What the game is, how it looks, and what waits for later. Helpers read the first two before they begin. */
+export function IdeaPage(props: { of: Project }) {
+  const saving = useWork()
+  const adding = useWork()
+  const p = () => props.of.now() as Whole
+  const [idea, setIdea] = createSignal<string>()
+  const [look, setLook] = createSignal<string>()
+  const [words, setWords] = createSignal('')
+  const changed = () => (idea() ?? p().idea) !== p().idea || (look() ?? p().look) !== p().look
+  const going = () => p().work.some((w) => w.kind === 'idea')
+  const save = async () => {
+    await post(`/projects/${props.of.id}/idea`, { idea: idea() ?? p().idea, look: look() ?? p().look })
+    tell('Each helper reads it from now on.')
+  }
+  const waiting = () => p().ideas.filter((i) => i.state === 'new')
+  return (
+    <Frame of={props.of} title="Idea" about="Each helper reads this before it begins">
+      <div class="stack wide idea">
+        <Wrong of={props.of} />
+        <Show when={going()}>
+          <Doing of={props.of} />
+        </Show>
+        <form
+          class="stack wide"
+          onSubmit={(e) => {
+            e.preventDefault()
+            saving.run(save)
+          }}
+        >
+          <label class="stack">
+            <h2>What the game is</h2>
+            <textarea
+              class="input"
+              rows={6}
+              placeholder="Who are you in it, what do you do, and what is the fun of it?"
+              value={idea() ?? p().idea}
+              onInput={(e) => setIdea(e.currentTarget.value)}
+            />
+          </label>
+          <label class="stack">
+            <h2>How it looks and sounds</h2>
+            <textarea
+              class="input"
+              rows={6}
+              placeholder="Colours, light, shapes, sounds. Also what it must never look like"
+              value={look() ?? p().look}
+              onInput={(e) => setLook(e.currentTarget.value)}
+            />
+          </label>
+          <Trouble of={saving} />
+          <div class="row">
+            <Act of={saving} class="btn main" text="Save" now="Saving" disabled={!changed() || going()} />
+          </div>
+        </form>
+        <section class="stack">
+          <h2>For later</h2>
+          <form
+            class="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              adding.run(async () => {
+                await post(`/projects/${props.of.id}/ideas`, { words: words() })
+                setWords('')
+              })
+            }}
+          >
+            <input
+              class="input"
+              aria-label="Something for later"
+              placeholder="Something for later"
+              value={words()}
+              onInput={(e) => setWords(e.currentTarget.value)}
+            />
+            <Act of={adding} text="Add" now="Adding" disabled={words().trim() === ''} />
+          </form>
+          <Trouble of={adding} />
+          <Show
+            when={waiting().length > 0}
+            fallback={
+              <p class="quiet">Nothing waits here. What helpers think of and you do not need now comes here, too.</p>
+            }
+          >
+            <Later of={props.of} all={waiting()} />
+          </Show>
+        </section>
+      </div>
+    </Frame>
+  )
+}
+
+/** Things for later, with what one can do about each. */
+export function Later(props: { of: Project; all: Idea[] }) {
+  const deciding = useWork()
+  const [made, setMade] = createSignal<Idea>()
+  const part = (i: Idea) => (i.part ? nameOf(untrack(props.of.now), i.part) : undefined)
+  return (
+    <>
+      <ul class="lines">
+        <For each={props.all} keyed={(i) => i.id}>
+          {(i) => (
+            <li class="later">
+              <span>
+                {i().words} <span class="quiet small">{part(i())?.name}</span>
+              </span>
+              <span class="row">
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    const about = part(i())
+                    if (!about) return setMade(i())
+                    wish.now = { part: about.id, words: i().words, idea: i().id }
+                    go(partAt(props.of.id, about.id))
+                  }}
+                >
+                  Do it now
+                </button>
+                <Act
+                  of={deciding}
+                  what={i().id}
+                  class="btn plain"
+                  text="Forget it"
+                  now="Forgetting"
+                  do={async () => {
+                    const { id } = i()
+                    await post(`/ideas/${id}`, { state: 'gone' })
+                    tell('It is off the list.', {
+                      text: 'Bring it back',
+                      do: () => post(`/ideas/${id}`, { state: 'new' }),
+                    })
+                  }}
+                />
+              </span>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Trouble of={deciding} />
+      <Show when={made()}>
+        {(i) => <NewPart of={props.of} words={i().words} idea={i().id} close={() => setMade(undefined)} />}
+      </Show>
+    </>
+  )
+}

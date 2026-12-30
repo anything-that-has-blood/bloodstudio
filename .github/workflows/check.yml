@@ -53,12 +53,12 @@ jobs:
         walks:
           # GitHub gives five computers at a time, and each job needs a minute before its first walk. So these are few, each of about five minutes, and the
           # shortest is the last: it waits for the computer that makes the image.
-          - compare entry
-          - fence name
-          - inside mechanic
+          - compare entry idea
+          - fence name history
+          - inside mechanic play
           - ask stop sliders
           - put shell login helper
-          - engine bring room
+          - engine new bring room
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready

@@ -20,7 +20,7 @@ priv fn need_room() needs { Presence } fails { bl.Fail } {
 priv fn clear_old() needs { Shop } fails { bl.Fail } {
     let data = Settings.site().data
     let old = now_ms() - DAY
-    for one in rows<Id>("SELECT id FROM pages WHERE at < ? AND id NOT IN (SELECT page FROM projects UNION SELECT page FROM versions) LIMIT ?", [sql.int(old), sql.int(MOST_AT_ONCE)])? {
+    for one in rows<Id>("SELECT id FROM pages WHERE at < ? AND id NOT IN (SELECT page FROM projects UNION SELECT play FROM projects UNION SELECT page FROM versions) LIMIT ?", [sql.int(old), sql.int(MOST_AT_ONCE)])? {
         let _ = run("DELETE FROM pages WHERE id = ?", [sql.text(one.id)])?
         std.sys.Fs.remove_tree("$data/pages/${one.id}") ?? ()
     }

@@ -1,12 +1,25 @@
-import { Folder, Hammer, LayoutDashboard, RotateCw } from 'bloodicons/nodes'
+import {
+  History as Clock,
+  Folder,
+  Play as Go,
+  Hammer,
+  LayoutDashboard,
+  Lightbulb,
+  Plus,
+  RotateCw,
+} from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
-import { createMemo, For, Match, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { type Part, post, remove, type Whole } from '../api'
 import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, useWork } from '../ui'
+import { History } from './history'
+import { IdeaPage } from './idea'
+import { NewPart } from './new'
 import { PartPage } from './part'
+import { Play } from './play'
 
 export function ProjectPage(props: { id: string }) {
   const project = open(props.id)
@@ -31,6 +44,15 @@ export function ProjectPage(props: { id: string }) {
         <Match when={at()[0] === 'made'}>
           <Made of={project} />
         </Match>
+        <Match when={at()[0] === 'play'}>
+          <Play of={project} />
+        </Match>
+        <Match when={at()[0] === 'idea'}>
+          <IdeaPage of={project} />
+        </Match>
+        <Match when={at()[0] === 'history'}>
+          <History of={project} />
+        </Match>
         <Match when={at().length === 1 && kindOf(at()[0] ?? '')?.kind}>
           {(kind) => <Kind of={project} kind={kind()} />}
         </Match>
@@ -49,10 +71,12 @@ export const menuOf = (project: Project): Place[] => {
   )
   return [
     { text: 'Overview', icon: LayoutDashboard, to: home },
+    { text: 'Idea', icon: Lightbulb, to: `${home}/idea` },
     'line',
     ...kinds.map((k) => ({ text: k.many, icon: k.icon, to: `${home}/${k.kind}`, count: k.count })),
     'line',
     { text: 'Being made', icon: Hammer, to: `${home}/made`, count: busy(p).length },
+    { text: 'History', icon: Clock, to: `${home}/history` },
   ]
 }
 
@@ -83,6 +107,10 @@ export function Bar(props: { of: Project }) {
           </a>
         )}
       </Show>
+      <a class="btn play" href={`/p/${props.of.id}/play`}>
+        <Icon of={Go} />
+        Play
+      </a>
     </>
   )
 }
@@ -135,7 +163,14 @@ export function State(props: { of: '' | 'busy' | 'wants' }) {
   )
 }
 
-function Frame(props: { of: Project; title: string; about?: string; actions?: Piece; right?: Piece; children: Piece }) {
+export function Frame(props: {
+  of: Project
+  title: string
+  about?: string
+  actions?: Piece
+  right?: Piece
+  children: Piece
+}) {
   return (
     <Shell
       title={props.title}
@@ -162,7 +197,9 @@ function Cards(props: { of: Project; parts: Part[] }) {
                 <strong>{p().name}</strong>
                 <State of={wants(props.of.versions(p().id))} />
               </span>
-              <span class="quiet small">{p().about || kindOf(p().kind)?.one}</span>
+              <span class="quiet small">
+                {props.of.now()?.drafts.includes(p().id) ? 'Not in the game yet' : p().about || kindOf(p().kind)?.one}
+              </span>
             </a>
           </li>
         )}
@@ -180,6 +217,9 @@ const HOW: Record<string, string> = {
   ask: 'A helper works',
   warm: 'Getting ready for helpers',
   allow: 'Bringing a change back',
+  idea: 'Writing it down in the game',
+  back: 'Building and checking the game as it was',
+  play: 'Building the whole game',
   engine: 'Trying the game with a newer engine. This takes a few minutes',
 }
 
@@ -231,33 +271,58 @@ export function Wrong(props: { of: Project }) {
 function Overview(props: { of: Project }) {
   const looking = useWork()
   const p = () => props.of.now() as Whole
+  const [making, setMaking] = createSignal(false)
+  const [word, setWord] = createSignal('')
+  const found = createMemo(() => {
+    const low = word().trim().toLowerCase()
+    return p().parts.filter((one) => `${one.name} ${one.about}`.toLowerCase().includes(low))
+  })
   return (
     <Frame
       of={props.of}
       title={p().name}
-      about="Pick a part to work on: you see it alone, and say what should be different"
+      about="Pick a part to work on"
       actions={
-        <Act
-          of={looking}
-          text="Look at the files again"
-          now="Looking"
-          icon={RotateCw}
-          do={() => post(`/projects/${props.of.id}/again`)}
-        />
+        <>
+          <input
+            class="input fit"
+            type="search"
+            aria-label="Find a part"
+            placeholder="Find a part"
+            value={word()}
+            onInput={(e) => setWord(e.currentTarget.value)}
+          />
+          <Act
+            of={looking}
+            text="Look at the files again"
+            now="Looking"
+            icon={RotateCw}
+            only
+            class="btn icon"
+            do={() => post(`/projects/${props.of.id}/again`)}
+          />
+          <button type="button" class="btn main" onClick={() => setMaking(true)}>
+            <Icon of={Plus} />
+            New part
+          </button>
+        </>
       }
     >
       <div class="stack wide">
         <Trouble of={looking} />
         <Wrong of={props.of} />
         <Doing of={props.of} />
-        <For each={KINDS.filter((k) => p().parts.some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
+        <For each={KINDS.filter((k) => found().some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
           {(k) => (
             <section class="stack">
               <h2>{k().many}</h2>
-              <Cards of={props.of} parts={p().parts.filter((one) => one.kind === k().kind)} />
+              <Cards of={props.of} parts={found().filter((one) => one.kind === k().kind)} />
             </section>
           )}
         </For>
+        <Show when={word() && found().length === 0}>
+          <p class="quiet">No part is called “{word()}”.</p>
+        </Show>
         <div class="row quiet small">
           <Icon of={Folder} />
           <span class="mono">{p().folder}</span>
@@ -275,6 +340,9 @@ function Overview(props: { of: Project }) {
           />
         </div>
       </div>
+      <Show when={making()}>
+        <NewPart of={props.of} close={() => setMaking(false)} />
+      </Show>
     </Frame>
   )
 }

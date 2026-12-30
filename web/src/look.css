@@ -457,8 +457,12 @@ textarea.input {
   color: var(--busy);
 }
 
-.btn.busy + .last,
-.top > .busy ~ .last {
+.top > .play {
+  margin-left: auto;
+}
+
+.top > .busy + .play,
+.top > .play ~ .last {
   margin-left: 0;
 }
 
@@ -683,6 +687,27 @@ fieldset {
 
 .lines a.row:hover {
   background: var(--raised);
+}
+
+.idea {
+  max-width: 720px;
+}
+
+.lines > li.later {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.past > li > .small {
+  white-space: nowrap;
+}
+
+.past > li > .now {
+  width: 108px;
+  text-align: center;
 }
 
 /* ── One part ── */

@@ -57,6 +57,9 @@ export function open(id: string) {
 }
 export type Project = ReturnType<typeof open>
 
+/** Words that go along to the page of a part, where the person can still change them. The idea on the list is done when they are asked for. */
+export const wish: { now: { part: string; words: string; idea: string } | undefined } = { now: undefined }
+
 export const pictureAt = (name: string) => `/pictures/${name}`
 export const partAt = (project: string, part: string, version = '') =>
   `/p/${project}/part/${encodeURIComponent(part)}${version ? `/${version}` : ''}`

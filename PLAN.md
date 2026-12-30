@@ -105,6 +105,8 @@ Workspace, server that answers, page with the shell of the design, `tools/check.
 ### Milestone 1: one mechanic, on your own computer
 Bring a game, see its parts, open one mechanic, move its sliders, ask for a change, watch the film strip, compare, put it in or throw it away.
 **This is the heart. The owner judges it before more is built on it:** ask for the verdict, and meanwhile take only rows of milestone 3, which hold whatever the verdict is.
+**On 2026-12-30 the owner decided otherwise:** first a small round with a whole game that they can try (play, idea, new part, history, find a part), not more. The verdict
+is then on that. Until it is there, build nothing else of milestones 2 and later.
 Needs from bloodbit, as pull requests: cases in `tools/bit web`; the sandbox answers messages as JSON and can hide its own panels; a fast build for the page that stays ready.
 
 ### Milestone 2: what makes it a studio

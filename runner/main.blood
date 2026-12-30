@@ -76,7 +76,7 @@ priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mil
 
 priv fn ask_for_work() needs { Tools } {
     let lane_name = std.sys.Env.var("LANE") ?? ""
-    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
+    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"idea\",\"back\",\"play\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
     // Where games of this computer may lie. Only one runner looks.

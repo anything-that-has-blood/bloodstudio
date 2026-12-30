@@ -38,6 +38,15 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
         "warm" => warm(job, read<LookIn>(job.input)?)?
         "engine" => new_engine(job, read<EngineIn>(job.input)?)?
         "parts" => keep_parts(job, read<PartsIn>(job.input)?)?
+        "idea" => {
+            let i = read<IdeaIn>(job.input)?
+            write_down(job, repo_of(job.folder)?, [(IDEA.clone(), "${i.idea}\n"), (LOOK.clone(), "${i.look}\n")], "Say what the game is, and how it looks")?
+        }
+        "back" => go_back(job, read<BackIn>(job.input)?)?
+        "play" => {
+            let p = read<PlayIn>(job.input)?
+            std.json.encode(LookOut { page: page_for(job, repo_of(job.folder)?, p.commit, p.program)? })
+        }
         "drop" => { repo_of(job.folder)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
         _ => fail Trouble { why: "The runner does not know how to do this. Bring it to the version of the studio." }
     }
@@ -316,19 +325,50 @@ test "a check that took too long did not fail" {
 /// Writes down what a person said about the parts, in the project itself.
 priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_of(job.folder)?
-    if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
-    let head = repo.head()?
-    let all = (std.json.decode<Listed>(repo.file(head, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
+    let all = (std.json.decode<Listed>(repo.file(repo.head()?, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
     all.append_cloned(p.parts)
-    let text = "{\"parts\":[\n${std.text.join(all.map({ one => "  ${std.json.encode(one)}" }), ",\n")}\n]}\n"
+    write_down(job, repo, [(LIST.clone(), "{\"parts\":[\n${std.text.join(all.map({ one => "  ${std.json.encode(one)}" }), ",\n")}\n]}\n")], "Say what the parts of the game are")?
+}
+
+/// Puts words of the person into the game as a new state of it. Nothing is built, because nothing of it is code.
+priv fn write_down(job: Job, repo: Repo, files: Vec<(str, str)>, words: str) -> str needs { Tools } fails { Trouble } {
+    let head = repo.head()?
+    if repo.did(job)? { return std.json.encode(find_parts(repo, head)?) }
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
         slot.show(head, engines())?
-        std.sys.write_text("${slot.path}/$LIST", text) catch { _ => fail Trouble { why: "The file $LIST cannot be written." } }
-        repo.commit_game(slot.tree()?, head, "Say what the parts of the game are")?
+        for (file, text) in files {
+            std.sys.Fs.make_dir_all(folder_of("${slot.path}/$file")) ?? ()
+            std.sys.write_text("${slot.path}/$file", text) catch { _ => fail Trouble { why: "The file $file cannot be written." } }
+        }
+        let tree = slot.tree()?
+        if tree == repo.word(["rev-parse", "--verify", repo.at(head)])? { head.clone() } else { repo.commit_game(tree, head, words)? }
     }
     give_back(move slot)
     let commit = match got { .Ok(c) => c, .Err(e) => fail e }
+    if commit != head { repo.advance(job, commit)? }
+    std.json.encode(find_parts(repo, commit)?)
+}
+
+@derive(std.Json) priv struct IdeaIn { idea: str, look: str }
+@derive(std.Json) priv struct PlayIn { commit: str, program: str }
+@derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str> }
+
+/// Makes the game what it was at `commit`, as a new state that follows the present one.
+priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let head = repo.head()?
+    if repo.did(job)? { return std.json.encode(find_parts(repo, head)?) }
+    let tree = repo.word(["rev-parse", "--verify", repo.at(b.commit)])?
+    if tree == repo.word(["rev-parse", "--verify", repo.at(head)])? { fail Trouble { why: "The game is like this already." } }
+    let commit = repo.commit_game(tree, head, b.words)?
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(commit, engines())?
+        run_tests(slot, b.tests)?
+    }
+    give_back(move slot)
+    if got is .Err(e) { fail Trouble { why: "The game stays as it is. ${e.why}" } }
     repo.advance(job, commit)?
     std.json.encode(find_parts(repo, commit)?)
 }

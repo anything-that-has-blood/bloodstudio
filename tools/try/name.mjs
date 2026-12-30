@@ -171,6 +171,13 @@ await walk({
             await page.getByRole('heading', { level: 1 }).waitFor()
             await nowhere(to)
           }
+          await page.getByRole('link', { name: 'Play', exact: true }).click()
+          await page.getByRole('heading', { level: 1, name: 'Play' }).waitFor()
+          await nowhere('Play')
+          await page.goto(studio.at)
+          await page.getByRole('button', { name: 'New part' }).click()
+          await page.getByRole('dialog').getByLabel('Name').waitFor()
+          await nowhere('A new part')
         },
         'a part, and what it is made of': async () => {
           await page.goto(`${studio.at}/part/jump`)

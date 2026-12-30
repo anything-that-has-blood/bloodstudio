@@ -3,7 +3,7 @@ namespace runner
 
 @derive(std.Json) priv struct Tool { kind: str, model: str = "" }
 /// `until` is when the time ends, in milliseconds since 1970. `more` has what the person says about the task beyond the words: the idea and the look of the game.
-@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", seconds: f64 = 1.5 }
+@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false, seconds: f64 = 1.5 }
 @derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
 /// A change that nobody asked for. `patch` brings it back.
 @derive(std.Json) priv struct Held { file: str, what: str, patch: str, owns: Vec<str> }
@@ -44,7 +44,7 @@ priv fn task(a: AskIn) -> str {
 
 THE PART: ${a.part.name} (${a.part.kind})${if a.part.about == "" { "" } else { ". ${a.part.about}" }}
 WHAT THEY SAID: ${a.words}
-${if a.more == "" { "" } else { "\nTHE GAME:\n${a.more}\n" }}
+${if a.fresh { "\nTHIS PART IS NEW. The game does not have it yet, so do two things:\n- Build it into the game itself, in code of its own as far as you can, so that it is there when somebody plays.\n- Add a case with exactly the name \"${last_of(a.part.address, "#")}\" to CASES in cases.blood, with one sentence about it. The case begins where one sees the part at once. Without it the person sees nothing.\nAll else in the game has to work and look as before.\n" } else { "" }}${if a.more == "" { "" } else { "\nTHE GAME:\n${a.more}\n" }}
 YOU MAY CHANGE ONLY THIS:
 $owned
 You may add new functions and files beside them. Everything else is put back after each step, tests too. When you need more, say so in your last words.

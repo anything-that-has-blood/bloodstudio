@@ -1,12 +1,13 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Choose, NewComputer, ForgetComputer }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/welcome", .Welcome)
    .get("/api/state", .State).get("/api/games", .Games).get("/api/projects", .Projects).post("/api/projects", .NewProject)
     .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
+    .post("/api/projects/{p}/play", .Play).post("/api/projects/{p}/idea", .Idea).post("/api/projects/{p}/to", .To).post("/api/projects/{p}/new", .NewPart).post("/api/projects/{p}/ideas", .Later).post("/api/ideas/{i}", .Settle)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
@@ -89,6 +90,12 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
         .Out => { throw_away(version_of(req.param("v") ?? "")?, false)?; bl.Resp.empty(204) }
         .Back => { throw_away(version_of(req.param("v") ?? "")?, true)?; bl.Resp.empty(204) }
         .Held => { decide_held(req.param("h") ?? "", req.json<AllowBody>()?.allow)?; bl.Resp.empty(204) }
+        .Play => { build_to_play(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
+        .Idea => { write_idea(project_of(req.param("p") ?? "")?, req.json<IdeaBody>()?)?; bl.Resp.empty(204) }
+        .To => { go_back(project_of(req.param("p") ?? "")?, req.json<ToBody>()?.commit)?; bl.Resp.empty(204) }
+        .NewPart => new_part(project_of(req.param("p") ?? "")?, req.json<NewPartBody>()?)?
+        .Later => { keep_for_later(project_of(req.param("p") ?? "")?, req.json<LaterBody>()?)?; bl.Resp.empty(204) }
+        .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state)?; bl.Resp.empty(204) }
         .Projects => bl.Resp.json(200, projects()?)
         .Games => {
             let looked = Presence.around() is .Some(_)

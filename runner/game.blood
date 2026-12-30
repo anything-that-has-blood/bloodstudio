@@ -7,7 +7,14 @@ namespace runner
 /// What a person can choose from when they say what a part owns.
 @derive(std.Json) priv struct Code { file: str, names: Vec<str> }
 
-@derive(std.Json) priv struct Found { folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code> }
+@derive(std.Json) priv struct Found { folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code>, idea: str, look: str, past: Vec<Past> }
+/// A state of the game that Git kept. `at` is in seconds since 1970.
+@derive(std.Json) priv struct Past { commit: str, words: str, at: i64 }
+
+/// What the person wrote down for all who work on the game.
+const IDEA: str = "docs/idea.md"
+const LOOK: str = "docs/look.md"
+
 
 /// The file in a project that says what its parts are.
 const LIST: str = "studio.json"
@@ -95,8 +102,20 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
     let listed = std.json.decode<Listed>(repo.file(commit, LIST)? ?? "") ?? Listed { parts: [] }
     for i in 0..parts.len() { if listed.parts.find({ l => l.id == parts[i].id }) is .Some(l) { parts[i] = l.clone() } }
     for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
-    Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }) }
+    Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }), idea: (repo.file(commit, IDEA)? ?? "").trim().clone(), look: (repo.file(commit, LOOK)? ?? "").trim().clone(), past: past_of(repo, commit)? }
 }
+
+/// The newest states of the game. In a repository with more in it, only those that changed the game.
+priv fn past_of(repo: Repo, commit: str) -> Vec<Past> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let out: Vec<Past> = []
+    for line in repo.git(["log", "--first-parent", "-n", "$MOST_PAST", "--format=%H%x09%ct%x09%s", commit.clone(), "--", ":(top)${repo.inner}"])?.text().split("\n") {
+        let words = line.split("\t")
+        if words.len() < 3 { continue }
+        out.push(Past { commit: words[0].clone(), at: std.num.parse_i64(words[1]) ?? 0, words: std.text.join(words[2..].to_vec(), " ") })
+    }
+    out
+}
+const MOST_PAST: u64 = 100
 
 test "only what the game can show is a part" {
     assert is_part("assets/bell.ogg") && is_part("bell.ogg")

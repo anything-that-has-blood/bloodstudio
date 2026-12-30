@@ -1,7 +1,7 @@
 import type { IconNode } from 'bloodicons/nodes'
 import { Settings as Cog } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
-import { createEffect, For, Show } from 'solid-js'
+import { createEffect, createMemo, For, Show } from 'solid-js'
 import type { State } from './api'
 import { NAME } from './brand'
 import { load } from './load'
@@ -23,6 +23,8 @@ export function Shell(props: {
   right?: Piece
   children: Piece
 }) {
+  // Each look at it would make all of it again.
+  const right = createMemo(() => props.right)
   createEffect(
     () => props.title,
     (title) => {
@@ -81,9 +83,9 @@ export function Shell(props: {
         <Room />
         <div class="body">{props.children}</div>
       </main>
-      <Show when={props.right}>
+      <Show when={right()}>
         <aside class="right" aria-label="About it">
-          {props.right}
+          {right()}
         </aside>
       </Show>
     </div>
