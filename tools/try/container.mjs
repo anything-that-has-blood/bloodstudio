@@ -29,7 +29,7 @@ export const startImage = async ({ env = {}, fence = true, words = [], volume = 
   await fill?.(volume)
   const settings = Object.entries({ ORIGIN: home, ...env }).flatMap(([key, value]) => ['--env', `${key}=${value}`])
   const run = () => docker('run', '--detach', '--name', name, '--publish', `127.0.0.1:${at}:8090`, '--volume', `${volume}:/app/data`, ...(warm ? KEPT : []), ...(fence ? ['--cap-add', 'NET_ADMIN'] : []), '--memory', '8g', '--cpus', '4', ...settings, ...TRUST, ...words, IMAGE)
-  const healthy = () => until(async () => (await fetch(`http://127.0.0.1:${at}/health`).catch(() => undefined))?.ok, `the image is not well: ${said().slice(-2000)}`, 60_000)
+  const healthy = () => until(async () => (await fetch(`http://127.0.0.1:${at}/health`).catch(() => undefined))?.ok, () => `the image is not well: ${said().slice(-2000)}`, 60_000)
   const remove = () => spawnSync('docker', ['rm', '--force', name])
   atEnd(() => {
     // To look into it after a walk that failed.

@@ -31,7 +31,7 @@ const caddy = async () => {
   const name = `studio-try-caddy-${port}`
   docker('run', '--detach', '--name', name, '--network', 'host', '--volume', `${made}:/etc/caddy:ro`, CADDY)
   atEnd(() => spawnSync('docker', ['rm', '--force', name]))
-  await until(async () => (await fetch(home).catch(() => undefined))?.status === 502, `Caddy answers: ${docker('logs', name)}`, 30_000)
+  await until(async () => (await fetch(home).catch(() => undefined))?.status === 502, () => `Caddy answers: ${docker('logs', name)}`, 30_000)
 }
 const enter = (at, more = {}) => fetch(`${at}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', ...more }, body: JSON.stringify({ password: 'not this one' }) })
 

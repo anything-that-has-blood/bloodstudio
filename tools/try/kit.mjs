@@ -23,7 +23,7 @@ export const atEnd = (run) => ends.push(run)
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/** Asks again until it is so. */
+/** Asks again until it is so. `what` can be a function, for words that are only known when it did not come. */
 export const until = async (ask, what, ms = 15_000) => {
   const end = Date.now() + ms
   let got
@@ -32,7 +32,7 @@ export const until = async (ask, what, ms = 15_000) => {
     if (got) return got
     await sleep(50)
   }
-  assert.fail(`${what}: ${JSON.stringify(got)}`)
+  assert.fail(`${typeof what === 'function' ? what() : what}: ${JSON.stringify(got)}`)
 }
 
 export const freePort = () =>

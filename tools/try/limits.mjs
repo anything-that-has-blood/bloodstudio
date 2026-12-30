@@ -69,7 +69,7 @@ chmod 755 /app/data/bin/df /app/data/bin`)
     await wish('Fill the disk.')
     await endedWith(/was ended, because the disk of the studio was nearly full/)
     await shoot(page, 'limits-disk')
-    await until(() => room() > free - 150_000, `the room is there again: ${free} and then ${room()}`, 30_000)
+    await until(() => room() > free - 150_000, () => `the room is there again: ${free} and then ${room()}`, 30_000)
   },
   'meanwhile the studio answered, and nothing of it ended': async () => {
     watching = false

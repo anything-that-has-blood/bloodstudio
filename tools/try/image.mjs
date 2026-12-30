@@ -16,7 +16,7 @@ const said = () => {
   return out.stdout + out.stderr
 }
 const begin = () => docker('run', '--detach', '--name', name, '--publish', `127.0.0.1:${port}:8090`, '--volume', `${name}:/app/data`, '--memory', '2g', '--env', `ORIGIN=${home}`, image)
-const healthy = () => until(() => docker('inspect', name, '--format', '{{.State.Health.Status}}') === 'healthy', `not healthy: ${said()}`, 60_000)
+const healthy = () => until(() => docker('inspect', name, '--format', '{{.State.Health.Status}}') === 'healthy', () => `not healthy: ${said()}`, 60_000)
 atEnd(() => {
   spawnSync('docker', ['rm', '--force', name])
   spawnSync('docker', ['volume', 'rm', name])
