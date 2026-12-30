@@ -63,7 +63,8 @@ await walk({
     const before = await newest()
     const row = page.getByRole('region', { name: 'Held back' }).locator('.row', { hasText: NOTES }).first()
     await row.getByRole('button', { name: 'Allow it' }).click()
-    await until(async () => (await studio.whole()).work.length === 0, 'the change comes back', 60_000)
+    let left
+    await until(async () => (left = (await studio.whole()).work).length === 0, 'the change comes back', 60_000).catch((e) => assert.fail(`${e.message}, still at work: ${JSON.stringify(left)}`))
     assert.equal((await newest()).trouble, '')
     assert.equal(made(before.id, NOTES), 'Mine.')
     assert.match(made(before.id, 'game/game.blood'), /LIMIT: f32 = 500\.0/)
