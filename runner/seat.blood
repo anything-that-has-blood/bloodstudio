@@ -42,6 +42,34 @@ priv fn shell_as(user: str, script: str, words: Vec<str>) -> Ran needs { std.sys
 /// Ends all that a user runs, also what hid in a group or a session of its own.
 priv fn end_all(user: str) needs { std.sys.Process, std.sys.Env } { if user != "" { let _ = try shell_as(user, "kill -KILL -1", []) } }
 
+/// With less than this, in kB, everything of a seat ends, so that the studio can still write down what is going on.
+const LEAST_ROOM: i64 = 500_000
+
+/// How much memory all programs of one seat may have together, in bytes: half of what the container has, or the computer. A build and the
+/// browser need up to 1.5 GB, so it is never less than 3 GB.
+priv fn most_memory() -> i64 needs { std.sys.Fs } {
+    let all = i64.MAX
+    for file in ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"] {
+        all = std.num.min(all, std.num.parse_i64((std.sys.Fs.read_text(file) ?? "").trim()) ?? all)
+    }
+    for line in (std.sys.Fs.read_text("/proc/meminfo") ?? "").split("\n") {
+        if !line.starts_with("MemTotal:") { continue }
+        let words = line.split(" ").filter({ w => w != "" })
+        if words.len() > 1 { all = std.num.min(all, (std.num.parse_i64(words[1]) ?? continue) * 1024) }
+    }
+    std.num.max(all / 2, 3_221_225_472)
+}
+
+priv fn over_file(user: str) -> str needs { std.sys.Env } { "${workshop()}/seats/$user.over" }
+
+/// Why the watch in `start` ended what a user ran, as the rest of a sentence, or nothing.
+priv fn took_too_much(user: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if user == "" { return "" }
+    if std.sys.Fs.exists("${over_file(user)}.memory") ?? false { return "needed more than ${most_memory() / 1_073_741_824} GB of memory, so the studio ended it." }
+    if std.sys.Fs.exists("${over_file(user)}.disk") ?? false { return "was ended, because the disk of the studio was nearly full." }
+    ""
+}
+
 /// Ends a program that `start` began.
 priv fn finish(move child: std.sys.IoChild, user: str) needs { std.sys.Process, std.sys.Env } {
     end_all(user)

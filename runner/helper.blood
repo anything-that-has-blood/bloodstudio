@@ -115,8 +115,10 @@ fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails {
     finish(move child, slot.user)
     end_ticket(ticket)
     if got is .Err(e) { fail e }
+    let over = took_too_much(slot.user)
     // What is there now counts, also when the time was over.
-    let _ = m.step(slot)
+    if over.contains("disk") { slot.empty() } else { let _ = m.step(slot) }
+    if over != "" { fail Trouble { why: "The helper $over" } }
 }
 
 /// Runs until the helper is done, its time is over, or the person stops it.
@@ -227,6 +229,7 @@ fn Making.look_for_helper(mut m: Making, slot: Slot, mut picture: Vec<u8>) -> st
         picture = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
         told.push("It builds. The picture is in .studio/look.webp")
     }
+    for file in slot.too_large() { told.push("The file $file has more than 100 MB, so it never gets into a version.") }
     if told.is_empty() { told.push("Nothing has changed since the last look.") }
     std.text.join(told, "\n")
 }

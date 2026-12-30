@@ -35,18 +35,29 @@ priv fn run_plain(cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64
 /// `kill -KILL -- -$me` does nothing in the shell of Debian.
 const WHILE_THE_RUNNER_LIVES: str = r#"runner=$PPID; me=$$; (while kill -0 $runner && kill -0 $me; do sleep 1; done; kill -9 -$me) </dev/null >/dev/null 2>&1 & "#
 /// The same when another user runs it. The runner cannot reach that one with a signal, so somebody who is that user ends it.
-const AS_SOMEBODY: str = r#"runner=$PPID; me=$$; who=$1; how=$2; shift 2; as="setpriv --reuid=$who --regid=$who --clear-groups --inh-caps=-all --ambient-caps=-all"
-(while kill -0 $runner && [ -d /proc/$me ]; do sleep 1; done; [ -d /proc/$runner ] || $as sh -c 'kill -KILL -1') </dev/null >/dev/null 2>&1 &
-umask 007; exec $as sh -c "$how" "$@""#
+///
+/// It also ends what takes too much of the server, and says why in the name of a file. The number of programs has a limit of the kernel, and when
+/// memory gets short all the same, the kernel ends these before the studio.
+const AS_SOMEBODY: str = r#"runner=$PPID; me=$$; who=$1; over=$2; memory=$3; room=$4; how=$5; shift 5; as="setpriv --reuid=$who --regid=$who --clear-groups --inh-caps=-all --ambient-caps=-all"
+rm -f "$over.memory" "$over.disk"
+(while kill -0 $runner && [ -d /proc/$me ]; do
+  sleep 0.5; why=
+  [ "$(ps -o rss= -u "$who" | awk '{ all += $1 } END { printf "%d", all }')" -le "$memory" ] || why=memory
+  [ "$(df -Pk "$DATA_OF_STUDIO" | awk 'END { printf "%d", $(NF - 2) }')" -ge "$room" ] || why=disk
+  [ -z "$why" ] || { : > "$over.$why"; $as sh -c 'kill -KILL -1'; }
+done; [ -d /proc/$runner ] || $as sh -c 'kill -KILL -1') </dev/null >/dev/null 2>&1 &
+echo 800 > /proc/self/oom_score_adj
+unset DATA_OF_STUDIO; umask 007; exec nice -n 5 prlimit --nproc=1000 --core=0 $as sh -c "$how" "$@""#
 
 /// Starts a program that takes long, as `user` when there is one. `how` is what the shell does with the words, such as `exec "$0" "$@"`.
-priv fn start(user: str, cwd: str, how: str, words: Vec<str>, more: Vec<(str, str)>, stdin: std.sys.StdinMode, stderr: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+priv fn start(user: str, cwd: str, how: str, words: Vec<str>, more: Vec<(str, str)>, stdin: std.sys.StdinMode, stderr: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let command = std.sys.command("/bin/sh")
-    command.args = if user == "" { ["-c", "$WHILE_THE_RUNNER_LIVES$how"] } else { ["-c", AS_SOMEBODY.clone(), "sh", user.clone(), how.clone()] }
+    command.args = if user == "" { ["-c", "$WHILE_THE_RUNNER_LIVES$how"] } else { ["-c", AS_SOMEBODY.clone(), "sh", user.clone(), over_file(user), "${most_memory() / 1024}", "$LEAST_ROOM", how.clone()] }
     command.args.append_cloned(words)
     command.cwd = cwd.clone()
     let all = env_of(user)
     all.append_cloned(more)
+    if user != "" { all.push(("DATA_OF_STUDIO", workshop())) }
     command.env = .Some(given_env(all))
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: stdin, stdout: .Capture, stderr: stderr.clone(), own_group: true, reset_sigpipe: true })?
 }
@@ -66,6 +77,8 @@ priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran need
     }
     let end: Option<std.sys.Exit> = if late { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
     finish(move child, user)
+    let over = took_too_much(user)
+    if over != "" { fail Trouble { why: "\"${words[0]}\" $over" } }
     if late { fail Trouble { why: "\"${words[0]}\" took longer than $seconds seconds." } }
     Ran { good: end == .Some(.Code(0)), out: said.view_of().to_vec(), err: "" }
 }
@@ -361,9 +374,16 @@ fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble
 fn Slot.tree(s: Slot) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let words = ["add", "--all", "--", "."].to_vec()
     words.append_cloned(NOT_OURS)
+    for file in s.too_large() { words.push(":(exclude,literal)$file") }
     let added = s.git(words)?
     if !added.good { fail Trouble { why: "The files of this version cannot be read: ${last_line(added.err)}" } }
     s.git(["write-tree"])?.text().trim().clone()
+}
+
+/// Files of more than 100 MB. They would stay in the history of the game for good, and GitHub takes none of them.
+fn Slot.too_large(s: Slot) -> Vec<str> needs { std.sys.Process, std.sys.Env } {
+    let got = run(s.path, ["find", ".", "-path", "./bloodbit", "-prune", "-o", "-type", "f", "-size", "+100M", "-print0"], [], 60) catch { _ => return [] }
+    got.text().split("\0").filter({ f => f != "" }).map({ f => f["./".len()..].clone() })
 }
 
 /// The same while a helper works there.

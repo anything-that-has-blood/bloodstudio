@@ -125,6 +125,7 @@ jobs:
           - backup --image
           - proxy --image
           - clear --image
+          - limits --image
           - runner
           - runner --image
     steps:

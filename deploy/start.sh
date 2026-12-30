@@ -34,4 +34,5 @@ mkdir -p "$HOME" "$XDG_CACHE_HOME"
 chmod 700 "$HOME"
 # `docker run -i .. /app/start.sh restore -` fills an empty volume, before the service starts with it.
 case "${1:-}" in restore | backup | password) exec ./bloodstudio "$@" ;; esac
-exec ./bloodstudio serve "$@"
+# The first process of a container has to collect what others left behind when they ended, or dead programs of helpers pile up.
+exec tini -s -- ./bloodstudio serve "$@"
