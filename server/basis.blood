@@ -25,7 +25,17 @@ pub struct Site {
     pub contact: str = ""
     /// Whether helpers of a server are kept in: `on`, or `off` when the container may not make the rules, and then there are none. Empty: a computer of one's own.
     pub fence: str = ""
+    /// The numbers under which Google and GitHub know this studio. Empty: they are not used.
+    pub google: str = ""
+    pub github: str = ""
+    /// Who may make an account without an invitation: `*`, or addresses and `@example.com` with commas between them. Empty: nobody.
+    pub signup_allow: str = ""
+    /// Others than whoever runs the studio may change games although no fence keeps in what these do.
+    pub trust_people: bool = false
 }
+
+/// Whether others than whoever runs the studio may bring code here. The checks of a game run on the server, and without the fence they reach all that it has.
+priv fn is_safe() -> bool needs { Settings } { let s = Settings.site(); s.local || s.fence == "on" || s.trust_people }
 
 pub service Settings { fn site() -> Site from {} }
 

@@ -123,7 +123,7 @@ await walk({
       studio.headers = owner.headers
       page = await visit()
       await page.context().addCookies(owner.cookies)
-      assert.notEqual((await fetch(`${studio.home}/api/projects`, { headers })).status, 200, 'an old session opens the new server')
+      assert.notEqual((await fetch(`${studio.home}/api/workspaces/home/projects`, { headers })).status, 200, 'an old session opens the new server')
     } else {
       studio = await start({ data: at, env: { ENGINES: engines, WORK: work, HELPER: env.HELPER } })
       page = await visit()
@@ -165,7 +165,7 @@ await walk({
     const fill = (volume) => docker('run', '--rm', '--user', 'root', '--entrypoint', 'sh', '--volume', `${volume}:/to`, '--volume', `${old}:/from:ro`, IMAGE, '-c', 'cp -r /from/. /to/ && chown -R app /to')
     const next = inImage ? await startImage({ fill }) : await start({ data: old })
     if (inImage) next.headers = (await signIn({ near: next.home, said: next.said })).headers
-    assert.deepEqual((await ask(next, 'GET', '/projects')).map((p) => p.name), ['An old boat'])
+    assert.deepEqual((await ask(next, 'GET', '/workspaces/home/projects')).map((p) => p.name), ['An old boat'])
     assert.equal(inImage ? next.inside('ls', '/app/data/backups') : spawnSync('ls', [join(old, 'backups')], { encoding: 'utf8' }).stdout.trim(), 'studio-1.db')
     await next.stop()
     const late = new DatabaseSync(join(old, 'studio.db'))

@@ -14,7 +14,7 @@ import {
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type Held, type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
 import { load } from '../load'
-import { helperName, helperOf, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
+import { askedBy, helperName, helperOf, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
 import { go } from '../route'
 import { Shell } from '../Shell'
 import { type Game, type Knob, Stage, useGame } from '../Stage'
@@ -121,7 +121,7 @@ function Gone(props: { of: Project; part: Part; id: string }) {
         {v() ? `Version ${v()?.number} is thrown away.` : 'This version does not exist.'}{' '}
         <a href={partAt(props.of.id, props.part.id)}>Go to {props.part.name}</a>
       </p>
-      <Show when={v()}>
+      <Show when={v() && props.of.may()}>
         <Act
           of={bringing}
           what="back"
@@ -165,7 +165,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
       list={<PartList of={props.of} kind={props.part.kind} />}
       actions={
         <>
-          <Show when={isNew() || v()?.state === 'broken'}>
+          <Show when={props.of.may() && (isNew() || v()?.state === 'broken')}>
             <Act
               of={deciding}
               what="out"
@@ -193,7 +193,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
               </a>
             )}
           </Show>
-          <Show when={isNew() || v()?.state === 'going in'}>
+          <Show when={props.of.may() && (isNew() || v()?.state === 'going in')}>
             <Act
               of={deciding}
               what="in"
@@ -233,7 +233,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
           compare={compare()}
         />
         <Show when={(v()?.held.length ?? 0) > 0}>
-          <HeldBack v={v() as Version} />
+          <HeldBack v={v() as Version} may={props.of.may()} />
         </Show>
         <Show when={(v()?.steps.length ?? 0) > 0}>
           <section class="stack">
@@ -448,8 +448,8 @@ function Strip(props: { steps: Step[]; begun: number; picked?: number | undefine
 const inside = (h: Held) =>
   ['the file', 'a new file', 'the file was taken away'].includes(h.what) ? '' : `${h.what} in `
 
-/** What a helper changed without being asked. It is out until the person lets it in. */
-function HeldBack(props: { v: Version }) {
+/** What a helper changed without being asked. It is out until somebody with `may` lets it in. */
+function HeldBack(props: { v: Version; may: boolean }) {
   const deciding = useWork()
   const [asked, setAsked] = createSignal(false)
   const open = createMemo(() => props.v.held.filter((h) => h.state === 'held'))
@@ -467,10 +467,10 @@ function HeldBack(props: { v: Version }) {
                 It began to{' '}
                 {h().what === 'a new file' ? 'make' : h().what === 'the file was taken away' ? 'take away' : 'change'}{' '}
                 {inside(h())}
-                <span class="mono">{h().file}</span>. You did not ask for that.
+                <span class="mono">{h().file}</span>. Nobody asked for that.
               </p>
             </div>
-            <div class="row push">
+            <div class="row push" hidden={!props.may}>
               <Act
                 of={deciding}
                 what={`${h().id} in`}
@@ -564,7 +564,9 @@ function Right(props: { of: Project; part: Part; now: Shown; game: Game }) {
           <p class="quiet">{props.now.version?.told}</p>
         </section>
       </Show>
-      <Ask of={props.of} part={props.part} now={props.now} />
+      <Show when={props.of.may()}>
+        <Ask of={props.of} part={props.part} now={props.now} />
+      </Show>
       <MadeOf of={props.of} part={props.part} />
     </>
   )
@@ -664,7 +666,7 @@ function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
           </For>
         </div>
       </Show>
-      <Show when={changed().length > 0}>
+      <Show when={changed().length > 0 && props.of.may()}>
         <div class="stack">
           <Act of={keeping} class="btn" text="Keep as a version" now="Keeping" icon={Check} do={keep} />
           <Trouble of={keeping} />
@@ -855,15 +857,18 @@ function MadeOf(props: { of: Project; part: Part }) {
     <section>
       <div class="row">
         <h2>What it is made of</h2>
-        <button
-          type="button"
-          class="btn plain icon push"
-          aria-label="Correct what it is made of"
-          title="Correct what it is made of"
-          onClick={() => setOpen(true)}
-        >
-          <Icon of={Pencil} />
-        </button>
+        <Show when={props.of.may()}>
+          {' '}
+          <button
+            type="button"
+            class="btn plain icon push"
+            aria-label="Correct what it is made of"
+            title="Correct what it is made of"
+            onClick={() => setOpen(true)}
+          >
+            <Icon of={Pencil} />
+          </button>
+        </Show>
       </div>
       <Owns owns={props.part.owns} />
       <Show when={open()}>
@@ -962,6 +967,8 @@ function Making(props: { of: Project; part: Part; v: Version }) {
   const step = createMemo(
     () => props.v.steps.find((s) => s.id === picked()) ?? props.v.steps.findLast((s) => s.picture),
   )
+  /** A helper on the computer of somebody listens only to them. */
+  const listens = () => props.of.may() && (props.v.mine || !props.v.place)
   const waits = () => props.of.now()?.work.find((w) => w.about === props.v.id)?.state === 'waiting'
   const whole = () => props.v.until - props.v.begun
   const gone = () => (waits() ? 0 : Math.min(Math.max(time() - props.v.begun, 0), whole()))
@@ -978,36 +985,42 @@ function Making(props: { of: Project; part: Part; v: Version }) {
       list={<PartList of={props.of} kind={props.part.kind} />}
       actions={
         <>
-          <button type="button" class="btn" onClick={() => setSaying(true)}>
-            Say something
-          </button>
-          <Act
-            of={working}
-            what="stop"
-            class="btn main"
-            text="Stop and show me"
-            now="Stopping"
-            do={() => post(`/versions/${props.v.id}/stop`)}
-          />
+          <Show when={listens()}>
+            <button type="button" class="btn" onClick={() => setSaying(true)}>
+              Say something
+            </button>
+          </Show>
+          <Show when={props.of.may()}>
+            <Act
+              of={working}
+              what="stop"
+              class="btn main"
+              text="Stop and show me"
+              now="Stopping"
+              do={() => post(`/versions/${props.v.id}/stop`)}
+            />
+          </Show>
         </>
       }
       right={
         <>
           <section>
-            <h2>What you asked</h2>
+            <h2>{askedBy(props.v)}</h2>
             <p class="quiet">{props.v.words}</p>
           </section>
           <section>
             <div class="row">
               <h2>Time</h2>
-              <Act
-                of={working}
-                what="time"
-                class="btn plain push"
-                text="Add 10 minutes"
-                now="Adding"
-                do={() => post(`/versions/${props.v.id}/time`, { minutes: 10 })}
-              />
+              <Show when={listens()}>
+                <Act
+                  of={working}
+                  what="time"
+                  class="btn plain push"
+                  text="Add 10 minutes"
+                  now="Adding"
+                  do={() => post(`/versions/${props.v.id}/time`, { minutes: 10 })}
+                />
+              </Show>
             </div>
             <p>
               {span(gone())} of {Math.round(whole() / 60_000)} minutes
@@ -1068,7 +1081,7 @@ function Making(props: { of: Project; part: Part; v: Version }) {
           </div>
         </section>
         <Show when={props.v.held.length > 0}>
-          <HeldBack v={props.v} />
+          <HeldBack v={props.v} may={listens()} />
         </Show>
         <Show when={props.v.steps.length > 0}>
           <Strip steps={props.v.steps} begun={props.v.begun} picked={step()?.id} pick={setPicked} />

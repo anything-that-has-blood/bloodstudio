@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { atEnd, forgive, freePort, shoot, soundFor, until, visit, walk } from './kit.mjs'
+import { makeFirst } from './owner.mjs'
 
 const image = process.argv[2] ?? 'bloodstudio'
 const name = `studio-try-${process.pid}`
@@ -31,8 +32,8 @@ await walk({
   'the owner gets in with the link of the log': async () => {
     page = await visit()
     await page.goto(await until(() => said().match(/http\S+\/welcome\/\S+/)?.[0], 'no link'))
-    await page.getByLabel('Choose a password').fill('a boat with sails')
-    await page.getByRole('button', { name: 'Keep it and go in' }).click()
+    await makeFirst(page)
+    await page.getByRole('button', { name: 'Make it and go in' }).click()
     await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click()
     await page.getByText('It is there and waits for work').waitFor()

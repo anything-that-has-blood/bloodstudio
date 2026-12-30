@@ -92,6 +92,8 @@ priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran need
 struct Repo { git: str, folder: str, top: str, inner: str }
 
 const NO_PROMPT: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0")]
+/// Git without any login of this computer, for an address that somebody else gave. It goes with `-c credential.helper=`, which forgets the helpers of the whole system.
+const ALONE: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("HOME", "/nowhere"), ("XDG_CONFIG_HOME", "/nowhere"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""), ("SSH_AUTH_SOCK", ""), ("GIT_SSH_COMMAND", "false"), ("GH_TOKEN", ""), ("GITHUB_TOKEN", "")]
 
 priv fn git_in(folder: str, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     let words = ["git", "-C", folder.clone()].to_vec()
@@ -318,7 +320,7 @@ priv fn this_slot(home: str, repo: Repo, n: u64) -> Option<Slot> needs { Tools }
     // Only this copy uses that index, so a lock on it is an old one.
     std.sys.Fs.remove("$home/slot-$n.index.lock") ?? ()
     let s = Slot { path: "$home/slot-$n", index: "$home/slot-$n.index", repo: repo.clone(), lock: move lock, user, seat: move seat }
-    let ready = try { if s.user != "" { make_home(s.user)? }; if !(std.sys.Fs.exists(s.path) ?? false) { share_folder(s.path, s.user)? }; s.rest()? }
+    let ready = try { if s.user != "" { let owner = std.sys.Fs.read_text("$home/workspace") ?? ""; move_in(s.user, owner)?; make_home(s.user)? }; if !(std.sys.Fs.exists(s.path) ?? false) { share_folder(s.path, s.user)? }; s.rest()? }
     if ready is .Err(e) { give_back(move s); fail e }
     .Some(s)
 }
@@ -515,16 +517,22 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
 }
 
 /// A repository that has the engine: the one in the folder of the person, or a new one with only this commit.
+/// The same are in server/studio.blood, for the games themselves.
+const KNOWN_PLACES: Vec<str> = ["https://github.com/", "https://gitlab.com/", "https://codeberg.org/"]
+
 priv fn engine_source(repo: Repo, commit: str, engine: str, new: str) -> str needs { Tools } fails { Trouble } {
     let near = "${repo.folder}/bloodbit"
     if (std.sys.Fs.exists("$near/.git") ?? false) && git_in(near, ["cat-file", "-e", "$engine^{commit}"])?.good { return near }
     // This file is at the top, also when the game is not.
     let modules = repo.git(["cat-file", "blob", "$commit:.gitmodules"])?.text()
     let url = url_in(modules, if repo.inner == "" { "bloodbit" } else { "${repo.inner}/bloodbit" })
+    // The address is in the files of a game. On a server that may be anybody's, so it gets no login and leads to no place in the network there.
+    let is_server = std.sys.Env.var("LOCAL") != .Some("1") && !is_far()
+    if is_server && !KNOWN_PLACES.any({ p => url.starts_with(p) }) { fail Trouble { why: "The engine of this game comes from $url. A studio on a server loads it only from GitHub, GitLab or Codeberg." } }
     if !is_address(url) { fail Trouble { why: "Run \"git submodule update --init\" in ${repo.folder}: the engine is missing there." } }
     std.sys.Fs.remove_tree(new) ?? ()
     let _ = run("", ["git", "init", "--quiet", "--bare", new.clone()], NO_PROMPT, 60)?
-    let got = run("", ["git", "-C", new.clone(), "fetch", "--quiet", "--depth", "1", "--", url.clone(), engine.clone()], NO_PROMPT, 1200)?
+    let got = run("", ["git", "-C", new.clone(), "-c", if is_server { "credential.helper=" } else { "core.hooksPath=/dev/null" }, "fetch", "--quiet", "--depth", "1", "--", url.clone(), engine.clone()], if is_server { ALONE } else { NO_PROMPT }, 1200)?
     if !got.good { fail Trouble { why: "The engine cannot be loaded from $url: ${last_line(got.err)}" } }
     new.clone()
 }
@@ -565,12 +573,14 @@ test "the address of a folder on GitHub" {
 
 /// What a person can do when Git gets nothing from an address. GitHub does not tell a private repository from one that is not there.
 /// On a server nobody has a terminal beside the page, and the login of their own computer does not count there.
-priv fn why_not_loaded(url: str, said: str, local: bool) -> str {
+priv fn why_not_loaded(url: str, said: str, local: bool, alone: bool) -> str {
     if !["could not read Username", "could not read Password", "Authentication failed", "Repository not found", "Permission denied (publickey", "' not found"].to_vec().any({ sign => said.contains(sign) }) {
         return "The game cannot be loaded from $url: ${last_line(said)}"
     }
     let what = "$url does not open without a login. It is private, or the address is wrong."
-    if local {
+    if alone {
+        "$what A private game can only be opened by whoever runs this studio, in one of their workspaces, for now. Or make it public, then try again."
+    } else if local {
         "$what When the game is on this computer already, open its folder instead. Otherwise sign in once in a terminal, with: gh auth login. Say yes when it asks about Git, then try again."
     } else {
         "$what This studio runs on a server, and that server has no login for GitHub yet. A computer that you connected does not lend it its own. The page \"Private games\" in the README says how to give it one. Then try again."
@@ -579,10 +589,11 @@ priv fn why_not_loaded(url: str, said: str, local: bool) -> str {
 
 test "a private address is explained, for the place where the studio runs" {
     let closed = "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
-    assert why_not_loaded("https://github.com/a/b", closed, true).contains("gh auth login")
-    assert !why_not_loaded("https://github.com/a/b", closed, false).contains("gh auth login") && why_not_loaded("https://github.com/a/b", closed, false).contains("on a server")
-    assert !why_not_loaded("https://github.com/a/b", "fatal: Remote branch ski not found in upstream origin", true).contains("private")
-    assert why_not_loaded("https://github.com/a/b", "fatal: unable to access: Could not resolve host: github.com", true).ends_with("Could not resolve host: github.com")
+    assert why_not_loaded("https://github.com/a/b", closed, true, false).contains("gh auth login")
+    assert !why_not_loaded("https://github.com/a/b", closed, false, false).contains("gh auth login") && why_not_loaded("https://github.com/a/b", closed, false, false).contains("on a server")
+    assert why_not_loaded("https://github.com/a/b", closed, false, true).contains("whoever runs this studio")
+    assert !why_not_loaded("https://github.com/a/b", "fatal: Remote branch ski not found in upstream origin", true, false).contains("private")
+    assert why_not_loaded("https://github.com/a/b", "fatal: unable to access: Could not resolve host: github.com", true, false).ends_with("Could not resolve host: github.com")
 }
 
 /// An address that Git may load from. Others could run a program, or read a file of this computer.

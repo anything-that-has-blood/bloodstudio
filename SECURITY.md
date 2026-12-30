@@ -1,6 +1,6 @@
 # Security
 
-A studio on the internet has one owner. All that comes from a game, a helper, a guest or the net is a stranger's. This page names what could go wrong, what stands
+A studio on the internet has one person who runs it, and may have more who work in it. All that comes from a game, a helper, a guest or the net is a stranger's, and what belongs to one workspace is a stranger's in every other. This page names what could go wrong, what stands
 against it, and the test that tries it. `sh tools/finished.sh` reads the table: it runs the tests, and the last column has to begin with "nothing" or "minor".
 
 **You found a hole?** Please report it under [Security](https://github.com/anything-that-has-blood/bloodstudio/security/advisories/new), not as an issue.
@@ -27,8 +27,15 @@ On a computer of your own (`bloodstudio local`) there are no such users: a helpe
 | Somebody guesses the password | A slow hash (Argon2id), and few tries a minute for each visitor, as the proxy names them | `login.mjs`, `proxy.mjs --image` | nothing |
 | Somebody listens on the way | HTTPS from the proxy in front. Cookies go no other way, and a browser that was there once does not try without it again | `proxy.mjs --image` | nothing |
 | Somebody finds a backup | Nobody is signed in with it, the password in it is only a slow hash, and no key of a model is in it. It does have the games | `backup.mjs --image` | minor: it is not encrypted, so keep it where nobody else gets at it |
-| Somebody else sets up the studio first | Only the link in the log chooses the password, and it works once | `login.mjs` | nothing |
-| Another website uses the login of the owner | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
+| Somebody else sets up the studio first | Only the link in the log makes the first account, and it works once. Until then there is no other one | `login.mjs` | nothing |
+| Somebody sees or changes a project of others | Each request looks up that they belong to its workspace, and what they may do there. What belongs to others is as good as not there | `people.mjs` | nothing |
+| An invitation gets into other hands | It is for one address and works once. With GitHub or Google set up, only the owner of the address gets in | `people.mjs` | minor: with passwords, whoever has the link first makes the account, so send it to nobody else. "People" shows who came |
+| Somebody says that an address is theirs | GitHub or Google have to have checked it. When these are set up later, the password and the logins from before end with the first login there | `people.mjs` | nothing |
+| Somebody gets the key with which GitHub or Google know the studio | Only the process that asks them has it. No helper, no build and no game gets it | `people.mjs` | nothing |
+| People in the studio reach folders, the network or the Git login of the server | They open games only from GitHub, GitLab and Codeberg, and Git gets no login for it | `people.mjs` | nothing |
+| The code of people in the studio reads the data of others | Builds and checks run behind the fence, and what they leave behind goes before the next workspace. Without the fence others can only look and play, unless `TRUST_PEOPLE` says otherwise | `people.mjs`, `fence.mjs --image` | minor: an account that somebody made by `SIGNUP_ALLOW` can only be taken out of workspaces, not closed |
+| Somebody uses up the money or the account of others for helpers | The helpers of the server work only in the workspaces of whoever runs it, and a connected computer only for whoever connected it | `people.mjs` | nothing |
+| Another website uses the login of somebody | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
 | The code of a game reads or changes the studio | The game runs in a closed frame with an origin of its own, and reaches only its own files | `mechanic.mjs` | nothing |
 | Names, words and reasons from strangers become code in the page | They are only ever text | `fence.mjs` | nothing |
 | A helper changes more than it was asked for | Its copy is compared after each step, and the rest is put back until the owner allows it | `fence.mjs`, `fence.mjs --image` | nothing |

@@ -1,4 +1,4 @@
-/// Computers of the owner whose helpers work for a studio on a server. Each has a key of its own, which opens only what a helper needs and only for its own jobs.
+/// Computers of people whose helpers work for a studio on a server. One works only for whoever connected it. Each has a key of its own, which opens only what a helper needs and only for its own jobs.
 namespace server
 
 /// A code opens the door once, and for so long.
@@ -28,19 +28,19 @@ const ABOUT_A_JOB: Vec<str> = ["done", "say", "step", "idea", "refused", "want",
 @derive(std.Json) priv struct ToldIn { job: str, of: str }
 @derive(std.Json, sql.Row) priv struct ToldAnswer { state: str, answer: str, trouble: str }
 
-priv fn computers() -> Vec<ComputerRow> needs { sql.Db, bl.Log } fails { bl.Fail } { rows<ComputerRow>("SELECT id, name, helpers FROM computers WHERE key != '' ORDER BY made", [])? }
+priv fn computers(user: str) -> Vec<ComputerRow> needs { sql.Db, bl.Log } fails { bl.Fail } { rows<ComputerRow>("SELECT id, name, helpers FROM computers WHERE key != '' AND user = ? ORDER BY made", [sql.text(user)])? }
 
 priv fn is_near(id: str) -> bool needs { Presence, std.sys.Clock } { now_ms() - Presence.pulse_of(id) < NEAR_MS }
 
 priv fn name_of_computer(id: str) -> str needs { sql.Db, bl.Log } fails { bl.Fail } { if maybe<ComputerRow>("SELECT id, name, helpers FROM computers WHERE id = ?", [sql.text(id)])? is .Some(c) { c.name.clone() } else { "" } }
 
 /// Makes the code that lets one more computer in. The old ones that nobody used end.
-priv fn new_computer() -> bl.Resp needs { Shop } fails { bl.Fail } {
+priv fn new_computer(user: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if Settings.site().local { fail .NotFound }
-    let _ = run("DELETE FROM computers WHERE key = ''", [])?
-    if count("SELECT COUNT(*) FROM computers", [])? >= MOST_COMPUTERS { fail bl.invalid("computer", "There are $MOST_COMPUTERS computers already. Take one away first.") }
+    let _ = run("DELETE FROM computers WHERE key = '' AND (user = ? OR expires < ?)", [sql.text(user), sql.int(now_ms())])?
+    if count("SELECT COUNT(*) FROM computers WHERE user = ?", [sql.text(user)])? >= MOST_COMPUTERS { fail bl.invalid("computer", "There are $MOST_COMPUTERS computers already. Take one away first.") }
     let (id, code) = (new_id(12)?, new_id(16)?)
-    let _ = run("INSERT INTO computers (id, name, key, code, expires, made) VALUES (?, '', '', ?, ?, ?)", [sql.text(id), sql.text(hash_of(code)), sql.int(now_ms() + CODE_MS), sql.int(now_ms())])?
+    let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES (?, ?, '', '', ?, ?, ?)", [sql.text(id), sql.text(user), sql.text(hash_of(code)), sql.int(now_ms() + CODE_MS), sql.int(now_ms())])?
     bl.Resp.json(201, NewComputer { id, code })
 }
 
@@ -54,9 +54,9 @@ priv fn join(b: JoinBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } 
 }
 
 /// Its key opens nothing from here on. What a helper there had made stays.
-priv fn forget_computer(id: str) needs { Shop } fails { bl.Fail } {
-    if count("SELECT COUNT(*) FROM computers WHERE id = ?", [sql.text(id)])? == 0 { fail .NotFound }
-    for j in rows<JobRow>("$JOB state != 'done' AND place = ?", [sql.text(id)])? { finish(j, "", "You took the computer away on which the helper worked.")? }
+priv fn forget_computer(id: str, user: str) needs { Shop } fails { bl.Fail } {
+    if count("SELECT COUNT(*) FROM computers WHERE id = ? AND user = ?", [sql.text(id), sql.text(user)])? == 0 { fail .NotFound }
+    for j in rows<JobRow>("$JOB state != 'done' AND place = ?", [sql.text(id)])? { finish(j, "", "The computer on which the helper worked was taken away.")? }
     let _ = run("DELETE FROM computers WHERE id = ?", [sql.text(id)])?
 }
 
@@ -69,7 +69,7 @@ priv fn end_lost() needs { Shop, Presence } fails { bl.Fail } {
 }
 @derive(sql.Row) priv struct Place { place: str }
 
-/// Who asks: "" is the runner of this computer, and anything else a computer of the owner.
+/// Who asks: "" is the runner of this computer, and anything else a computer of somebody.
 priv fn who_asks(req: bl.Req) -> str needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
     let key = req.header("x-runner-key") ?? ""
     if std.crypto.ct_eq(key, Settings.site().runner_key) { return "" }

@@ -54,6 +54,11 @@ body {
   margin: 0;
 }
 
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: what is hidden stays so, whatever else it is */
+  display: none !important;
+}
+
 :is(h1, h2, h3, p, ul, ol, figure, dl, dd) {
   margin: 0;
   padding: 0;
@@ -1226,7 +1231,6 @@ dialog.sheet h2 {
 .sign form {
   display: grid;
   gap: 12px;
-  width: min(320px, 100%);
 }
 
 .sign h1 {
@@ -1243,4 +1247,50 @@ dialog.sheet h2 {
   display: grid;
   gap: 6px;
   font-weight: 500;
+}
+
+.sign .card {
+  display: grid;
+  gap: 12px;
+  width: min(320px, 100%);
+}
+
+.sign .card > h2 {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.sign .btn {
+  justify-content: center;
+}
+
+.settings.people {
+  max-width: 640px;
+}
+
+.people .row {
+  width: 100%;
+}
+
+.people .row .input:not(.fit) {
+  flex: 1;
+  min-width: 0;
+}
+
+.people .stack {
+  gap: 0;
+  min-width: 0;
+}
+
+.settings.people .facts {
+  grid-template-columns: max-content 1fr;
+}
+
+.settings.people .facts dd {
+  text-align: left;
+}
+
+.people .note.stack {
+  gap: 8px;
+  width: 100%;
 }

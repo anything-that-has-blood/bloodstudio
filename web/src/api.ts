@@ -1,10 +1,31 @@
+export type Role = 'viewer' | 'editor' | 'admin' | 'owner'
+export type Workspace = { id: string; name: string; role: Role }
 export type Me = {
   inside: boolean
+  /** Nobody has made the first account yet. */
+  fresh: boolean
+  /** Whether these say who somebody is. Without any there are passwords. */
+  google: boolean
+  github: boolean
+  /** Whether anybody may make an account. */
+  open: boolean
+  user: { id: string; name: string; email: string } | null
+  /** Whether this is who runs the studio, and whether they may have workspaces of their own. */
+  runs: boolean
+  begins: boolean
+  /** Whether others may change games on this server. */
+  safe: boolean
+  workspaces: Workspace[]
   csrf: string
   local: boolean
   version: string
   contact: string
   papers: ('privacy' | 'imprint')[]
+}
+/** Who is in a workspace, and who was invited. */
+export type People = Workspace & {
+  people: { id: string; email: string; name: string; role: Role }[]
+  invites: { id: string; email: string; role: Role; expires: number }[]
 }
 export type Project = {
   id: string
@@ -29,7 +50,7 @@ export type State = {
   helper: string
   model: string
   fence: '' | 'on' | 'off'
-  /** Those of the owner whose helpers work for this studio. A helper there is called `claude@ID`. */
+  /** Those of this person whose helpers work for this studio. A helper there is called `claude@ID`. */
   computers: { id: string; name: string; near: boolean }[]
   /** How many bytes of its disk are free, or -1. `tight`: so few that somebody should do something. */
   room: number
@@ -49,7 +70,10 @@ export type Version = {
   words: string
   told: string
   helper: string
-  /** The computer of the owner on which the helper works. Empty: the one with the studio. */
+  /** Who asked for it, and whether that is you. */
+  by: string
+  mine: boolean
+  /** The computer of somebody on which the helper works. Empty: the one with the studio. */
   place: string
   page: string
   address: string
@@ -65,10 +89,13 @@ export type Version = {
   steps: Step[]
   held: Held[]
 }
-export type Idea = { id: string; part: string; words: string; state: string; at: number }
+export type Idea = { id: string; part: string; words: string; state: string; at: number; by: string }
 /** All of a project. `now` is the time of the server. */
 export type Whole = {
   id: string
+  workspace: string
+  /** What you may do in it. */
+  role: Role
   name: string
   folder: string
   page: string

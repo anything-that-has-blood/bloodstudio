@@ -18,7 +18,7 @@ pub layer App: bl.Web needs { Shop, Presence, bl.Sessions } {
 priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     if req.path.starts_with("/api/") { return api(req)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
-    if req.path.starts_with("/pictures/") { need_owner(req)?; return picture(req)? }
+    if req.path.starts_with("/pictures/") { let _ = who(req)?; return picture(req)? }
     site(req)?
 }
 
@@ -43,8 +43,8 @@ priv fn listen(site: Site, address: [u8; 4], port: u16) needs { std.sys.Host, st
         // Its runners ended too.
         for j in sql.query_as<JobRow>("$JOB state = 'running' AND place = ''", [])? { lose(j, MOST_STARTS) ?? () }
         // Other computers did not end, and get time to say so.
-        for c in computers() ?? [] { Presence.pulse(c.id, now_ms()) }
-        if !site.local && (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("Nobody has chosen a password yet. This link does it. It works once, for a day:\n  $link") }
+        for c in rows<Id>("SELECT id FROM computers WHERE key != ''", []) ?? [] { Presence.pulse(c.id, now_ms()) }
+        if !site.local && (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("This studio has no first account yet. This link makes it, for whoever runs the studio. It works once, for a day:\n  $link") }
         provide { App } { bl.server.serve_later_on(address, port, limits)? }
     }
 }

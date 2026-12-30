@@ -31,10 +31,10 @@ The graphics card takes the small pictures of the parts when Chrome can use it, 
 
 ```sh
 docker run -d --name studio --restart unless-stopped --cap-add NET_ADMIN -p 127.0.0.1:8090:8090 -v studio:/app/data -e ORIGIN=https://studio.example.com -e PROXY=forwarded ghcr.io/anything-that-has-blood/bloodstudio
-docker logs studio      # has a link that chooses the password of the owner, once
+docker logs studio      # has a link that makes the first account, which is yours
 ```
 
-`--cap-add NET_ADMIN` lets the container write rules for its own network, so that helpers reach nothing but their model and GitHub. Without it there are no helpers. [SECURITY.md](SECURITY.md) says what else keeps them in.
+`--cap-add NET_ADMIN` lets the container write rules for its own network, so that helpers reach nothing but their model and GitHub. Without it there are no helpers, and people whom you invite can only look and play. [SECURITY.md](SECURITY.md) says what else keeps them in.
 
 | Setting | What it does |
 | --- | --- |
@@ -43,6 +43,10 @@ docker logs studio      # has a link that chooses the password of the owner, onc
 | `NAME`, `CONTACT`, `BRAND` | Another name, whom people ask, and a folder with another logo and colours |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The model of the helpers. No helper ever sees the key |
 | `HELPER_HOSTS` | More addresses that helpers may reach, with commas between them |
+| `GITHUB_ID`, `GITHUB_SECRET` | People log in with GitHub instead of a password. See below |
+| `GOOGLE_ID`, `GOOGLE_SECRET` | The same with Google |
+| `SIGNUP_ALLOW` | Who may make an account without an invitation: addresses, `@example.com` when people log in with GitHub or Google, or `*` for everybody. Without it nobody |
+| `TRUST_PEOPLE` | `1` lets others change games although the container has no `NET_ADMIN`. What they bring then reaches all data of the studio |
 
 Put the program of the helper, such as `claude`, into `bin` in the data folder.
 
@@ -56,11 +60,27 @@ studio.example.com {
 }
 ```
 
-Start the studio with `-e ORIGIN=https://studio.example.com -e PROXY=forwarded`. `PROXY=forwarded` counts tries of the password for each visitor, from what the proxy says about them, and `PROXY=cloudflare` does it behind Cloudflare. Use neither without a proxy: a visitor could then say anything. Keep the port on `127.0.0.1`, so that nobody goes around the proxy.
+Start the studio with `-e ORIGIN=https://studio.example.com -e PROXY=forwarded`. `PROXY=forwarded` counts tries to log in for each visitor, from what the proxy says about them, and `PROXY=cloudflare` does it behind Cloudflare. Use neither without a proxy: a visitor could then say anything. Keep the port on `127.0.0.1`, so that nobody goes around the proxy.
+
+### Who may come in
+
+The link in the log makes the first account. It belongs to whoever runs the studio, and has all projects that were there before. Everybody else needs an invitation: "People" makes a
+link for one address, and you send it, since the studio sends no mail.
+
+Projects belong to a workspace, and everybody in it has the same ones. A viewer looks, plays and writes down ideas, an editor also opens and changes games, and an admin also invites
+people. You can have several workspaces, and nobody sees those they are not in. Whoever is on the list `SIGNUP_ALLOW` gets a workspace of their own, too.
+
+The folders and the Git login of the server work only for the first account, and its helpers only in the workspaces of that account. A connected computer works only for whoever connected it.
+
+Without more settings each account has a password. `docker exec --user app studio ./bloodstudio login NAME@EXAMPLE.COM` gives a link that lets somebody in again who forgot it.
+
+To log in with GitHub, [make an OAuth app there](https://github.com/settings/applications/new) with the callback address `https://studio.example.com/with/github`, and start the studio with
+its two values as `GITHUB_ID` and `GITHUB_SECRET`. For Google it is an OAuth client for a web application, with `/with/google`. From then on no password counts, and an account belongs to
+whoever has its address there.
 
 ### Private games
 
-The studio opens an address on GitHub with the login that Git has where the studio runs. On your own computer that is yours: `gh auth login` is enough. A server has none, so give it one that can only read the games you want to work on:
+The studio opens an address on GitHub with the login that Git has where the studio runs, and only for whoever runs it. On your own computer that is yours: `gh auth login` is enough. A server has none, so give it one that can only read the games you want to work on:
 
 1. On GitHub, make a [fine-grained token](https://github.com/settings/personal-access-tokens/new): choose "Only select repositories" and, under "Contents", "Read-only".
 2. On the server, let Git keep a login, then open the repository once. It asks for a name, which is yours on GitHub, and a password, which is the token:
@@ -95,7 +115,7 @@ docker exec --user app studio ./bloodstudio backup - > studio.tar.gz    # also w
 docker run -i --rm -v new-studio:/app/data ghcr.io/anything-that-has-blood/bloodstudio /app/start.sh restore - < studio.tar.gz
 ```
 
-A backup has all projects, versions and pictures, and each game with its whole history. Changes in the folder of a game that are not in its history yet are not in it, and the command says so. Nobody is signed in with it, but the password of that time opens the restored studio, so keep it safe. It only goes into a place where no studio is yet. On your own computer: `bloodstudio backup FILE.tar.gz` and `bloodstudio restore FILE.tar.gz --data FOLDER`.
+A backup has all projects, versions and pictures, and each game with its whole history. Changes in the folder of a game that are not in its history yet are not in it, and the command says so. Nobody is signed in with it, but the accounts of that time open the restored studio, so keep it safe. It only goes into a place where no studio is yet. On your own computer: `bloodstudio backup FILE.tar.gz` and `bloodstudio restore FILE.tar.gz --data FOLDER`.
 
 To update, make a backup, pull the newer image, remove the container and start a new one with the same volume. When the database needs other tables, the studio first copies it to `backups` in the data folder. An older image does not touch data of a newer one: it says so and stops.
 

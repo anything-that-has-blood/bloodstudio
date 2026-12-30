@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { type Me, post, remove, type State } from '../api'
+import { type Me, patch, post, remove, type State } from '../api'
 import { NAME, PROGRAM, SOURCE } from '../brand'
 import { load } from '../load'
+import { lookAgain } from '../me'
 import { helperOf } from '../project'
 import { Shell } from '../Shell'
 import { Act, copyText, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
-import { HOME } from './home'
+import { Here, HOME } from './home'
 
 /** After so many milliseconds without a question, the runner is not there. */
 const SILENT = 5000
@@ -16,15 +17,17 @@ const LOOKS: [Look, string][] = [
 ]
 
 export function Settings(props: { me: Me }) {
-  const leaving = useWork()
   const state = load<State>('/state', 2000)
   const works = () => {
     const now = state.now()
     return !state.lost() && now !== undefined && now.runner >= 0 && now.runner < SILENT
   }
   return (
-    <Shell title="Settings" menu={HOME}>
+    <Shell title="Settings" menu={HOME()} bar={<Here />}>
       <div class="settings">
+        <Show when={!props.me.local}>
+          <Account me={props.me} />
+        </Show>
         <section>
           <h2>How it looks</h2>
           <div class="pick">
@@ -47,7 +50,7 @@ export function Settings(props: { me: Me }) {
             </Show>
           </p>
         </section>
-        <Helper />
+        <Helper runs={props.me.runs} />
         <Show when={!props.me.local}>
           <Computers />
         </Show>
@@ -57,7 +60,7 @@ export function Settings(props: { me: Me }) {
             <dt>Version</dt>
             <dd>{props.me.version}</dd>
             <dt>Who can use it</dt>
-            <dd>{props.me.local ? 'You, on this computer' : 'You, with your password'}</dd>
+            <dd>{props.me.local ? 'You, on this computer' : 'Whoever has an account or an invitation'}</dd>
             <dt>Program</dt>
             <dd>
               <a href={SOURCE}>The source of {NAME}</a>
@@ -82,29 +85,60 @@ export function Settings(props: { me: Me }) {
             </For>
           </dl>
         </section>
-        <Show when={!props.me.local}>
-          <section>
-            <Act
-              of={leaving}
-              text="Log out"
-              now="Logging out"
-              do={async () => {
-                await post('/logout')
-                location.assign('/')
-              }}
-            />
-            <Trouble of={leaving} />
-          </section>
-        </Show>
       </div>
     </Shell>
+  )
+}
+
+/** Who you are here. */
+function Account(props: { me: Me }) {
+  const working = useWork()
+  const [name, setName] = createSignal<string>()
+  const now = () => props.me.user?.name ?? ''
+  return (
+    <section>
+      <h2>You</h2>
+      <p class="quiet">{props.me.user?.email}</p>
+      <form
+        class="row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          working.run(async () => {
+            await patch('/me', { name: name() ?? now() })
+            await lookAgain()
+            setName(undefined)
+            tell('Others see this name from now on.')
+          })
+        }}
+      >
+        <input
+          class="input fit"
+          aria-label="Your name"
+          maxlength={80}
+          value={name() ?? now()}
+          onInput={(e) => setName(e.currentTarget.value)}
+        />
+        <Act of={working} text="Save" now="Saving" disabled={(name() ?? now()) === now()} />
+        <Act
+          of={working}
+          what="out"
+          text="Log out"
+          now="Logging out"
+          do={async () => {
+            await post('/logout')
+            location.assign('/')
+          }}
+        />
+      </form>
+      <Trouble of={working} />
+    </section>
   )
 }
 
 /** The command that connects this studio with the helpers of another computer. */
 const connect = (code = '') => `${PROGRAM} connect ${location.origin}${code && ` ${code}`}`
 
-/** Helpers can also work on the computer of the owner, with the account that is signed in there. */
+/** Helpers can also work on one's own computer, with the account that is signed in there. */
 function Computers() {
   const working = useWork()
   const state = load<State>('/state', 2000)
@@ -122,7 +156,8 @@ function Computers() {
       <h2>Your own computers</h2>
       <p class="quiet">
         A helper can work on a computer of yours, with the account that is signed in there. It gets the files of the
-        game from here, and what it makes comes back. The computer has to be on while it works.
+        game from here, and what it makes comes back. The computer has to be on while it works. It works only for you,
+        not for others here.
       </p>
       <Show when={all().length > 0}>
         <ul class="lines">
@@ -198,7 +233,7 @@ const GET: [string, string][] = [
 ]
 
 /** Who changes the parts when somebody asks. */
-function Helper() {
+function Helper(props: { runs: boolean }) {
   const saving = useWork()
   const state = load<State>('/state', 2000)
   const [model, setModel] = createSignal<string>()
@@ -224,7 +259,9 @@ function Helper() {
             when={now().helpers.length > 0}
             fallback={
               now().fence ? (
-                <NoneHere fence={now().fence} />
+                <Show when={props.runs} fallback={<p>You have none yet. Connect a computer of yours below.</p>}>
+                  <NoneHere fence={now().fence} />
+                </Show>
               ) : (
                 <p>
                   There is none yet. Install{' '}

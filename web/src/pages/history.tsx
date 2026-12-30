@@ -13,7 +13,7 @@ export function History(props: { of: Project }) {
   createEffect(
     () => !!p().program && p().past.length === 0 && p().work.length === 0 && !p().trouble,
     (wanted) => {
-      if (wanted) going.run(() => post(`/projects/${props.of.id}/again`), 'again')
+      if (wanted && props.of.may()) going.run(() => post(`/projects/${props.of.id}/again`), 'again')
     },
   )
   return (
@@ -40,18 +40,20 @@ export function History(props: { of: Project }) {
                   </span>
                   <span class="quiet small push">{ago(one().at * 1000)}</span>
                   <Show when={i() > 0} fallback={<strong class="now">Now</strong>}>
-                    <Act
-                      of={going}
-                      what={one().commit}
-                      text="Go back to this"
-                      now="Beginning"
-                      disabled={under()}
-                      sure={`Make the game what it was with “${one().words}”? The game's own checks run first. What came after stays in this list, so you can go forward again.`}
-                      do={async () => {
-                        await post(`/projects/${props.of.id}/to`, { commit: one().commit })
-                        tell('The game is built and checked as it was then. That takes a moment.')
-                      }}
-                    />
+                    <Show when={props.of.may()}>
+                      <Act
+                        of={going}
+                        what={one().commit}
+                        text="Go back to this"
+                        now="Beginning"
+                        disabled={under()}
+                        sure={`Make the game what it was with “${one().words}”? The game's own checks run first. What came after stays in this list, so you can go forward again.`}
+                        do={async () => {
+                          await post(`/projects/${props.of.id}/to`, { commit: one().commit })
+                          tell('The game is built and checked as it was then. That takes a moment.')
+                        }}
+                      />
+                    </Show>
                   </Show>
                 </li>
               )

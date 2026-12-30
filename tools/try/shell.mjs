@@ -53,7 +53,7 @@ await walk({
     await shoot(phone, 'shell-phone')
   },
   'other websites get nothing': async () => {
-    const evil = await fetch(`${studio.home}/api/projects`, { method: 'POST', headers: { origin: 'https://evil.test', 'content-type': 'application/json' }, body: '{}' })
+    const evil = await fetch(`${studio.home}/api/workspaces/home/projects`, { method: 'POST', headers: { origin: 'https://evil.test', 'content-type': 'application/json' }, body: '{}' })
     assert.equal(evil.status, 403)
     assert.equal((await fetch(`${studio.home}/internal/claim`, { method: 'POST', body: '{"kinds":[]}' })).status, 404)
     assert.equal((await fetch(`${studio.home}/../../etc/passwd`)).headers.get('content-type')?.split(';')[0], 'text/html')

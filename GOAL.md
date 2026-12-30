@@ -59,7 +59,7 @@ All eleven hold at the same time, on the same commit. `sh tools/finished.sh` che
 
 ## Not part of 1.0
 
-The start on the owner's server, under its own name: the owner does that apart from this work. Also not: several people in one project at once, payments, uploads to Steam, itch.io or YouTube, a modelling or painting tool, game engines other than bloodbit, and
+The start on the owner's server, under its own name: the owner does that apart from this work. Also not: payments, uploads to Steam, itch.io or YouTube, a modelling or painting tool, game engines other than bloodbit, and
 generated voices of real people.
 
 ## Only the owner decides

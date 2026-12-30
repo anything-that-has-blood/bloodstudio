@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atEnd, folder, forgive, freePort, program, shoot, sleep, soundFor, start, until, visit, walk } from './kit.mjs'
+import { EMAIL, makeFirst } from './owner.mjs'
 import { bring } from './part.mjs'
 
 const NAME = 'Paint & "Box"'
@@ -82,7 +83,7 @@ await walk({
     listen(page)
     await page.goto(studio.home)
     await page.getByRole('heading', { name: NAME }).waitFor()
-    await page.getByLabel('Password').waitFor()
+    await page.getByText('Nobody has an account yet').waitFor()
     assert.equal(await page.title(), NAME)
     await nowhere('Login')
   },
@@ -108,14 +109,14 @@ await walk({
     assert.equal(await (await fetch(`${studio.home}/icon.svg`)).text(), LOGO)
     assert(await page.locator('h1 img').evaluate((el) => el.complete && el.naturalWidth > 0))
   },
-  'the owner chooses a password, in the other colours': async () => {
+  'whoever runs it makes the first account, in the other colours': async () => {
     await page.goto(await until(() => studio.said().match(/http\S+\/welcome\/\S+/)?.[0], 'there is no link in the log'))
-    await page.getByLabel('Choose a password').fill('a boat with sails')
+    await makeFirst(page)
     assert.equal(await colourOf('.btn.main'), COLOURS.dark)
-    await soundFor(page, 'Choose a password')
+    await soundFor(page, 'The first account')
     await shoot(page, 'name-login')
-    await nowhere('Choose a password')
-    await page.getByRole('button', { name: 'Keep it and go in' }).click()
+    await nowhere('The first account')
+    await page.getByRole('button', { name: 'Make it and go in' }).click()
     await page.getByRole('heading', { name: image ? 'Open a game' : 'Projects', level: 1 }).waitFor()
     assert.equal(await page.title(), `${image ? 'Open a game' : 'Projects'} – ${NAME}`)
     await nowhere('The first screen')
@@ -144,6 +145,12 @@ await walk({
       await paper.getByRole('heading', { name: title }).waitFor()
       await paper.close()
     }
+  },
+  'who else is here': async () => {
+    await page.goto(`${studio.home}/people`)
+    await page.getByRole('heading', { name: 'Invite somebody' }).waitFor()
+    await soundFor(page, 'People in light')
+    await nowhere('People')
   },
   'an address that does not exist has it neither': async () => {
     await page.goto(`${studio.home}/nothing/here`)
@@ -206,8 +213,8 @@ await walk({
       }),
   'the log and the new link do not have it': async () => {
     const link = image
-      ? execFileSync('docker', ['exec', '--user', 'app', box, './bloodstudio', 'password'], { encoding: 'utf8' })
-      : execFileSync(program, ['password', '--data', studio.data], { env: { ...process.env, ORIGIN: studio.home }, encoding: 'utf8' })
+      ? execFileSync('docker', ['exec', '--user', 'app', box, './bloodstudio', 'login', EMAIL], { encoding: 'utf8' })
+      : execFileSync(program, ['login', EMAIL, '--data', studio.data], { env: { ...process.env, ORIGIN: studio.home }, encoding: 'utf8' })
     assert.match(link, /\/welcome\//)
     assert.doesNotMatch(studio.said() + link, OURS)
     forgive('ERR_ABORTED')

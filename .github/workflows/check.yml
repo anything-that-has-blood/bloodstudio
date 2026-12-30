@@ -57,7 +57,7 @@ jobs:
           - fence name history
           - inside mechanic play
           - ask stop sliders
-          - put shell login helper
+          - put shell login helper people
           - engine new bring room
     steps:
       - uses: actions/checkout@v7.0.1

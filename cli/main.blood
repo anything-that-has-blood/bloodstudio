@@ -10,9 +10,9 @@ const HELP: str = r#"Make games and videos together with AI helpers, and see wha
         Runs the studio for you alone on this computer, without a login.
         --host lets in what `tailscale serve` forwards for that name.
   bloodstudio serve [--address 127.0.0.1] [--port 8090] [--data FOLDER]
-        Runs it for you on a server, with a password. Put a proxy with HTTPS in front of it.
-  bloodstudio password [--data FOLDER]
-        Gives a link to choose the password again, when you forgot it.
+        Runs it on a server, for you and the people you invite. Put a proxy with HTTPS in front of it.
+  bloodstudio login [EMAIL] [--data FOLDER]
+        Gives a link that lets you in again, or whoever has this address. It works once, for a day.
   bloodstudio backup FILE.tar.gz [--data FOLDER]
         Writes all projects with their games into one file, also while the studio works. FILE can be - for the output.
   bloodstudio restore FILE.tar.gz [--data FOLDER]
@@ -22,6 +22,7 @@ const HELP: str = r#"Make games and videos together with AI helpers, and see wha
   bloodstudio version
 
 Settings come from the environment: NAME, CONTACT, BRAND, ORIGIN, PROXY, DATA, ADDRESS, PORT.
+To log in on a server with GitHub or Google: GITHUB_ID, GITHUB_SECRET, GOOGLE_ID, GOOGLE_SECRET. SIGNUP_ALLOW says who needs no invitation.
 For helpers on a server: ANTHROPIC_API_KEY, OPENAI_API_KEY, HELPER_HOSTS."#
 
 pub fn main() -> u8 {
@@ -41,10 +42,12 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fa
     match args.get_cloned(0) ?? "help" {
         "local" => run_studio(flags_of(rest, ["port", "data", "host"])?, true)?
         "serve" => run_studio(flags_of(rest, ["port", "data", "address"])?, false)?
-        "password" => {
-            let data = data_folder(flags_of(rest, ["data"])?)
+        "login" => {
+            let email = rest.get_cloned(0) ?? ""
+            let has_email = email != "" && !email.starts_with("--")
+            let data = data_folder(flags_of(if has_email { after_first(rest) } else { rest }, ["data"])?)
             if !is_there("$data/studio.db") { fail Trouble { why: "There is no studio in $data. Name its folder with --data." } }
-            say(server.new_password_link(data, env("ORIGIN", "http://localhost:${env("PORT", PORT)}")) ?? fail Trouble { why: "The database in $data did not answer. Try again." })
+            say(server.link_for(data, env("ORIGIN", "http://localhost:${env("PORT", PORT)}"), if has_email { email } else { "" }) ?? fail Trouble { why: if has_email { "Nobody has an account with the address $email." } else { "The database in $data did not answer. Try again." } })
         }
         "backup" => backup(rest.get_cloned(0) ?? "", data_folder(flags_of(after_first(rest), ["data"])?))?
         "restore" => {
@@ -151,9 +154,17 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     let keys: Vec<(str, str)> = [("ANTHROPIC_API_KEY", "claude"), ("OPENAI_API_KEY", "codex")]
     let paid = keys.filter({ k => std.sys.Env.var_non_empty(k.0).is_some() }).map({ k => k.1.clone() })
     let gate = env.clone()
+    for name in ["GITHUB_SECRET", "GOOGLE_SECRET"] { gate.push((name.clone(), "")) }
     gate.push(("WORK", work.clone()))
     env.push(("MODELS", std.text.join(paid, " ")))
     for k in keys { env.push((k.0.clone(), "")) }
+    // Only the process at the door gets what GitHub and Google know this studio by.
+    let doors = env.clone()
+    for (id, secret) in [("GITHUB_ID", "GITHUB_SECRET"), ("GOOGLE_ID", "GOOGLE_SECRET")] {
+        if std.sys.Env.var_non_empty(id).is_some() != std.sys.Env.var_non_empty(secret).is_some() { fail Trouble { why: "$id and $secret belong together: set both or none." } }
+        env.push((secret.clone(), ""))
+    }
+    let has_door = !local && (std.sys.Env.var_non_empty("GITHUB_ID").is_some() || std.sys.Env.var_non_empty("GOOGLE_ID").is_some())
     let helpers: Vec<Helper> = Vec.new_linear()
     let (starts, words) = without_rights(program, "server", is_fenced)
     helpers.push_linear(helper("", starts, words, env))
@@ -162,6 +173,11 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
         let more = env.clone()
         more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", name.clone()), ("EYES", eyes.clone()), ("WORK", work.clone())])
         helpers.push_linear(helper(if is_fenced { "umask 007; " } else { "" }, program, ["runner"], more))
+    }
+    if has_door {
+        doors.append_cloned([("LANE", "door"), ("RUNNER_NAME", "door")])
+        let (starts, words) = without_rights(program, "runner", is_fenced)
+        helpers.push_linear(helper("", starts, words, doors))
     }
     if is_fenced {
         let (starts, words) = without_rights(program, "gate", is_fenced)
@@ -205,6 +221,7 @@ priv fn run_server() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let site = server.Site {
         origin: env("ORIGIN", "http://localhost:$port"), runner_key: env("RUNNER_KEY", ""), version: VERSION, local: env("LOCAL", "") == "1", local_host: env("LOCAL_HOST", "")
         data: env("DATA", "data"), page: env("PAGE", "web/dist"), name: env("NAME", "bloodstudio"), brand: env("BRAND", ""), contact: env("CONTACT", ""), proxy: env("PROXY", "none"), fence: env("FENCE", "")
+        google: env("GOOGLE_ID", ""), github: env("GITHUB_ID", ""), signup_allow: env("SIGNUP_ALLOW", ""), trust_people: env("TRUST_PEOPLE", "") == "1"
     }
     if site.runner_key.len() < 32 || port == 0 || port > 65_535 {
         std.sys.Stdio.eprintln("This part of the studio is not started by hand. See: bloodstudio help")

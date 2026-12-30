@@ -118,7 +118,7 @@ await walk({
   'a game that lies beside others goes there alone': async () => {
     if (inImage) return
     const top = many()
-    const { id } = await ask(studio, 'POST', '/projects', { from: join(top, 'three-embers') })
+    const { id } = await ask(studio, 'POST', '/workspaces/home/projects', { from: join(top, 'three-embers') })
     const whole = () => ask(studio, 'GET', `/projects/${id}`)
     await until(async () => (await whole()).page, 'the game is there', 300_000)
     const made = await ask(studio, 'POST', `/projects/${id}/parts/jump/ask`, { from: '', words: 'It should jump higher.', minutes: 10 })
@@ -132,6 +132,8 @@ await walk({
   'its key opens nothing else': async () => {
     const { id } = await newest()
     for (const [path, body] of [
+      ['knock', {}],
+      ['who', { id: 'x', email: 'eve@yard.test' }],
       ['around', { places: [], games: [] }],
       ['done', { job: id }],
       ['say', { job: 'x', words: '' }],
@@ -143,7 +145,7 @@ await walk({
     assert.equal((await internal('claim', { kinds: ['bring', 'put', 'look'], runner: 'x', helpers: ['own'] })).status, 204)
     assert.equal((await internal('parcel/..%2fstudio.db', undefined, 'GET')).status, 400)
     for (const path of ['parcel/x-y.0', 'file/x/index.html']) assert.equal((await internal(path, undefined, path.startsWith('file') ? 'PUT' : 'GET')).status, 404, path)
-    assert.equal((await fetch(`${studio.home}/api/projects`, { headers: { 'x-runner-key': key() } })).status, 401)
+    assert.equal((await fetch(`${studio.home}/api/workspaces/home/projects`, { headers: { 'x-runner-key': key() } })).status, 401)
   },
   'taken away, it is out at once': async () => {
     await page.goto(`${studio.home}/settings`)

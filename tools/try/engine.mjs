@@ -21,7 +21,7 @@ let id
 await walk({
   'a part of a game with an old engine says why there is no picture': async () => {
     studio = await start({ env: { ENGINES: engines, WORK: work } })
-    id = (await ask(studio.home, 'POST', '/projects', { from: folder })).id
+    id = (await ask(studio.home, 'POST', '/workspaces/home/projects', { from: folder })).id
     await until(async () => (await ask(studio.home, 'GET', `/projects/${id}`)).trouble, 'the trouble', 200_000)
     page = await visit()
     await page.goto(`${studio.home}/p/${id}/part/jump`)

@@ -13,7 +13,7 @@ pub fn copy_database(data: str, to: str) -> Vec<KeptGame> needs { std.sys.Host }
         if copied.contains(false) { fail .Internal }
     }
     provide { sql.sqlite.Open(to.clone(), sql.sqlite.OpenOptions {}) } {
-        for table in ["sessions", "passes"] { let _ = sql.exec("DELETE FROM $table", [])? }
+        for table in ["sessions", "passes", "links", "logins"] { let _ = sql.exec("DELETE FROM $table", [])? }
         sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
         sql.query_as<KeptGame>("SELECT id, name, folder FROM projects ORDER BY id", [])?
     }
@@ -35,7 +35,7 @@ test "a copy is whole while somebody writes, and opens no studio" {
         provide { sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}) } {
             let _ = sql.migrate(migrations())?
             let _ = sql.exec("INSERT INTO projects (id, name, kind, folder, created, opened) VALUES ('a', 'Boat', 'game', '/boat', 1, 1)", [])?
-            let _ = sql.exec("INSERT INTO sessions VALUES ('s', '', 9)", [])?
+            let _ = sql.exec("INSERT INTO sessions VALUES ('s', 'first', 9)", [])?
             let all = copy_database(t.path(), to)?
             assert all.len() == 1 && all[0].folder == "/boat"
             assert sql.scalar<i64>("SELECT count(*) FROM sessions", [])? == 1

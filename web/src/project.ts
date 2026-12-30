@@ -2,6 +2,7 @@ import type { IconNode } from 'bloodicons/nodes'
 import { AudioLines, Box, Clapperboard, Gamepad2, Grid3x3, Palette, Sun } from 'bloodicons/nodes'
 import { createSignal, onCleanup } from 'solid-js'
 import { get, type Part, type State, type Version, type Whole, why } from './api'
+import { pick } from './me'
 
 /** The kinds of parts, in the order of the menu. */
 export const KINDS: { kind: string; one: string; many: string; icon: IconNode }[] = [
@@ -37,6 +38,7 @@ export function open(id: string) {
           setLost('')
           setAhead(next.now - Date.now())
           setNow(() => next)
+          pick(next.workspace)
         } catch (error) {
           setLost(why(error))
         }
@@ -53,7 +55,11 @@ export function open(id: string) {
 
   const portrait = (part: string) => now()?.portraits.find((p) => p.part === part)?.picture ?? ''
   const versions = (part: string) => now()?.versions.filter((v) => v.part === part && v.state !== 'out') ?? []
-  return { id, now, lost, again, ahead, portrait, versions }
+  /** Whether one may change something here, and not only look. */
+  const may = () => now()?.role !== 'viewer'
+  /** Whether one may decide about the project itself. */
+  const leads = () => now()?.role === 'owner' || now()?.role === 'admin'
+  return { id, now, lost, again, ahead, portrait, versions, may, leads }
 }
 export type Project = ReturnType<typeof open>
 
@@ -76,6 +82,8 @@ export const nameOf = (p: Whole | undefined, part: string): Part | undefined => 
 
 export const HELPERS: Record<string, string> = { own: 'Your own helper', claude: 'Claude Code', codex: 'Codex' }
 export const helperName = (kind: string, place = '') => `${HELPERS[kind] ?? 'The helper'}${place && ` on ${place}`}`
+/** What somebody asked, and who it was when it was not you. */
+export const askedBy = (v: Version) => (v.mine || !v.by ? 'What you asked' : `What ${v.by} asked`)
 /** The same for one that somebody can choose. */
 export const helperOf = (id: string, computers: State['computers'] = []) => {
   const [kind = '', place] = id.split('@')

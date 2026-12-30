@@ -1,7 +1,7 @@
 /// What the runner can do.
 namespace runner
 
-@derive(std.Json) priv struct BringIn { from_: str }
+@derive(std.Json) priv struct BringIn { from_: str, alone: bool = false }
 @derive(std.Json) priv struct Shot { id: str, address: str, seconds: f64 = 1.5 }
 @derive(std.Json) priv struct LookIn { commit: str, program: str, shots: Vec<Shot> }
 @derive(std.Json) priv struct LookOut { page: str }
@@ -23,6 +23,7 @@ priv fn engines() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("ENGI
 priv fn read<T: std.Json>(input: str) -> T fails { Trouble } { std.json.decode<T>(input) catch { _ => fail Trouble { why: "The runner does not understand this job. Bring it to the version of the studio." } } }
 
 priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
+    if is_fenced() { std.sys.Fs.make_dir_all(slots_of(job.project)) ?? (); std.sys.write_text("${slots_of(job.project)}/workspace", job.workspace) ?? () }
     match job.kind {
         "bring" => bring(job, read<BringIn>(job.input)?)?
         "look" => look(job, read<LookIn>(job.input)?)?
@@ -60,11 +61,11 @@ priv fn bring(job: Job, b: BringIn) -> str needs { Tools } fails { Trouble } {
         std.sys.Fs.make_dir_all(slots_of(job.project)) ?? ()
         let (url, branch, inner) = halves_of(b.from_)
         if branch.starts_with("-") || inner.split("/").contains("..") { fail Trouble { why: "This is no address of a game: ${b.from_}" } }
-        let words = ["git", "clone", "--quiet"].to_vec()
+        let words = if b.alone { ["git", "-c", "credential.helper=", "clone", "--quiet"].to_vec() } else { ["git", "clone", "--quiet"].to_vec() }
         if branch != "" { words.append_cloned(["--branch", branch.clone()]) }
         words.append_cloned(["--", url.clone(), to.clone()])
-        let got = run("", words, NO_PROMPT, 1200)?
-        if !got.good { fail Trouble { why: why_not_loaded(url, got.err, std.sys.Env.var("LOCAL") == .Some("1")) } }
+        let got = run("", words, if b.alone { ALONE } else { NO_PROMPT }, 1200)?
+        if !got.good { fail Trouble { why: why_not_loaded(url, got.err, std.sys.Env.var("LOCAL") == .Some("1"), b.alone) } }
         let there = if inner == "" { to } else { "$to/$inner" }
         if !(std.sys.Fs.exists(there) ?? false) { fail Trouble { why: "There is no folder $inner in $url." } }
         there

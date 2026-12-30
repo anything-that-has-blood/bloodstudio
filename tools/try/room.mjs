@@ -92,7 +92,7 @@ await walk({
     await page.getByLabel('What should be different?').fill('Higher.')
     await page.getByRole('button', { name: 'Ask', exact: true }).click()
     await page.getByText('The disk of the studio is full, so nothing new can begin.').first().waitFor()
-    await assert.rejects(ask(studio, 'POST', '/projects', { from: '/tmp' }), /disk of the studio is full/)
+    await assert.rejects(ask(studio, 'POST', '/workspaces/home/projects', { from: '/tmp' }), /disk of the studio is full/)
     forgive('422')
     await shoot(page, 'room-full')
   },

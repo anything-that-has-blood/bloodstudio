@@ -1,57 +1,72 @@
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { render } from '@solidjs/web'
-import { createEffect, createMemo, Match, Show, Switch } from 'solid-js'
-import { type Me, trust } from './api'
+import { createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
+import { why } from './api'
 import './look.css'
-import { load } from './load'
+import { lookAgain, me } from './me'
 import { Home, Open } from './pages/home'
+import { PeoplePage } from './pages/people'
 import { ProjectPage } from './pages/project'
 import { Settings } from './pages/settings'
-import { Sign } from './pages/sign'
+import { ComeBack, Join, Sign, Welcome } from './pages/sign'
 import { path } from './route'
 import { Wait } from './Shell'
 import { Menus, Toasts } from './ui'
 
 function App() {
-  const me = load<Me>('/me')
-  createEffect(
-    () => me.now()?.csrf ?? '',
-    (token) => trust(token),
-  )
+  const [lost, setLost] = createSignal('')
+  const look = () =>
+    lookAgain().then(
+      () => setLost(''),
+      (error) => setLost(why(error)),
+    )
+  onSettled(() => {
+    look()
+  })
   const at = createMemo(() => path().split('/').filter(Boolean))
   const first = () => at()[0] ?? ''
   return (
     <>
-      <Show when={me.now()} fallback={<Wait what="Loading" lost={me.lost()} again={me.again} />}>
+      <Show when={me()} fallback={<Wait what="Loading" lost={lost()} again={look} />}>
         {(who) => (
-          <Show
-            when={who().inside && first() !== 'welcome'}
-            fallback={<Sign secret={first() === 'welcome' ? (at()[1] ?? '') : ''} />}
+          <Switch
+            fallback={
+              <div class="wait">
+                <p>
+                  There is nothing here. <a href="/">Go to your projects</a>
+                </p>
+              </div>
+            }
           >
-            <Switch
-              fallback={
-                <div class="wait">
-                  <p>
-                    There is nothing here. <a href="/">Go to your projects</a>
-                  </p>
-                </div>
-              }
-            >
-              <Match when={first() === ''}>
-                <Home me={who()} />
-              </Match>
-              <Match when={first() === 'open'}>
-                <Open me={who()} />
-              </Match>
-              <Match when={first() === 'p' && at()[1]} keyed>
-                {(id) => <ProjectPage id={id} />}
-              </Match>
-              <Match when={first() === 'settings'}>
-                <Settings me={who()} />
-              </Match>
-            </Switch>
-          </Show>
+            <Match when={first() === 'welcome'}>
+              <Welcome me={who()} secret={at()[1] ?? ''} />
+            </Match>
+            <Match when={first() === 'join'}>
+              <Join me={who()} secret={at()[1] ?? ''} />
+            </Match>
+            <Match when={first() === 'with'}>
+              <ComeBack kind={at()[1] ?? ''} />
+            </Match>
+            <Match when={!who().inside}>
+              <Sign me={who()} />
+            </Match>
+            <Match when={first() === ''}>
+              <Home me={who()} />
+            </Match>
+            <Match when={first() === 'open'}>
+              <Open me={who()} />
+            </Match>
+            <Match when={first() === 'p' && at()[1]} keyed>
+              {(id) => <ProjectPage id={id} />}
+            </Match>
+            <Match when={first() === 'people' && !who().local}>
+              <PeoplePage />
+            </Match>
+            <Match when={first() === 'settings'}>
+              <Settings me={who()} />
+            </Match>
+          </Switch>
         )}
       </Show>
       <Menus />

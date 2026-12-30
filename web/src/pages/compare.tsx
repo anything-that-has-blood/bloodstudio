@@ -49,7 +49,7 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
           </For>
         </select>
         <span class="quiet cut">{shown.state}</span>
-        <Show when={shown.version?.state === 'new' && shown.version.ready && shown.version}>
+        <Show when={props.of.may() && shown.version?.state === 'new' && shown.version.ready && shown.version}>
           {(v) => (
             <Act
               of={deciding}

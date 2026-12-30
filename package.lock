@@ -10,6 +10,26 @@ Lock {
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
+      name: "bl.auth"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:16119e5db833bc888b7aa9ef278d951f836f1012a090d9f56c6922a24c81fff1"
+      path: "packages/auth"
+      deps: ["bl", "bl.db", "http", "sql"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "bl.db"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:0a863e085c77db3d174941dc87dc3b9cb924f1d1f13e1c9917a6132efda5b145"
+      path: "packages/db"
+      deps: ["sql"]
+      caps: [.Clock, .Net, .Scheduler]
+    }
+    LockedDep {
       name: "bl.ratelimit"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
       version: "0.16.0"

@@ -6,7 +6,7 @@ namespace runner
 /// Why a job did not work, in words for the person who waits for it.
 pub struct Trouble { pub why: str }
 
-@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub folder: str, pub input: str }
+@derive(std.Json) pub struct Job { pub id: str, pub project: str, pub kind: str, pub folder: str, pub input: str, pub workspace: str = "" }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 
 /// The way back to the server.
@@ -67,7 +67,13 @@ pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proce
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
     provide { http.DnsLookup } {
         provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
-            provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "", if is_far() { 8 } else { 1 }) } { if std.sys.Env.var("LANE") == .Some("beat") { beat() } else { ask_for_work() } }
+            provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "", if is_far() { 8 } else { 1 }) } {
+                match std.sys.Env.var("LANE") ?? "" {
+                    "beat" => beat()
+                    "door" => keep_door()
+                    _ => ask_for_work()
+                }
+            }
         }
     }
 }

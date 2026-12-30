@@ -24,7 +24,7 @@ await walk({
         origin: self.origin,
         cookies: get(() => document.cookie),
         parent: get(() => parent.document.title),
-        api: await fetch('/api/projects').then((r) => `${r.status}`, (error) => error.name),
+        api: await fetch('/api/workspaces/home/projects').then((r) => `${r.status}`, (error) => error.name),
       }
     })
     assert.equal(inside.origin, 'null')
@@ -32,7 +32,7 @@ await walk({
     assert.equal(inside.parent, 'SecurityError')
     // The answer has no word that lets this origin read it.
     assert.equal(inside.api, 'TypeError')
-    forgive('/api/projects')
+    forgive('/api/workspaces/home/projects')
   },
   'it can be played: a key makes the ranger jump': async () => {
     const before = await picture(page)

@@ -1,23 +1,25 @@
-/// Who is let in on a server: its owner, who chose a password with a link that only the log of the server shows.
+/// Who is let in on a server. The first account is made with a link that only the log of the server shows. All others were invited, or are on the list SIGNUP_ALLOW.
+///
+/// With GitHub or Google set up, these say who somebody is, and no password counts. Without them each account has one.
 namespace server
 
 const DAY: i64 = 86_400_000
 const SESSION_DAYS: i64 = 30
 const SHORTEST: u64 = 10
 
-@derive(sql.Row) priv struct KeptPassword { password: str }
-@derive(sql.Row) priv struct KeptSession { data: str, expires: i64 }
+@derive(sql.Row) priv struct KeptPassword { id: str, password: str }
+@derive(sql.Row) priv struct KeptSession { user: str, expires: i64 }
 
 pub layer SqlSessions: bl.Sessions needs { sql.Db, bl.Log, std.sys.Random, std.sys.Clock } {
     fn create(data: str) -> bl.Session fails { bl.Fail } {
         let id = std.text.to_hex(std.sys.Random.bytes(16) ?? fail .Internal)
         let _ = run("DELETE FROM sessions WHERE expires < ?", [sql.int(now_ms())])?
-        let _ = run("INSERT INTO sessions (id, data, expires) VALUES (?, ?, ?)", [sql.text(hash_of(id)), sql.text(data), sql.int(now_ms() + SESSION_DAYS * DAY)])?
+        let _ = run("INSERT INTO sessions (id, user, expires) VALUES (?, ?, ?)", [sql.text(hash_of(id)), sql.text(data), sql.int(now_ms() + SESSION_DAYS * DAY)])?
         bl.Session { id, data: data.clone() }
     }
     fn load(id: str) -> Option<bl.Session> {
-        let .Some(s) = maybe<KeptSession>("SELECT data, expires FROM sessions WHERE id = ?", [sql.text(hash_of(id))]) ?? .None else { return .None }
-        if s.expires < now_ms() { .None } else { .Some(bl.Session { id: id.clone(), data: s.data.clone() }) }
+        let .Some(s) = maybe<KeptSession>("SELECT user, expires FROM sessions WHERE id = ?", [sql.text(hash_of(id))]) ?? .None else { return .None }
+        if s.expires < now_ms() { .None } else { .Some(bl.Session { id: id.clone(), data: s.user.clone() }) }
     }
     fn save(session: bl.Session) fails { bl.Fail } { let _ = run("UPDATE sessions SET expires = ? WHERE id = ?", [sql.int(now_ms() + SESSION_DAYS * DAY), sql.text(hash_of(session.id))])? }
     fn destroy(id: str) fails { bl.Fail } { let _ = run("DELETE FROM sessions WHERE id = ?", [sql.text(hash_of(id))])? }
@@ -31,15 +33,6 @@ priv fn visitor_of(req: bl.Req) -> str needs { Settings } {
         "forwarded" => bl.ratelimit.visitor_of(req, "x-forwarded-for")
         _ => "somebody"
     }
-}
-
-/// The owner, or on their own computer whoever `is_from_here` let through.
-priv fn is_inside(req: bl.Req) -> bool needs { Settings } { Settings.site().local || req.session.is_some() }
-
-priv fn need_owner(req: bl.Req) needs { Settings } fails { bl.Fail } {
-    if Settings.site().local { return }
-    let _ = bl.require_session(req)?
-    if !req.is_safe() { bl.require_csrf(req)? }
 }
 
 priv fn stretch(password: str, salt: [u8]) -> Vec<u8> fails { bl.Fail } { std.crypto.argon2id(password, salt, 19_456, 2, 1, 32) catch { _ => fail .Internal } }
@@ -56,38 +49,205 @@ priv fn is_password(password: str, kept: str) -> bool {
     std.crypto.ct_eq(std.text.to_hex(stretch(password, salt) ?? return false), halves[1])
 }
 
-priv fn log_in(password: str) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions } fails { bl.Fail } {
-    let kept = maybe<KeptPassword>("SELECT password FROM owner", [])?
-    if password.len() > 200 || !is_password(password, if kept is .Some(k) { k.password } else { "" }) { fail bl.invalid("password", "This is not the password.") }
-    bl.Resp.empty(204).with_session(bl.Sessions.create("owner")?)
+/// Whether other services say who somebody is. Then no password counts here.
+priv fn is_quick() -> bool needs { Settings } { let s = Settings.site(); s.google != "" || s.github != "" }
+
+priv fn is_inside(req: bl.Req) -> bool needs { Settings } { Settings.site().local || req.session.is_some() }
+
+priv fn tidy_email(text: str) -> str fails { bl.Fail } {
+    let e = std.text.lower(text.trim())
+    let halves = e.split("@")
+    if halves.len() != 2 || halves[0] == "" || !halves[1].contains(".") || e.len() > 200 || e.contains(" ") || e.contains("<") { fail bl.invalid("email", "This is not an address for mail.") }
+    e
 }
 
-/// Whoever has the link chooses the password. All other sessions end.
-priv fn welcome(secret: str, password: str) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
-    if count("SELECT count(*) FROM passes WHERE id = ? AND expires > ?", [sql.text(hash_of(secret)), sql.int(now_ms())])? == 0 { fail bl.invalid("secret", "This link was used already, or it is older than a day. Ask the program for another one.") }
+/// `*`, or addresses and, when `domains` count, `@example.com`, with commas between them.
+priv fn is_listed(address: str, list: str, domains: bool) -> bool {
+    for one in std.text.lower(list).split(",") {
+        let e = one.trim()
+        if e == "*" || e != "" && e == address || domains && e.starts_with("@") && address.ends_with(e) { return true }
+    }
+    false
+}
+
+/// Whether the first account has no owner yet. Until then nobody else gets one, so that whoever runs the studio finds their projects.
+priv fn is_fresh() -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT count(*) FROM users WHERE id = ? AND email = ''", [sql.text(FIRST)])? > 0 }
+
+priv fn let_in(user: str) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } { bl.Resp.empty(204).with_session(bl.Sessions.create(user)?) }
+
+priv fn check_password(password: str) fails { bl.Fail } {
     if password.len() < SHORTEST { fail bl.invalid("password", "The password needs at least $SHORTEST characters.") }
     if password.len() > 200 { fail bl.invalid("password", "The password is too long.") }
-    let hash = hash_password(password)?
-    let _ = run("DELETE FROM passes", [])?
-    let _ = run("DELETE FROM sessions", [])?
-    let _ = run("INSERT INTO owner (id, password) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET password = excluded.password", [sql.text(hash)])?
-    bl.Resp.empty(204).with_session(bl.Sessions.create("owner")?)
 }
 
-priv fn new_link(origin: str) -> str needs { sql.Db, bl.Log, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+// ── With a password ──
+
+@derive(std.Json) priv struct SignBody { email: str = "", name: str = "", password: str = "", invitation: str = "" }
+/// Of nobody. An address without an account takes as long to refuse as one that has one.
+const NOBODY: str = "00000000000000000000000000000000.0000000000000000000000000000000000000000000000000000000000000000"
+
+priv fn log_in(b: SignBody) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions, Settings } fails { bl.Fail } {
+    if is_quick() { fail .NotFound }
+    let wrong = bl.invalid("password", "The address or the password is not right.")
+    let kept = maybe<KeptPassword>("SELECT id, password FROM users WHERE email = ? AND email != ''", [sql.text(std.text.lower(b.email.trim()))])?
+    let is_right = b.password.len() <= 200 && is_password(b.password, if kept is .Some(k) { if k.password == "" { NOBODY } else { k.password } } else { NOBODY })
+    let .Some(k) = kept else { fail wrong }
+    if !is_right { fail wrong }
+    let_in(k.id)?
+}
+
+priv fn sign_up(b: SignBody) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+    if is_quick() { fail .NotFound }
+    let address = tidy_email(b.email)?
+    let is_invited = b.invitation != "" && (match (try offer_of(b.invitation)) { .Ok(o) => o.email == address, .Err(_) => false })
+    // With a password nobody can show that an address of a domain is theirs.
+    if is_fresh()? || !is_invited && !is_listed(address, Settings.site().signup_allow, false) { fail bl.invalid("email", "This needs an invitation for exactly this address.") }
+    check_password(b.password)?
+    if count("SELECT count(*) FROM users WHERE email = ?", [sql.text(address)])? > 0 { fail bl.invalid("email", "This address has an account already.") }
+    let_in(new_account(address, b.name, hash_password(b.password)?, 0)?.id)?
+}
+
+priv fn new_account(email: str, name: str, password: str, proven: i64) -> User needs { Shop } fails { bl.Fail } {
+    let u = User { id: new_id(12)?, email: email.clone(), name: tidy(name, (email.split("@"))[0]) }
+    let _ = run("INSERT INTO users (id, email, name, password, proven, created) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(u.id), sql.text(u.email), sql.text(u.name), sql.text(password), sql.int(proven), sql.int(now_ms())])?
+    if may_begin(u) { let _ = new_workspace(u, "${u.name}'s workspace")? }
+    u
+}
+
+// ── With GitHub or Google ──
+
+@derive(std.Json) priv struct KindBody { kind: str }
+@derive(std.Json) priv struct LeaveAnswer { url: str, key: str }
+/// What the browser brings back. `first` is the secret of the link in the log, when somebody came from there.
+@derive(std.Json) priv struct SocialBody { kind: str, key: str, state: str, code: str, first: str = "" }
+@derive(std.Json) priv struct SocialCall { login: bl.auth.Login, state: str, code: str }
+@derive(std.Json) priv struct Knock { id: str, input: str }
+@derive(std.Json) priv struct KnownBody { id: str, email: str = "", name: str = "", trouble: str = "" }
+@derive(std.Json) priv struct SecretBody { secret: str }
+@derive(sql.Row) priv struct LoginRow { id: str, input: str, first: str }
+@derive(sql.Row) priv struct LinkRow { email: str, name: str, first: str, expires: i64 }
+const LINK_MS: i64 = 900_000
+const PATIENCE_MS: u64 = 25_000
+
+/// The keys of the services are only in the process that asks them, see runner/door.blood. An address to go to needs none.
+priv fn doors() -> bl.auth.Config needs { Settings } fails { bl.Fail } {
+    let s = Settings.site()
+    let all: Vec<bl.auth.Provider> = []
+    if s.google != "" { all.push(bl.auth.google(s.google, std.Redacted.new("elsewhere"))) }
+    if s.github != "" { all.push(bl.auth.github(s.github, std.Redacted.new("elsewhere"))) }
+    bl.auth.config(s.origin, all) catch { _ => fail .NotFound }
+}
+
+priv fn leave(kind: str) -> bl.Resp needs { Settings, std.sys.Random } fails { bl.Fail } {
+    let login = bl.auth.begin(doors()?, kind, "/with/$kind")?
+    bl.Resp.json(200, LeaveAnswer { url: bl.auth.login_url(doors()?, login)?, key: login.key.clone() })
+}
+
+/// Asks the service who this is. That takes a while, so the answer comes when `who_it_is` hears it.
+priv fn come_back(b: SocialBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if !bl.auth.providers(doors()?).any({ p => p.name == b.kind }) { fail .NotFound }
+    let id = bl.Later.promise("{\"error\":\"This took too long. Try again.\"}", PATIENCE_MS)?
+    let first = b.first != "" && pass_of(b.first)?.id == FIRST
+    let input = std.json.encode(SocialCall { login: bl.auth.Login { provider: b.kind.clone(), callback: "/with/${b.kind}", key: b.key.clone() }, state: b.state.clone(), code: b.code.clone() })
+    let _ = run("DELETE FROM logins WHERE at < ?", [sql.int(now_ms() - LINK_MS)])?
+    let _ = run("INSERT INTO logins (id, input, first, at) VALUES (?, ?, ?, ?)", [sql.text(id), sql.text(input), sql.text(if first { FIRST } else { "" }), sql.int(now_ms())])?
+    bl.Resp.later(id, "application/json")
+}
+
+/// The process at the door asks for the next one.
+priv fn next_login() -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let .Some(l) = maybe<LoginRow>("SELECT id, input, first FROM logins WHERE state = 'waiting' ORDER BY at LIMIT 1", [])? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE logins SET state = 'asked' WHERE id = ?", [sql.text(l.id)])?
+    bl.Resp.json(200, Knock { id: l.id.clone(), input: l.input.clone() })
+}
+
+/// It knows who somebody is. Whoever began the login gets a secret that lets them in once.
+priv fn who_it_is(k: KnownBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let l = row<LoginRow>("SELECT id, input, first FROM logins WHERE id = ? AND state = 'asked'", [sql.text(k.id)])?
+    let _ = run("DELETE FROM logins WHERE id = ?", [sql.text(k.id)])?
+    let address = std.text.lower(k.email.trim())
+    let why = if k.trouble != "" { k.trouble.clone() } else if l.first == "" && is_fresh()? { "Nobody has made the first account of this studio yet. The link for that is in the log of the server." } else if l.first == "" && !may_enter(address)? { "$address has no invitation here. Ask somebody in this studio to invite exactly this address." } else { "" }
+    if why != "" { let _ = bl.Later.keep(k.id, "{\"error\":${std.json.encode(why)}}"); return bl.Resp.empty(204) }
     let secret = new_secret()?
-    let _ = run("INSERT INTO passes (id, expires) VALUES (?, ?)", [sql.text(hash_of(secret)), sql.int(now_ms() + DAY)])?
+    let _ = run("DELETE FROM links WHERE expires < ?", [sql.int(now_ms())])?
+    let _ = run("INSERT INTO links (id, email, name, first, expires) VALUES (?, ?, ?, ?, ?)", [sql.text(hash_of(secret)), sql.text(address), sql.text(tidy(k.name, (address.split("@"))[0])), sql.text(l.first), sql.int(now_ms() + LINK_MS)])?
+    let _ = bl.Later.keep(k.id, "{\"secret\":${std.json.encode(secret)}}")
+    bl.Resp.empty(204)
+}
+
+priv fn may_enter(address: str) -> bool needs { sql.Db, bl.Log, Settings, std.sys.Clock } fails { bl.Fail } {
+    if is_listed(address, Settings.site().signup_allow, true) { return true }
+    count("SELECT (SELECT count(*) FROM users WHERE email = ?1) + (SELECT count(*) FROM invites WHERE email = ?1 AND expires > ?2)", [sql.text(address), sql.int(now_ms())])? > 0
+}
+
+priv fn end_enter(secret: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+    let l = row<LinkRow>("SELECT email, name, first, expires FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
+    let _ = run("DELETE FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
+    if l.expires < now_ms() { fail .NotFound }
+    if l.first != "" { return let_in(begin_first(l.email, l.name, "", 1)?)? }
+    if !may_enter(l.email)? { fail .NotFound }
+    let_in(if maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(l.email)])? is .Some(u) { prove(u.id)?; u.id.clone() } else { new_account(l.email, l.name, "", 1)?.id })?
+}
+
+/// The owner of the address is here. Whoever made the account with a password only said that it was theirs, so their logins end.
+priv fn prove(id: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    if run("UPDATE users SET proven = 1, password = '' WHERE id = ? AND proven = 0", [sql.text(id)])? > 0 { let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(id)])? }
+}
+
+// ── Links from the program itself ──
+
+@derive(std.Json) priv struct PassAnswer { first: bool, email: str, name: str }
+
+/// Whose link this is.
+priv fn pass_of(secret: str) -> User needs { sql.Db, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let p = maybe<KeptSession>("SELECT user, expires FROM passes WHERE id = ? AND expires > ?", [sql.text(hash_of(secret)), sql.int(now_ms())])? ?? fail bl.invalid("secret", "This link was used already, or it is older than a day. Ask whoever runs the studio for another one.")
+    user_of(p.user)?
+}
+
+/// The first account gets its owner, and with it all that was in the studio before.
+priv fn begin_first(email: str, name: str, password: str, proven: i64) -> str needs { sql.Db, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let called = tidy(name, (email.split("@"))[0])
+    if run("UPDATE users SET email = ?, name = ?, password = ?, proven = ?, created = ? WHERE id = ? AND email = ''", [sql.text(email), sql.text(called), sql.text(password), sql.int(proven), sql.int(now_ms()), sql.text(FIRST)])? == 0 { fail .Conflict }
+    let _ = run("UPDATE workspaces SET name = ? WHERE id = ? AND name = 'Workspace'", [sql.text("$called's workspace"), sql.text(HOME)])?
+    let _ = run("DELETE FROM passes WHERE user = ?", [sql.text(FIRST)])?
+    FIRST
+}
+
+/// Whoever has the link makes the first account, chooses their password again, or just goes in when other services say who somebody is.
+priv fn welcome(secret: str, b: SignBody) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let u = pass_of(secret)?
+    if u.email == "" {
+        if is_quick() { fail .NotFound }
+        let address = tidy_email(b.email)?
+        check_password(b.password)?
+        return let_in(begin_first(address, b.name, hash_password(b.password)?, 0)?)?
+    }
+    if !is_quick() {
+        check_password(b.password)?
+        let _ = run("UPDATE users SET password = ? WHERE id = ?", [sql.text(hash_password(b.password)?), sql.text(u.id)])?
+    }
+    let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(u.id)])?
+    let _ = run("DELETE FROM passes WHERE user = ?", [sql.text(u.id)])?
+    let_in(u.id)?
+}
+
+priv fn new_link(user: str, origin: str) -> str needs { sql.Db, bl.Log, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let secret = new_secret()?
+    let _ = run("DELETE FROM passes WHERE user = ?", [sql.text(user)])?
+    let _ = run("INSERT INTO passes (id, user, expires) VALUES (?, ?, ?)", [sql.text(hash_of(secret)), sql.text(user), sql.int(now_ms() + DAY)])?
     "$origin/welcome/$secret"
 }
 
-priv fn first_link() -> Option<str> needs { sql.Db, bl.Log, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
-    if count("SELECT count(*) FROM owner", [])? > 0 { return .None }
-    .Some(new_link(Settings.site().origin)?)
-}
+priv fn first_link() -> Option<str> needs { sql.Db, bl.Log, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } { if is_fresh()? { .Some(new_link(FIRST, Settings.site().origin)?) } else { .None } }
 
-/// For whoever can read the folder with the data, which is more than any password opens.
-pub fn new_password_link(data: str, origin: str) -> Option<str> needs { std.sys.Host } {
-    try { provide { bl.Log.Stderr, sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } { Option<str>.Some(new_link(origin)?) } } catch { _ => .None }
+/// For whoever can read the folder with the data, which is more than any account opens. Without an address it is for the first account. Nothing: there is no such account.
+pub fn link_for(data: str, origin: str, email: str) -> Option<str> needs { std.sys.Host } {
+    try {
+        provide { bl.Log.Stderr, sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } {
+            let u = if email == "" { user_of(FIRST)? } else { row<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(std.text.lower(email.trim()))])? }
+            Option<str>.Some(new_link(u.id, origin)?)
+        }
+    } catch { _ => .None }
 }
 
 test "a password is known again, and nothing else is" {
@@ -95,4 +255,9 @@ test "a password is known again, and nothing else is" {
         let kept = hash_password("a long password")?
         assert is_password("a long password", kept) && !is_password("a long Password", kept) && !is_password("", kept) && !is_password("", "") && !is_password("x", "zz.zz")
     }
+}
+
+test "only who is on the list makes an account by themselves" {
+    assert is_listed("a@b.c", "x@y.z, A@b.c", false) && is_listed("a@b.c", "@b.c", true) && is_listed("a@b.c", "*", false)
+    assert !is_listed("a@b.c", "", true) && !is_listed("a@b.c", "@b.c", false) && !is_listed("a@xb.c", "@b.c", true) && !is_listed("", "", true)
 }

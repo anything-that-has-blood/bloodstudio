@@ -120,7 +120,7 @@ Ideas for it, from a look at [Bleed](https://github.com/R44VC0RP/bleed), a desig
 - The key of an outside agent ends by itself, and may only read, only remark, or change. (4.3)
 
 ### Milestone 3: on the server
-Login for the owner, the fence in containers, `SECURITY.md`, backups, updates, HTTPS behind a proxy, limits for disk and memory. **After this the image is ready for a
+Accounts, workspaces and invitations (since 2026-12-30, when the owner asked for them in place of one password), the fence in containers, `SECURITY.md`, backups, updates, HTTPS behind a proxy, limits for disk and memory. **After this the image is ready for a
 server.** The owner starts it there under its own name whenever they want, apart from this work.
 
 ### Milestone 4: play and remark

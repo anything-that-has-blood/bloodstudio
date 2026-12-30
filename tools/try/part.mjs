@@ -35,7 +35,7 @@ const brought = async () => {
   const half = mkdtempSync(join(kept, 'half-'))
   cpSync(game(), join(half, 'game'), { recursive: true })
   const studio = await start({ data: join(half, 'data'), env: { ENGINES: engines, WORK: work } })
-  const { id } = await ask(studio.home, 'POST', '/projects', { from: join(half, 'game') })
+  const { id } = await ask(studio.home, 'POST', '/workspaces/home/projects', { from: join(half, 'game') })
   await until(async () => {
     const p = await ask(studio.home, 'GET', `/projects/${id}`)
     if (p.trouble) throw new Error(p.trouble)

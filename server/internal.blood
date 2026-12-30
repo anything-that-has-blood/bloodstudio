@@ -59,7 +59,7 @@ const MOST_STARTS: i64 = 10
 
 @derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
 @derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64, place: str }
-@derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str }
+@derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str, workspace: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 @derive(std.Json) priv struct PageOf { project: str, tree: str, program: str }
 @derive(std.Json) priv struct PageBody { page: str }
@@ -185,7 +185,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
             let b = req.json<SayBody>()?
             let j = running(b.job)?
             let v = version_of(j.about)?
-            let _ = run("INSERT INTO ideas (id, project, part, words, at) VALUES (?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(j.project), sql.text(v.part), sql.text(tidy_words(b.words)), sql.int(now_ms())])?
+            let _ = run("INSERT INTO ideas (id, project, part, words, at, author) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(j.project), sql.text(v.part), sql.text(tidy_words(b.words)), sql.int(now_ms()), sql.text(v.author)])?
             tell(j.project)
             bl.Resp.empty(204)
         }
@@ -199,6 +199,8 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
             tell(j.project)
             bl.Resp.empty(204)
         }
+        "/internal/knock" => next_login()?
+        "/internal/who" => { let k = req.json<KnownBody>()?; who_it_is(k)? }
         "/internal/step" => { step(req.json<StepIn>()?)?; bl.Resp.empty(204) }
         _ => fail .NotFound
     }
@@ -245,7 +247,7 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
     let input = if j.kind == "ask" { begin_now(j, now)? } else { j.input.clone() }
     tell(j.project)
     let p = project_of(j.project)?
-    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input })
+    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input, workspace: p.workspace.clone() })
 }
 
 /// The time of a helper begins when it begins, and not while it waits for another one.

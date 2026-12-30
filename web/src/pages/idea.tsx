@@ -41,6 +41,7 @@ export function IdeaPage(props: { of: Project }) {
               class="input"
               rows={6}
               placeholder="Who are you in it, what do you do, and what is the fun of it?"
+              readonly={!props.of.may()}
               value={idea() ?? p().idea}
               onInput={(e) => setIdea(e.currentTarget.value)}
             />
@@ -51,12 +52,13 @@ export function IdeaPage(props: { of: Project }) {
               class="input"
               rows={6}
               placeholder="Colours, light, shapes, sounds. Also what it must never look like"
+              readonly={!props.of.may()}
               value={look() ?? p().look}
               onInput={(e) => setLook(e.currentTarget.value)}
             />
           </label>
           <Trouble of={saving} />
-          <div class="row">
+          <div class="row" hidden={!props.of.may()}>
             <Act of={saving} class="btn main" text="Save" now="Saving" disabled={!changed() || going()} />
           </div>
         </form>
@@ -108,9 +110,9 @@ export function Later(props: { of: Project; all: Idea[] }) {
           {(i) => (
             <li class="later">
               <span>
-                {i().words} <span class="quiet small">{part(i())?.name}</span>
+                {i().words} <span class="quiet small">{[part(i())?.name, i().by].filter(Boolean).join(', ')}</span>
               </span>
-              <span class="row">
+              <span class="row" hidden={!props.of.may()}>
                 <button
                   type="button"
                   class="btn"

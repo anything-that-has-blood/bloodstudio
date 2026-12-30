@@ -6,7 +6,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { docker, IMAGE, signed } from './container.mjs'
 import { atEnd, folder, freePort, shoot, until, walk } from './kit.mjs'
-import { PASSWORD } from './owner.mjs'
+import { EMAIL, PASSWORD } from './owner.mjs'
 
 // It is always the image.
 if (!process.argv.includes('--image')) process.argv.push('--image')
@@ -33,7 +33,7 @@ const caddy = async () => {
   atEnd(() => spawnSync('docker', ['rm', '--force', name]))
   await until(async () => (await fetch(home).catch(() => undefined))?.status === 502, () => `Caddy answers: ${docker('logs', name)}`, 30_000)
 }
-const enter = (at, more = {}) => fetch(`${at}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', ...more }, body: JSON.stringify({ password: 'not this one' }) })
+const enter = (at, more = {}) => fetch(`${at}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', ...more }, body: JSON.stringify({ email: EMAIL, password: 'not this one' }) })
 
 await walk({
   'the owner comes in at the address with https': async () => {
@@ -42,6 +42,7 @@ await walk({
     assert.match(studio.said(), new RegExp(`${home}/welcome/`))
     await page.context().clearCookies()
     await page.goto(home)
+    await page.getByLabel('Email').fill(EMAIL)
     await page.getByLabel('Password').fill(PASSWORD)
     await page.getByRole('button', { name: 'Log in' }).click()
     await page.getByText('Three Embers').first().waitFor()
@@ -122,6 +123,6 @@ await walk({
     const { cookie } = studio.headers
     const answer = await fetch(`${home}/api/projects/${studio.id}`, { method: 'DELETE', headers: { cookie, origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' })
     assert.equal(answer.status, 403, await answer.text())
-    assert.equal((await ask(studio, 'GET', '/projects')).length, 1)
+    assert.equal((await ask(studio, 'GET', '/workspaces/home/projects')).length, 1)
   },
 })

@@ -1,19 +1,23 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
-    .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/welcome", .Welcome)
-   .get("/api/state", .State).get("/api/games", .Games).get("/api/projects", .Projects).post("/api/projects", .NewProject)
+    .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
+    .get("/api/welcome/{secret}", .Pass).post("/api/welcome/{secret}", .Welcome).get("/api/offers/{secret}", .Offer).post("/api/offers/{secret}", .Accept).patch("/api/me", .Rename)
+    .post("/api/workspaces", .NewWorkspace).get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .NameWorkspace).delete("/api/workspaces/{w}", .DropWorkspace)
+    .post("/api/workspaces/{w}/members", .Role).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{i}", .Uninvite)
+    .get("/api/workspaces/{w}/projects", .Projects).post("/api/workspaces/{w}/projects", .NewProject).get("/api/state", .State).get("/api/games", .Games)
     .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
     .post("/api/projects/{p}/play", .Play).post("/api/projects/{p}/idea", .Idea).post("/api/projects/{p}/to", .To).post("/api/projects/{p}/new", .NewPart).post("/api/projects/{p}/ideas", .Later).post("/api/ideas/{i}", .Settle)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
 
-@derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str> }
-@derive(std.Json) priv struct PasswordBody { password: str, secret: str = "" }
+/// `fresh`: nobody has made the first account yet. `google` and `github`: whether these say who somebody is. `open`: whether anybody may make an account.
+/// `runs`: whether this is who runs the studio. `begins`: whether they may have a workspace of their own. `safe`: whether others may change games here.
+@derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str>, fresh: bool, google: bool, github: bool, open: bool, user: Option<User>, runs: bool, begins: bool, safe: bool, workspaces: Vec<Workspace> }
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
 @derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer>, room: i64, tight: bool }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
@@ -24,80 +28,106 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails 
     let (route, req) = ROUTES.resolve(req)?
     // Another website can make a browser send a form, but not JSON.
     if !req.is_safe() { bl.require_content_type(req, ["application/json"])? }
-    let is_open = match route { .Me | .LogIn | .Welcome => true, _ => false }
-    if !is_open { need_owner(req)? }
+    let is_open = match route { .Me | .LogIn | .SignUp | .Leave | .Social | .Enter | .Pass | .Welcome | .Offer => true, _ => false }
+    let user = if is_open { "" } else { who(req)? }
     // The login keeps its sessions by itself.
-    if req.is_safe() || is_open || route is .LogOut { return answer_to(route, req)? }
+    if req.is_safe() || is_open || route is .LogOut { return answer_to(route, req, user)? }
     let id = begin_whole()?
-    let got = provide { sql.InTx(id) } { try answer_to(route, req) }
+    let got = provide { sql.InTx(id) } { try answer_to(route, req, user) }
     end_whole(id, got is .Ok(_))?
     got?
 }
 
-priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
+priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     match route {
-        .LogIn => {
-            need_calm("login", visitor_of(req), 8, 4)?
-            log_in(req.json<PasswordBody>()?.password)?
-        }
-        .Welcome => {
+        .LogIn => { need_calm("login", visitor_of(req), 8, 4)?; log_in(req.json<SignBody>()?)? }
+        .SignUp => { need_calm("signup", visitor_of(req), 8, 4)?; sign_up(req.json<SignBody>()?)? }
+        .Leave => { need_calm("social", visitor_of(req), 20, 10)?; leave(req.json<KindBody>()?.kind)? }
+        .Social => { need_calm("social", visitor_of(req), 20, 10)?; come_back(req.json<SocialBody>()?)? }
+        .Enter => { need_calm("enter", visitor_of(req), 20, 10)?; end_enter(req.json<SecretBody>()?.secret)? }
+        .Pass => {
             need_calm("welcome", visitor_of(req), 8, 4)?
-            let body = req.json<PasswordBody>()?
-            welcome(body.secret, body.password)?
+            let u = pass_of(req.param("secret") ?? "")?
+            bl.Resp.json(200, PassAnswer { first: u.email == "", email: u.email.clone(), name: u.name.clone() }).with_header("cache-control", "no-store")
         }
+        .Welcome => { need_calm("welcome", visitor_of(req), 8, 4)?; welcome(req.param("secret") ?? "", req.json<SignBody>()?)? }
+        .Offer => { need_calm("offer", visitor_of(req), 20, 10)?; bl.Resp.json(200, offer_of(req.param("secret") ?? "")?).with_header("cache-control", "no-store") }
+        .Accept => bl.Resp.json(200, accept(user_of(user)?, req.param("secret") ?? "")?)
+        .Rename => {
+            let name = req.json<NameBody>()?.name
+            if name.trim() == "" { fail bl.invalid("name", "Say what others shall call you.") }
+            let _ = run("UPDATE users SET name = ? WHERE id = ?", [sql.text(tidy(name, "Somebody")), sql.text(user)])?
+            bl.Resp.empty(204)
+        }
+        .NewWorkspace => bl.Resp.json(201, Id { id: new_workspace(user_of(user)?, req.json<NameBody>()?.name)?.workspace.clone() })
+        .Workspace => bl.Resp.json(200, workspace_answer(enter(user, req.param("w") ?? "")?)?)
+        .NameWorkspace => { rename_workspace(enter(user, req.param("w") ?? "")?, req.json<NameBody>()?.name)?; bl.Resp.empty(204) }
+        .DropWorkspace => { drop_workspace(enter(user, req.param("w") ?? "")?)?; bl.Resp.empty(204) }
+        .Role => { let b = req.json<MemberBody>()?; change_role(enter(user, req.param("w") ?? "")?, b.user, b.role)?; bl.Resp.empty(204) }
+        .Invite => { let b = req.json<InviteBody>()?; bl.Resp.json(201, LinkAnswer { link: "${Settings.site().origin}/join/${invite(enter(user, req.param("w") ?? "")?, b.email, b.role)?}" }) }
+        .Uninvite => { drop_invite(enter(user, req.param("w") ?? "")?, req.param("i") ?? "")?; bl.Resp.empty(204) }
         .LogOut => {
             if req.session is .Some(s) { bl.Sessions.destroy(s.id)? }
             bl.Resp.empty(204).without_session()
         }
         .Me => {
             let site = Settings.site()
-            bl.Resp.json(200, MeAnswer { inside: is_inside(req), csrf: if req.session is .Some(s) { bl.csrf_token(s) } else { "" }, local: site.local, version: site.version.clone(), contact: site.contact.clone(), papers: papers() })
+            let id = if site.local { FIRST } else if req.session is .Some(s) { s.data.clone() } else { "" }
+            let u = if id == "" { Option<User>.None } else { maybe<User>("SELECT id, email, name FROM users WHERE id = ?", [sql.text(id)])? }
+            bl.Resp.json(200, MeAnswer {
+                inside: is_inside(req), csrf: if req.session is .Some(s) { bl.csrf_token(s) } else { "" }, local: site.local, version: site.version.clone(), contact: site.contact.clone(), papers: papers()
+                fresh: !site.local && is_fresh()?, google: site.google != "", github: site.github != "", open: is_listed("somebody@somewhere", site.signup_allow, false), runs: id == FIRST, safe: is_safe()
+                begins: if u is .Some(one) { may_begin(one) } else { false }, workspaces: if id == "" { [] } else { workspaces_of(id)? }, user: u
+            }).with_header("cache-control", "no-store")
         }
         .State => {
             let seen = Presence.seen()
-            let tool = chosen_tool()
-            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers()?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), room: Presence.room(), tight: Presence.room() >= 0 && Presence.room() < TIGHT, fence: Settings.site().fence.clone() })
+            let tool = chosen_tool(user)
+            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(user), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers(user)?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), room: Presence.room(), tight: Presence.room() >= 0 && Presence.room() < TIGHT, fence: Settings.site().fence.clone() })
         }
         .Choose => {
             let b = req.json<ChoiceBody>()?
             if b.model.len() > 100 || b.model.contains(" ") || b.model.starts_with("-") { fail bl.invalid("model", "This is not the name of a model.") }
-            let _ = run("INSERT INTO choices (name, value) VALUES ('helper', ?), ('model', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", [sql.text(b.helper), sql.text(b.model)])?
+            let _ = run("UPDATE users SET helper = ?, model = ? WHERE id = ?", [sql.text(b.helper), sql.text(b.model), sql.text(user)])?
             bl.Resp.empty(204)
         }
-        .NewComputer => new_computer()?
-        .ForgetComputer => { forget_computer(req.param("c") ?? "")?; bl.Resp.empty(204) }
-        .NewProject => new_project(req.json<NewProject>()?)?
+        .NewComputer => new_computer(user)?
+        .ForgetComputer => { forget_computer(req.param("c") ?? "", user)?; bl.Resp.empty(204) }
+        .NewProject => new_project(enter(user, req.param("w") ?? "")?, req.json<NewProject>()?)?
         .Project => {
             let id = req.param("p") ?? ""
+            let _ = may(user, id, .Viewer)?
             let _ = run("UPDATE projects SET opened = ? WHERE id = ? AND opened < ?", [sql.int(now_ms()), sql.text(id), sql.int(now_ms() - 60_000)])?
-            project_answer(id)?
+            project_answer(id, user)?
         }
-        .Forget => { forget(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
-        .Again => { again(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
-        .Engine => { renew_engine(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
-        .Live => bl.Resp.live("project ${project_of(req.param("p") ?? "")?.id}")
-        .Part => { correct_part(project_of(req.param("p") ?? "")?, req.param("part") ?? "", req.json<PartBody>()?)?; bl.Resp.empty(204) }
-        .Keep => keep_numbers(project_of(req.param("p") ?? "")?, req.param("part") ?? "", req.json<KeepBody>()?)?
-        .Ask => ask_for(project_of(req.param("p") ?? "")?, req.param("part") ?? "", req.json<AskBody>()?)?
-        .Stop => { if !order(version_of(req.param("v") ?? "")?, Orders { stop: true })? { fail .Conflict }; bl.Resp.empty(204) }
-        .Time => { more_time(version_of(req.param("v") ?? "")?, req.json<TimeBody>()?.minutes)?; bl.Resp.empty(204) }
+        .Forget => { forget(reach(user, req.param("p") ?? "", .Admin)?)?; bl.Resp.empty(204) }
+        .Again => { again(reach(user, req.param("p") ?? "", .Editor)?, user)?; bl.Resp.empty(204) }
+        .Engine => { renew_engine(reach(user, req.param("p") ?? "", .Editor)?)?; bl.Resp.empty(204) }
+        .Live => bl.Resp.live("project ${reach(user, req.param("p") ?? "", .Viewer)?.id}")
+        .Part => { correct_part(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<PartBody>()?)?; bl.Resp.empty(204) }
+        .Keep => keep_numbers(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<KeepBody>()?, user)?
+        .Ask => ask_for(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<AskBody>()?, user)?
+        .Stop => { if !order(reach_version(user, req.param("v") ?? "")?, Orders { stop: true })? { fail .Conflict }; bl.Resp.empty(204) }
+        .Time => { more_time(reach_helper(user, req.param("v") ?? "")?, req.json<TimeBody>()?.minutes)?; bl.Resp.empty(204) }
         .Say => {
             let words = need_words("words", req.json<WordsBody>()?.words)?
-            if !order(version_of(req.param("v") ?? "")?, Orders { words: [words] })? { fail .Conflict }
+            if !order(reach_helper(user, req.param("v") ?? "")?, Orders { words: [words] })? { fail .Conflict }
             bl.Resp.empty(204)
         }
-        .Put => { put(version_of(req.param("v") ?? "")?)?; bl.Resp.empty(204) }
-        .Out => { throw_away(version_of(req.param("v") ?? "")?, false)?; bl.Resp.empty(204) }
-        .Back => { throw_away(version_of(req.param("v") ?? "")?, true)?; bl.Resp.empty(204) }
-        .Held => { decide_held(req.param("h") ?? "", req.json<AllowBody>()?.allow)?; bl.Resp.empty(204) }
-        .Play => { build_to_play(project_of(req.param("p") ?? "")?)?; bl.Resp.empty(204) }
-        .Idea => { write_idea(project_of(req.param("p") ?? "")?, req.json<IdeaBody>()?)?; bl.Resp.empty(204) }
-        .To => { go_back(project_of(req.param("p") ?? "")?, req.json<ToBody>()?.commit)?; bl.Resp.empty(204) }
-        .NewPart => new_part(project_of(req.param("p") ?? "")?, req.json<NewPartBody>()?)?
-        .Later => { keep_for_later(project_of(req.param("p") ?? "")?, req.json<LaterBody>()?)?; bl.Resp.empty(204) }
-        .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state)?; bl.Resp.empty(204) }
-        .Projects => bl.Resp.json(200, projects()?)
+        .Put => { put(reach_version(user, req.param("v") ?? "")?)?; bl.Resp.empty(204) }
+        .Out => { throw_away(reach_version(user, req.param("v") ?? "")?, false)?; bl.Resp.empty(204) }
+        .Back => { throw_away(reach_version(user, req.param("v") ?? "")?, true)?; bl.Resp.empty(204) }
+        .Held => { decide_held(req.param("h") ?? "", req.json<AllowBody>()?.allow, user)?; bl.Resp.empty(204) }
+        .Play => { build_to_play(reach(user, req.param("p") ?? "", .Viewer)?)?; bl.Resp.empty(204) }
+        .Idea => { write_idea(reach(user, req.param("p") ?? "", .Editor)?, req.json<IdeaBody>()?)?; bl.Resp.empty(204) }
+        .To => { go_back(reach(user, req.param("p") ?? "", .Editor)?, req.json<ToBody>()?.commit)?; bl.Resp.empty(204) }
+        .NewPart => new_part(reach(user, req.param("p") ?? "", .Editor)?, req.json<NewPartBody>()?, user)?
+        .Later => { keep_for_later(reach(user, req.param("p") ?? "", .Viewer)?, req.json<LaterBody>()?, user)?; bl.Resp.empty(204) }
+        .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state, user)?; bl.Resp.empty(204) }
+        .Projects => bl.Resp.json(200, projects(enter(user, req.param("w") ?? "")?)?)
         .Games => {
+            // What lies on the computer of the studio is for whoever runs it.
+            if user != FIRST { fail .Forbidden }
             let looked = Presence.around() is .Some(_)
             let taken = rows<Folder>("SELECT folder FROM projects UNION SELECT source FROM projects", [])?
             let found = Presence.around() ?? Around { places: [], games: [] }

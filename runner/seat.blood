@@ -84,6 +84,16 @@ priv fn share_folder(folder: str, user: str) needs { Tools } fails { Trouble } {
     if !got.good { fail Trouble { why: "The folder $folder cannot be shared: ${last_line(got.err)}" } }
 }
 
+/// What builds of one workspace leave in the home of a user must not wait there for the next one, so it is empty for each other workspace.
+priv fn move_in(user: str, workspace: str) needs { Tools } fails { Trouble } {
+    let sign = "${workshop()}/seats/$user.of"
+    if (std.sys.Fs.read_text(sign) ?? "") == workspace { return }
+    let home = "${workshop()}/seats/$user"
+    clear_folder(home, user)
+    if std.sys.Fs.exists(home) ?? true { fail Trouble { why: "What another workspace left in $home cannot be cleared." } }
+    std.sys.write_text(sign, workspace) ?? ()
+}
+
 /// The home of such a user, which keeps what Blood built for it.
 priv fn make_home(user: str) needs { Tools } fails { Trouble } {
     let home = "${workshop()}/seats/$user"

@@ -34,7 +34,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-30 for the whole game. One part goes back when an old version of it is put in again, which no walk tries yet |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
-| 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | **proven** 2026-12-29 |
+| 3.1 | Make the first account with the link in the log; nobody else can | `node tools/try/login.mjs` | **built** again 2026-12-30, with accounts instead of one password |
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
@@ -42,6 +42,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
 | 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs`, and `node tools/try/clear.mjs --image` | **proven** 2026-12-30 |
 | 3.8 | Go on when a helper eats the memory, starts programs without end, or fills the disk | `node tools/try/limits.mjs --image` | **proven** 2026-12-30 |
+| 3.9 | Work with several people in a workspace, each with an account and what they may do, and log in with GitHub or Google | `node tools/try/people.mjs` | **built** 2026-12-30. The walk has a stand-in for GitHub: nobody tried the real one, nor Google |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-30, not tried on a phone |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
@@ -67,6 +68,7 @@ is built before it is answered, see [the plan](../PLAN.md#milestone-1-one-mechan
 1. Is it good: does changing one mechanic, and one round with the whole game, feel right, look right, and help? What has to be different?
 2. How large is the server: processor, memory, disk? Until then the numbers of the goal are for 4 threads and 8 GB.
 3. Shall helpers work on the server with a paid key of a model, or only on a computer of the owner? Until then both are built, and the key is off. (3.2, 3.5)
+   For others in the studio the helper of the server works only in the workspaces of whoever runs it. Is that right?
 4. Row 1.9 needs a login of Claude Code. Who has one runs `node tools/try/claude.mjs`.
 
 ## What was learned

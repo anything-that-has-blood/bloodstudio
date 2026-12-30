@@ -1,31 +1,146 @@
-import { Settings as Cog, FolderOpen, Gamepad2, Plus } from 'bloodicons/nodes'
+import { ChevronDown, Settings as Cog, FolderOpen, Gamepad2, Plus, Users } from 'bloodicons/nodes'
 import { createSignal, For, Show } from 'solid-js'
 import { ago, type Games, type Me, type Project, post } from '../api'
 import { load } from '../load'
+import { lookAgain, me, pick, workspace } from '../me'
 import { kindOf, pictureAt } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
-import { Act, Icon, Trouble, useWork } from '../ui'
+import { Act, Icon, menuUnder, Sheet, Trouble, useWork } from '../ui'
 
-export const HOME: Place[] = [
+export const HOME = (): Place[] => [
   { text: 'Projects', icon: FolderOpen, to: '/' },
+  ...(me()?.local ? [] : [{ text: 'People', icon: Users, to: '/people' }]),
   { text: 'Settings', icon: Cog, to: '/settings' },
 ]
 
+/** Which workspace this is, and the way to the others. */
+export function Here() {
+  const making = useWork()
+  const [open, setOpen] = createSignal(false)
+  const [name, setName] = createSignal('')
+  const others = () => me()?.workspaces ?? []
+  return (
+    <Show when={!me()?.local && workspace()}>
+      {(w) => (
+        <>
+          <span class="quiet" aria-hidden="true">
+            /
+          </span>
+          <Show when={others().length > 1 || me()?.begins} fallback={<span class="quiet cut">{w().name}</span>}>
+            <button
+              type="button"
+              class="btn plain"
+              aria-label={`Workspace: ${w().name}`}
+              aria-haspopup="menu"
+              onClick={(e) =>
+                menuUnder(e, [
+                  ...others().map((one) => ({
+                    text: one.name,
+                    on: one.id === w().id,
+                    do: () => {
+                      pick(one.id)
+                      go('/')
+                    },
+                  })),
+                  ...(me()?.begins ? [{ text: 'New workspace', icon: Plus, line: true, do: () => setOpen(true) }] : []),
+                ])
+              }
+            >
+              <span class="cut">{w().name}</span>
+              <Icon of={ChevronDown} size={14} />
+            </button>
+          </Show>
+          <Show when={open()}>
+            <Sheet title="New workspace" close={() => setOpen(false)}>
+              <form
+                class="stack"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  making.run(async () => {
+                    const { id } = await post<{ id: string }>('/workspaces', { name: name() })
+                    await lookAgain()
+                    pick(id)
+                    setOpen(false)
+                    go('/')
+                  })
+                }}
+              >
+                <p class="quiet">It has projects and people of its own. Nobody else sees them.</p>
+                <label class="stack">
+                  Name
+                  <input
+                    class="input"
+                    required
+                    maxlength={80}
+                    value={name()}
+                    onInput={(e) => setName(e.currentTarget.value)}
+                  />
+                </label>
+                <Trouble of={making} />
+                <div class="row">
+                  <Act of={making} class="btn main push" text="Make it" now="Making it" />
+                </div>
+              </form>
+            </Sheet>
+          </Show>
+        </>
+      )}
+    </Show>
+  )
+}
+
 export function Home(props: { me: Me }) {
-  const projects = load<Project[]>('/projects')
+  return (
+    <Show
+      when={workspace()?.id}
+      keyed
+      fallback={
+        <Shell title="Projects" menu={HOME()}>
+          <div class="empty">
+            <h2>You are in no workspace</h2>
+            <p class="quiet">Ask somebody here to invite {props.me.user?.email}, and open the link that you get.</p>
+          </div>
+        </Shell>
+      }
+    >
+      {(id) => <Projects me={props.me} id={id} />}
+    </Show>
+  )
+}
+
+function Projects(props: { me: Me; id: string }) {
+  const projects = load<Project[]>(`/workspaces/${props.id}/projects`)
+  const may = () => workspace()?.role !== 'viewer'
   return (
     <Show
       when={projects.now()}
       fallback={
-        <Shell title="Projects" menu={HOME}>
+        <Shell title="Projects" menu={HOME()} bar={<Here />}>
           <Wait what="Loading" lost={projects.lost()} again={projects.again} />
         </Shell>
       }
     >
       {(all) => (
-        <Show when={all().length > 0} fallback={<Open me={props.me} />}>
-          <Shell title="Projects" menu={HOME}>
+        <Show
+          when={all().length > 0}
+          fallback={
+            <Show
+              when={may()}
+              fallback={
+                <Shell title="Projects" menu={HOME()} bar={<Here />}>
+                  <div class="empty">
+                    <h2>There is no game here yet</h2>
+                    <p class="quiet">Somebody who may change games in this workspace can open one.</p>
+                  </div>
+                </Shell>
+              }
+            >
+              <Open me={props.me} />
+            </Show>
+          }
+        >
+          <Shell title="Projects" menu={HOME()} bar={<Here />}>
             <ul class="games">
               <For each={all()} keyed={(p) => p.id}>
                 {(p) => (
@@ -60,7 +175,7 @@ export function Home(props: { me: Me }) {
                   </li>
                 )}
               </For>
-              <li>
+              <li hidden={!may()}>
                 <a class="game another" href="/open">
                   <Icon of={Plus} size={24} />
                   <strong>Open another game</strong>
@@ -95,10 +210,11 @@ const WAY = [
 export function Open(props: { me: Me }) {
   const opening = useWork()
   const [from, setFrom] = createSignal('')
-  const games = load<Games>('/games', 2000, (now) => now?.looked === true)
-  const open = (from: string) => async () => go(`/p/${(await post<{ id: string }>('/projects', { from })).id}`)
+  const games = props.me.local ? load<Games>('/games', 2000, (now) => now?.looked === true) : { now: () => undefined }
+  const open = (from: string) => async () =>
+    go(`/p/${(await post<{ id: string }>(`/workspaces/${workspace()?.id}/projects`, { from })).id}`)
   return (
-    <Shell title="Open a game" menu={HOME}>
+    <Shell title="Open a game" menu={HOME()} bar={<Here />}>
       <div class="begin">
         <h2>Which game do you want to work on?</h2>
         <Show when={props.me.local && !(games.now()?.looked && games.now()?.places.length === 0)}>
@@ -158,7 +274,7 @@ export function Open(props: { me: Me }) {
               opening.run(open(from()))
             }}
           >
-            <label for="from">Folder or address</label>
+            <label for="from">{props.me.runs ? 'Folder or address' : 'Address'}</label>
             <div class="row">
               <input
                 class="input"

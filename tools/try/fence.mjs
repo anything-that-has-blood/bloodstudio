@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { docker } from './container.mjs'
 import { git } from './game.mjs'
 import { shoot, sleep, soundFor, until, walk } from './kit.mjs'
-import { bring, inImage } from './part.mjs'
+import { ask, bring, inImage } from './part.mjs'
 
 /** A name and words that would do something if the page took them as HTML. */
 const CODE = '<img src=x onerror=caught()>'
@@ -122,6 +122,18 @@ await walk({
         const got = studio.asRoot('sh', '-c', `setpriv --reuid=${user} --regid=${user} --clear-groups curl -sS --max-time 5 https://1.1.1.1/ 2>&1 || true`)
         assert.match(got, /refused|Could not connect|Failed to connect/i)
       }
+    },
+    'what builds of another workspace left behind is gone before one begins here': async () => {
+      const seats = '/app/data/work/seats'
+      assert.match(studio.asRoot('sh', '-c', `cat ${seats}/work*.of`), /^home/)
+      studio.asRoot('sh', '-c', `for u in 1 2 3 4; do h=${seats}/work$u; [ -d $h/tmp ] || continue; echo secret > $h/tmp/left; chown work$u:work$u $h/tmp/left; printf another > $h.of; done`)
+      const left = () => studio.asRoot('sh', '-c', `cd ${seats}; for u in work*.of; do echo "$(cat $u) $(ls \${u%.of}/tmp/left 2>/dev/null)"; done`).split('\n')
+      assert(left().every((l) => l.startsWith('another ')), left().join('\n'))
+      const { id } = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3' }], words: 'pace 3' })
+      await until(async () => (await studio.whole()).versions.find((v) => v.id === id)?.ready, 'it is built', 300_000)
+      const now = left().filter((l) => l.startsWith('home'))
+      assert(now.length > 0, left().join('\n'))
+      for (const one of now) assert.equal(one.trim(), 'home', 'it is still there')
     },
   }),
 })

@@ -111,7 +111,7 @@ await walk({
         }, 'the port is free again', 90_000)
     }
     await ask(studio, 'DELETE', `/projects/${studio.id}`)
-    const { id } = await ask(studio, 'POST', '/projects', { from: folder })
+    const { id } = await ask(studio, 'POST', '/workspaces/home/projects', { from: folder })
     studio.id = id
     await begun('bring')
     await power()

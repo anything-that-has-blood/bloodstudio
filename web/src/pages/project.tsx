@@ -107,6 +107,9 @@ export function Bar(props: { of: Project }) {
           </a>
         )}
       </Show>
+      <Show when={p() && !props.of.may()}>
+        <span class="quiet small push">You can look and play here</span>
+      </Show>
       <a class="btn play" href={`/p/${props.of.id}/play`}>
         <Icon of={Go} />
         Play
@@ -250,7 +253,7 @@ export function Wrong(props: { of: Project }) {
     <Show when={props.of.now()?.trouble}>
       <div class="note stack" role="alert">
         <p>{props.of.now()?.trouble}</p>
-        <Show when={props.of.now()?.old_engine}>
+        <Show when={props.of.now()?.old_engine && props.of.may()}>
           <div class="row">
             <Act
               of={mending}
@@ -262,7 +265,7 @@ export function Wrong(props: { of: Project }) {
             />
           </div>
         </Show>
-        <Show when={!props.of.now()?.program && !props.of.now()?.old_engine}>
+        <Show when={!props.of.now()?.program && !props.of.now()?.old_engine && props.of.may()}>
           <div class="row">
             <Act of={mending} text="Try again" now="Trying" do={() => post(`/projects/${props.of.id}/again`)} />
           </div>
@@ -297,19 +300,21 @@ function Overview(props: { of: Project }) {
             value={word()}
             onInput={(e) => setWord(e.currentTarget.value)}
           />
-          <Act
-            of={looking}
-            text="Look at the files again"
-            now="Looking"
-            icon={RotateCw}
-            only
-            class="btn icon"
-            do={() => post(`/projects/${props.of.id}/again`)}
-          />
-          <button type="button" class="btn main" onClick={() => setMaking(true)}>
-            <Icon of={Plus} />
-            New part
-          </button>
+          <Show when={props.of.may()}>
+            <Act
+              of={looking}
+              text="Look at the files again"
+              now="Looking"
+              icon={RotateCw}
+              only
+              class="btn icon"
+              do={() => post(`/projects/${props.of.id}/again`)}
+            />
+            <button type="button" class="btn main" onClick={() => setMaking(true)}>
+              <Icon of={Plus} />
+              New part
+            </button>
+          </Show>
         </>
       }
     >
@@ -331,18 +336,20 @@ function Overview(props: { of: Project }) {
         <div class="row quiet small">
           <Icon of={Folder} />
           <span class="mono">{p().folder}</span>
-          <Act
-            of={looking}
-            what="forget"
-            class="btn plain"
-            text="Take it off the list"
-            now="Taking it off"
-            sure={`Take ${p().name} off the list? The studio forgets its versions. The folder stays as it is.`}
-            do={async () => {
-              await remove(`/projects/${props.of.id}`)
-              go('/')
-            }}
-          />
+          <Show when={props.of.leads()}>
+            <Act
+              of={looking}
+              what="forget"
+              class="btn plain"
+              text="Take it off the list"
+              now="Taking it off"
+              sure={`Take ${p().name} off the list? The studio forgets its versions. The folder stays as it is.`}
+              do={async () => {
+                await remove(`/projects/${props.of.id}`)
+                go('/')
+              }}
+            />
+          </Show>
         </div>
       </div>
       <Show when={making()}>
@@ -375,7 +382,10 @@ function Made(props: { of: Project }) {
                   <Portrait of={props.of} part={v().part} picture={v().picture} />
                   <strong>{nameOf(props.of.now(), v().part)?.name}</strong>
                   <span class="quiet cut">{v().words}</span>
-                  <span class="quiet small push">{helperName(v().helper, v().place)}</span>
+                  <span class="quiet small push">
+                    {helperName(v().helper, v().place)}
+                    {!v().mine && v().by ? `, for ${v().by}` : ''}
+                  </span>
                 </a>
               </li>
             )}

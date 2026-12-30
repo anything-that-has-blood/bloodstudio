@@ -1,0 +1,239 @@
+/// Who may do what. A project belongs to a workspace, and a workspace has members. Nobody gets at a project without `enter`, which looks up that they belong to its workspace.
+/// What belongs to others is as good as not there.
+namespace server
+
+/// The account of whoever runs this studio. It is there from the beginning, without an address until somebody opens the link in the log. On a computer of one's own
+/// everybody who gets in is this one.
+const FIRST: str = "first"
+/// The workspace of that account, which has all projects from before there were accounts.
+const HOME: str = "home"
+const INVITED_MS: i64 = 14 * DAY
+const MOST_WORKSPACES: i64 = 20
+const MOST_PEOPLE: i64 = 100
+
+@derive(Copy, Eq) enum Role { Viewer, Editor, Admin, Owner }
+
+fn Role.rank(r: Role) -> u8 { match r { .Viewer => 0, .Editor => 1, .Admin => 2, .Owner => 3 } }
+fn Role.word(r: Role) -> str { match r { .Viewer => "viewer", .Editor => "editor", .Admin => "admin", .Owner => "owner" } }
+priv fn role_of(word: str) -> Role fails { bl.Fail } { match word { "viewer" => .Viewer, "editor" => .Editor, "admin" => .Admin, "owner" => .Owner, _ => fail bl.invalid("role", "This is not a role.") } }
+
+@derive(std.Json, sql.Row) priv struct User { id: str, email: str, name: str }
+@derive(sql.Row) priv struct RoleRow { role: str }
+/// Somebody in a workspace to which they belong. Only `enter` makes one.
+struct Member { workspace: str, user: str, role: Role }
+
+fn Member.need(m: Member, least: Role) fails { bl.Fail } { if m.role.rank() < least.rank() { fail .Forbidden } }
+
+priv fn enter(user: str, workspace: str) -> Member needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let role = role_of(row<RoleRow>("SELECT role FROM members WHERE workspace = ? AND user = ?", [sql.text(workspace), sql.text(user)])?.role)?
+    Member { workspace: workspace.clone(), user: user.clone(), role: if user == FIRST || is_safe() { role } else { Role.Viewer } }
+}
+
+priv fn user_of(id: str) -> User needs { sql.Db, bl.Log } fails { bl.Fail } { row<User>("SELECT id, email, name FROM users WHERE id = ?", [sql.text(id)])? }
+
+@derive(std.Json, sql.Row) priv struct Workspace { id: str, name: str, role: str }
+@derive(std.Json, sql.Row) priv struct Person { id: str, email: str, name: str, role: str }
+@derive(std.Json, sql.Row) priv struct Invite { id: str, email: str, role: str, expires: i64 }
+/// What an invitation opens, for whoever has its link.
+@derive(std.Json, sql.Row) priv struct Offer { workspace: str, name: str, email: str, role: str }
+@derive(std.Json) priv struct WorkspaceAnswer { id: str, name: str, role: str, people: Vec<Person>, invites: Vec<Invite> }
+@derive(std.Json) priv struct NameBody { name: str }
+@derive(std.Json) priv struct MemberBody { user: str, role: str }
+@derive(std.Json) priv struct InviteBody { email: str, role: str }
+@derive(std.Json) priv struct LinkAnswer { link: str }
+
+priv fn workspaces_of(user: str) -> Vec<Workspace> needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    rows<Workspace>("SELECT w.id, w.name, m.role FROM members m JOIN workspaces w ON w.id = m.workspace WHERE m.user = ? ORDER BY w.created", [sql.text(user)])?.map({ w => if user == FIRST || is_safe() { w.clone() } else { Workspace { role: "viewer", ..w.clone() } } })
+}
+
+/// Whoever was invited works in the workspaces of others. One of their own is for whoever runs the studio, and whom they let in by themselves.
+priv fn may_begin(user: User) -> bool needs { Settings } { user.id == FIRST || is_safe() && is_listed(user.email, Settings.site().signup_allow, true) }
+
+priv fn new_workspace(user: User, name: str) -> Member needs { Shop } fails { bl.Fail } {
+    if !may_begin(user) { fail .Forbidden }
+    if count("SELECT count(*) FROM members WHERE user = ? AND role = 'owner'", [sql.text(user.id)])? >= MOST_WORKSPACES { fail bl.invalid("name", "You have $MOST_WORKSPACES workspaces already.") }
+    let id = new_id(12)?
+    let _ = run("INSERT INTO workspaces (id, name, created) VALUES (?, ?, ?)", [sql.text(id), sql.text(tidy(name, "Workspace")), sql.int(now_ms())])?
+    let _ = run("INSERT INTO members (workspace, user, role) VALUES (?, ?, 'owner')", [sql.text(id), sql.text(user.id)])?
+    enter(user.id, id)?
+}
+
+priv fn rename_workspace(m: Member, name: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    m.need(.Admin)?
+    if name.trim() == "" { fail bl.invalid("name", "Give it a name.") }
+    let _ = run("UPDATE workspaces SET name = ? WHERE id = ?", [sql.text(tidy(name, "Workspace")), sql.text(m.workspace)])?
+}
+
+/// Only an empty one goes, so that nobody loses a game with it.
+priv fn drop_workspace(m: Member) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    m.need(.Owner)?
+    if m.workspace == HOME { fail bl.invalid("workspace", "The first workspace of a studio stays.") }
+    if count("SELECT count(*) FROM projects WHERE workspace = ?", [sql.text(m.workspace)])? > 0 { fail bl.invalid("workspace", "There are projects in it. Take them off the list first.") }
+    let _ = run("DELETE FROM workspaces WHERE id = ?", [sql.text(m.workspace)])?
+}
+
+priv fn workspace_answer(m: Member) -> WorkspaceAnswer needs { Shop } fails { bl.Fail } {
+    let w = row<Workspace>("SELECT id, name, '' AS role FROM workspaces WHERE id = ?", [sql.text(m.workspace)])?
+    WorkspaceAnswer {
+        id: w.id.clone(), name: w.name.clone(), role: m.role.word()
+        people: rows<Person>("SELECT u.id, u.email, u.name, m.role FROM members m JOIN users u ON u.id = m.user WHERE m.workspace = ? ORDER BY u.name", [sql.text(m.workspace)])?
+        invites: if m.role.rank() < Role.Admin.rank() { [] } else { rows<Invite>("SELECT id, email, role, expires FROM invites WHERE workspace = ? AND expires > ? ORDER BY email", [sql.text(m.workspace), sql.int(now_ms())])? }
+    }
+}
+
+/// Changes what somebody may do. With an empty role they leave. The one owner stays until they make somebody else the owner.
+priv fn change_role(m: Member, user: str, role: str) needs { Shop } fails { bl.Fail } {
+    let them = enter(user, m.workspace)?
+    if role == "" && user == m.user {
+        if m.role == .Owner { fail bl.invalid("role", "The owner cannot leave. Make somebody else the owner first.") }
+        return take_out(them)?
+    }
+    m.need(.Admin)?
+    if them.role == .Owner || them.role == .Admin && m.role != .Owner { fail .Forbidden }
+    if role == "" { return take_out(them)? }
+    let to = role_of(role)?
+    if to.rank() >= Role.Admin.rank() { m.need(.Owner)? }
+    if to == .Owner && m.workspace == HOME { fail bl.invalid("role", "The first workspace stays with whoever runs the studio.") }
+    let _ = run("UPDATE members SET role = ? WHERE workspace = ? AND user = ?", [sql.text(to.word()), sql.text(m.workspace), sql.text(user)])?
+    if to == .Owner { let _ = run("UPDATE members SET role = 'admin' WHERE workspace = ? AND user = ?", [sql.text(m.workspace), sql.text(m.user)])? }
+}
+
+/// What a helper on their computer does in this workspace ends too, since it has the files of the game.
+priv fn take_out(m: Member) needs { Shop } fails { bl.Fail } {
+    let _ = run("DELETE FROM members WHERE workspace = ? AND user = ?", [sql.text(m.workspace), sql.text(m.user)])?
+    for j in rows<JobRow>("$JOB state != 'done' AND place IN (SELECT id FROM computers WHERE user = ?) AND project IN (SELECT id FROM projects WHERE workspace = ?)", [sql.text(m.user), sql.text(m.workspace)])? {
+        finish(j, "", "Whoever asked for this is not in the workspace any more. What the helper had made until then is here.")?
+    }
+}
+
+/// Gives the secret of a link that lets the owner of this address in.
+priv fn invite(m: Member, email: str, role: str) -> str needs { Shop } fails { bl.Fail } {
+    m.need(.Admin)?
+    let address = tidy_email(email)?
+    let to = role_of(role)?
+    if to == .Owner { fail bl.invalid("role", "A workspace has one owner.") }
+    if to != .Viewer && !is_safe() { fail bl.invalid("role", "On this server others can only look and play. Start its container with --cap-add NET_ADMIN, so that nothing they bring reaches your data.") }
+    if to == .Admin { m.need(.Owner)? }
+    let w = sql.text(m.workspace)
+    if count("SELECT count(*) FROM members m JOIN users u ON u.id = m.user WHERE m.workspace = ? AND u.email = ?", [w.clone(), sql.text(address)])? > 0 { fail bl.invalid("email", "They are in this workspace already.") }
+    if count("SELECT (SELECT count(*) FROM members WHERE workspace = ?1) + (SELECT count(*) FROM invites WHERE workspace = ?1)", [w.clone()])? >= MOST_PEOPLE { fail bl.invalid("email", "A workspace has room for $MOST_PEOPLE people.") }
+    let secret = new_secret()?
+    let _ = run("DELETE FROM invites WHERE workspace = ? AND email = ? OR expires < ?", [w.clone(), sql.text(address), sql.int(now_ms())])?
+    let _ = run("INSERT INTO invites (id, workspace, email, role, secret, expires) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), w, sql.text(address), sql.text(to.word()), sql.text(hash_of(secret)), sql.int(now_ms() + INVITED_MS)])?
+    secret
+}
+
+priv fn drop_invite(m: Member, id: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    m.need(.Admin)?
+    let _ = run("DELETE FROM invites WHERE workspace = ? AND id = ?", [sql.text(m.workspace), sql.text(id)])?
+}
+
+priv fn offer_of(secret: str) -> Offer needs { sql.Db, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    row<Offer>("SELECT i.workspace, w.name, i.email, i.role FROM invites i JOIN workspaces w ON w.id = i.workspace WHERE i.secret = ? AND i.expires > ?", [sql.text(hash_of(secret)), sql.int(now_ms())])?
+}
+
+/// An invitation is for one address, so a link that went astray lets nobody else in.
+priv fn accept(user: User, secret: str) -> Id needs { sql.Db, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let o = offer_of(secret)?
+    if o.email != user.email { fail .Forbidden }
+    let _ = run("INSERT OR IGNORE INTO members (workspace, user, role) VALUES (?, ?, ?)", [sql.text(o.workspace), sql.text(user.id), sql.text(o.role)])?
+    let _ = run("DELETE FROM invites WHERE secret = ?", [sql.text(hash_of(secret))])?
+    Id { id: o.workspace.clone() }
+}
+
+// ── The ways to a project ──
+
+/// Whoever asks. On a computer of one's own it is always the first account.
+priv fn who(req: bl.Req) -> str needs { Settings } fails { bl.Fail } {
+    if Settings.site().local { return FIRST }
+    let s = bl.require_session(req)?
+    if !req.is_safe() { bl.require_csrf(req)? }
+    s.data.clone()
+}
+
+@derive(sql.Row) priv struct Inside { workspace: str }
+
+priv fn may(user: str, project: str, least: Role) -> Role needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let m = enter(user, row<Inside>("SELECT workspace FROM projects WHERE id = ?", [sql.text(project)])?.workspace)?
+    m.need(least)?
+    m.role
+}
+
+priv fn reach(user: str, project: str, least: Role) -> ProjectRow needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let _ = may(user, project, least)?
+    project_of(project)?
+}
+
+priv fn reach_version(user: str, id: str) -> VersionRow needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let v = version_of(id)?
+    let _ = may(user, v.project, .Editor)?
+    v
+}
+
+/// The same, to say something to the helper that makes it. One on the computer of somebody listens only to them, since it can do there what they can.
+priv fn reach_helper(user: str, id: str) -> VersionRow needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let v = reach_version(user, id)?
+    if v.place != "" && v.author != user { fail bl.invalid("version", "This helper works on the computer “${v.place}” and listens only to whoever asked for it.") }
+    v
+}
+
+/// Whether the helpers, the folders and the Git login of the server itself are for this workspace. They belong to whoever runs the studio, and so they are for their workspaces.
+priv fn is_ours(workspace: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT count(*) FROM members WHERE workspace = ? AND user = ? AND role = 'owner'", [sql.text(workspace), sql.text(FIRST)])? > 0 }
+
+@derive(sql.Row) priv struct Named { id: str, name: str }
+
+/// The names of all who made something in a project, also of those who left.
+priv fn names_in(project: str) -> Vec<Named> needs { sql.Db, bl.Log } fails { bl.Fail } {
+    rows<Named>("SELECT id, name FROM users WHERE id IN (SELECT author FROM versions WHERE project = ?1 UNION SELECT author FROM ideas WHERE project = ?1)", [sql.text(project)])?
+}
+priv fn name_in(names: Vec<Named>, id: str) -> str { if names.find({ n => n.id == id }) is .Some(n) { n.name.clone() } else { "" } }
+
+test "a role holds what the ones below it hold" {
+    let m = Member { workspace: "w", user: "u", role: .Editor }
+    assert (try m.need(.Viewer)) is .Ok(_) && (try m.need(.Editor)) is .Ok(_) && (try m.need(.Admin)) is .Err(.Forbidden)
+    for word in ["viewer", "editor", "admin", "owner"] { assert role_of(word)?.word() == word }
+}
+
+test "nobody gets into a workspace of others, and only the right ones change it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("people")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", signup_allow: "@yard.test" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory } {
+            let _ = sql.migrate(migrations())?
+            for (id, email) in [("ada", "ada@yard.test"), ("bob", "bob@else.test"), ("eve", "eve@yard.test")] { let _ = run("INSERT INTO users (id, email, name, created) VALUES (?, ?, ?, 0)", [sql.text(id), sql.text(email), sql.text(id)])? }
+            let ada = new_workspace(user_of("ada")?, "Boats")?
+            assert (try new_workspace(user_of("bob")?, "Mine")) is .Err(.Forbidden)
+            assert (try enter("bob", ada.workspace)) is .Err(.NotFound) && (try enter("ada", HOME)) is .Err(.NotFound)
+            let secret = invite(ada, " Bob@else.test ", "editor")?
+            assert (try accept(user_of("eve")?, secret)) is .Err(.Forbidden)
+            let _ = accept(user_of("bob")?, secret)?
+            assert (try accept(user_of("bob")?, secret)) is .Err(.NotFound)
+            let bob = enter("bob", ada.workspace)?
+            assert bob.role == .Editor && (try invite(bob, "eve@yard.test", "viewer")) is .Err(.Forbidden) && (try change_role(bob, "ada", "viewer")) is .Err(.Forbidden)
+            change_role(ada, "bob", "admin")?
+            let bob = enter("bob", ada.workspace)?
+            assert (try invite(bob, "eve@yard.test", "admin")) is .Err(.Forbidden) && (try change_role(bob, "ada", "")) is .Err(.Forbidden) && (try change_role(ada, "ada", "")) is .Err(_)
+            change_role(ada, "bob", "owner")?
+            assert enter("ada", ada.workspace)?.role == .Admin && enter("bob", ada.workspace)?.role == .Owner
+            change_role(enter("ada", ada.workspace)?, "ada", "")?
+            assert (try enter("ada", ada.workspace)) is .Err(.NotFound)
+        }
+    }
+}
+
+test "a studio from before there were accounts keeps all it had, for its first one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("before")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on" }) } {
+            let _ = sql.migrate(migrations().slice(0, 4))?
+            for one in ["INSERT INTO projects (id, name, kind, folder, created, opened) VALUES ('a', 'Boat', 'game', '/boat', 1, 1)", "INSERT INTO choices VALUES ('helper', 'claude@raven')", "INSERT INTO computers (id, name, key, code, expires, made) VALUES ('raven', 'raven', 'k', '', 0, 0)", "INSERT INTO owner VALUES (1, 'x.y')", "INSERT INTO sessions VALUES ('s', 'owner', 9)"] { let _ = run(one, [])? }
+            let _ = sql.migrate(migrations())?
+            assert is_fresh()? && first_link()?.is_some() && computers(FIRST)?.len() == 1
+            let _ = begin_first("ada@yard.test", "Ada", "", 1)?
+            assert !is_fresh()? && first_link()?.is_none() && (try begin_first("eve@yard.test", "Eve", "", 1)) is .Err(.Conflict)
+            assert reach(FIRST, "a", .Owner)?.name == "Boat" && workspaces_of(FIRST)?[0].name == "Ada's workspace"
+            assert row<Choice>("SELECT helper, model FROM users WHERE id = 'first'", [])?.helper == "claude@raven"
+        }
+    }
+}

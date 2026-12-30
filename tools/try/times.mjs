@@ -56,7 +56,7 @@ await walk({
     // A line inside a function. A changed constant takes about 2 s more, because Blood then looks at all that uses it.
     const seen = (word) => () =>
       until(async () => {
-        const answer = await fetch(`${home}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"from":""}' }).catch(() => undefined)
+        const answer = await fetch(`${home}/api/workspaces/home/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"from":""}' }).catch(() => undefined)
         return (await answer?.text())?.includes(word)
       }, `the program says ${word}`, 60_000)
     change('server/studio.blood', SAID, `${SAID} One`)
