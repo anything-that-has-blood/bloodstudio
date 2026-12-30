@@ -64,7 +64,7 @@ priv fn bring(job: Job, b: BringIn) -> str needs { Tools } fails { Trouble } {
         if branch != "" { words.append_cloned(["--branch", branch.clone()]) }
         words.append_cloned(["--", url.clone(), to.clone()])
         let got = run("", words, NO_PROMPT, 1200)?
-        if !got.good { fail Trouble { why: "The game cannot be loaded from $url: ${last_line(got.err)}" } }
+        if !got.good { fail Trouble { why: why_not_loaded(url, got.err, std.sys.Env.var("LOCAL") == .Some("1")) } }
         let there = if inner == "" { to } else { "$to/$inner" }
         if !(std.sys.Fs.exists(there) ?? false) { fail Trouble { why: "There is no folder $inner in $url." } }
         there

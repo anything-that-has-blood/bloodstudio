@@ -563,6 +563,28 @@ test "the address of a folder on GitHub" {
     assert repo == "https://github.com/you/tree.git" && branch == "" && inner == ""
 }
 
+/// What a person can do when Git gets nothing from an address. GitHub does not tell a private repository from one that is not there.
+/// On a server nobody has a terminal beside the page, and the login of their own computer does not count there.
+priv fn why_not_loaded(url: str, said: str, local: bool) -> str {
+    if !["could not read Username", "could not read Password", "Authentication failed", "Repository not found", "Permission denied (publickey", "' not found"].to_vec().any({ sign => said.contains(sign) }) {
+        return "The game cannot be loaded from $url: ${last_line(said)}"
+    }
+    let what = "$url does not open without a login. It is private, or the address is wrong."
+    if local {
+        "$what When the game is on this computer already, open its folder instead. Otherwise sign in once in a terminal, with: gh auth login. Say yes when it asks about Git, then try again."
+    } else {
+        "$what This studio runs on a server, and that server has no login for GitHub yet. A computer that you connected does not lend it its own. The page \"Private games\" in the README says how to give it one. Then try again."
+    }
+}
+
+test "a private address is explained, for the place where the studio runs" {
+    let closed = "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+    assert why_not_loaded("https://github.com/a/b", closed, true).contains("gh auth login")
+    assert !why_not_loaded("https://github.com/a/b", closed, false).contains("gh auth login") && why_not_loaded("https://github.com/a/b", closed, false).contains("on a server")
+    assert !why_not_loaded("https://github.com/a/b", "fatal: Remote branch ski not found in upstream origin", true).contains("private")
+    assert why_not_loaded("https://github.com/a/b", "fatal: unable to access: Could not resolve host: github.com", true).ends_with("Could not resolve host: github.com")
+}
+
 /// An address that Git may load from. Others could run a program, or read a file of this computer.
 priv fn is_address(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") || url.starts_with("ssh://") || url.starts_with("git@") }
 

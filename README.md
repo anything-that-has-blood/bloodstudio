@@ -58,6 +58,20 @@ studio.example.com {
 
 Start the studio with `-e ORIGIN=https://studio.example.com -e PROXY=forwarded`. `PROXY=forwarded` counts tries of the password for each visitor, from what the proxy says about them, and `PROXY=cloudflare` does it behind Cloudflare. Use neither without a proxy: a visitor could then say anything. Keep the port on `127.0.0.1`, so that nobody goes around the proxy.
 
+### Private games
+
+The studio opens an address on GitHub with the login that Git has where the studio runs. On your own computer that is yours: `gh auth login` is enough. A server has none, so give it one that can only read the games you want to work on:
+
+1. On GitHub, make a [fine-grained token](https://github.com/settings/personal-access-tokens/new): choose "Only select repositories" and, under "Contents", "Read-only".
+2. On the server, let Git keep a login, then open the repository once. It asks for a name, which is yours on GitHub, and a password, which is the token:
+
+```sh
+docker exec --user app studio git config --global credential.helper store
+docker exec -it --user app studio git ls-remote https://github.com/YOU/GAME HEAD
+```
+
+The token lies in the data folder, readable, where helpers cannot look. It is not in a backup. To take it away, delete it on GitHub. What you make stays in the studio: it does not send anything to GitHub yet.
+
 ### Let your own computer do the work
 
 The helper of a studio on a server can run on your computer, with the account of Claude Code or Codex that is signed in there. Install the program there, choose "Connect a computer" in the settings of the studio, and run the command that it shows:

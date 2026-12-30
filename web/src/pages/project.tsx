@@ -262,6 +262,11 @@ export function Wrong(props: { of: Project }) {
             />
           </div>
         </Show>
+        <Show when={!props.of.now()?.program && !props.of.now()?.old_engine}>
+          <div class="row">
+            <Act of={mending} text="Try again" now="Trying" do={() => post(`/projects/${props.of.id}/again`)} />
+          </div>
+        </Show>
         <Trouble of={mending} />
       </div>
     </Show>
