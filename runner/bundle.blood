@@ -1,0 +1,43 @@
+/// A game as one file with its whole history, for a backup, and back from it.
+namespace runner
+
+/// What such a file does not say itself: in which folder of the repository the game lies, the name of the line of work that is open, and where the game came from.
+/// `unsaved` says whether files are different from the history. Those are not in the file.
+pub struct Packed { pub inner: str, pub branch: str, pub origin: str, pub unsaved: bool }
+
+/// A history with large files takes minutes.
+priv fn git_long(folder: str, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["git", "-C", folder.clone()].to_vec()
+    words.append_cloned(args)
+    run("", words, NO_PROMPT, 1800)?
+}
+
+pub fn pack_game(folder: str, to: str) -> Packed needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let repo = repo_of(folder)?
+    let made = git_long(repo.top, ["bundle", "create", "--quiet", to.clone(), "--all", "HEAD"])?
+    if !made.good { fail Trouble { why: "The history of $folder cannot be read: ${last_line(made.err)}" } }
+    let origin = git_in(folder, ["config", "--get", "remote.origin.url"])?.text().trim().clone()
+    let branch = git_in(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"])?.text().trim().clone()
+    let changed = git_in(folder, ["status", "--porcelain", "--ignore-submodules", "--", "."])?.text().trim() != ""
+    Packed { inner: repo.inner.clone(), branch, origin: if is_address(origin) { origin } else { "" }, unsaved: changed }
+}
+
+/// Makes the repository of such a file in the folder `to`, which is not there yet. Gives the folder of the game in it.
+pub fn unpack_game(file: str, to: str, p: Packed) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    if p.inner.split("/").contains("..") || p.inner.starts_with("/") { fail Trouble { why: "The backup names a folder that is outside its game: ${p.inner}" } }
+    std.sys.Fs.make_dir_all(to) catch { _ => fail Trouble { why: "The folder $to cannot be made." } }
+    let heads = git_in(to, ["bundle", "list-heads", file.clone(), "HEAD"])?.text()
+    let head = (heads.split(" "))[0].trim().clone()
+    if head == "" { fail Trouble { why: "The history of a game in the backup is damaged." } }
+    let branch = if p.branch == "" { "main" } else { p.branch.clone() }
+    let steps: Vec<Vec<str>> = [
+        ["init", "--quiet"], ["fetch", "--quiet", "--update-head-ok", "--no-write-fetch-head", file.clone(), "+refs/*:refs/*"]
+        ["symbolic-ref", "HEAD", "refs/heads/$branch"], ["reset", "--quiet", "--hard", head]
+    ]
+    for step in steps {
+        let done = git_long(to, step)?
+        if !done.good { fail Trouble { why: "The history of a game in the backup cannot be brought back: ${last_line(done.err)}" } }
+    }
+    if p.origin != "" { let _ = git_in(to, ["remote", "add", "origin", p.origin.clone()])? }
+    if p.inner == "" { to.clone() } else { "$to/${p.inner}" }
+}

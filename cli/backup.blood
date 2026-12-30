@@ -1,0 +1,227 @@
+/// `bloodstudio backup FILE` and `bloodstudio restore FILE`.
+///
+/// A backup is a .tar.gz that `tar -xzf` opens too: `backup.json`, the database, the built pages and pictures, and each game with its whole
+/// history as one file of `git bundle`. What the studio can make again, such as engines and working copies, is not in it, and nobody is signed in with it.
+namespace cli
+
+const ABOUT: str = "backup.json"
+const BACKUP_FORMAT: u64 = 1
+/// How much is packed at a time. Each piece is a gzip of its own, and one after the other they are one too.
+const PIECE: u64 = 4_194_304
+
+@derive(std.Json) priv struct PackedGame { id: str, inner: str, branch: str, origin: str }
+@derive(std.Json) priv struct About { format: u64, version: str, games: Vec<PackedGame> }
+
+/// A file of a backup: where it is now, and its name in there.
+priv struct Kept { at: str, name: str }
+
+/// Whether a file belongs into a backup, and with that into a data folder.
+priv fn is_kept(name: str) -> bool {
+    if name == "studio.db" { return true }
+    let parts = name.split("/")
+    if parts.any({ p => p == "" || p.starts_with(".") || p.contains("\\") }) { return false }
+    match parts[0] { "pages" => parts.len() == 3, "pictures" => parts.len() == 2, "games" => parts.len() == 2 && parts[1].ends_with(".bundle"), _ => false }
+}
+
+priv fn kept_in(folder: str, name: str, mut out: Vec<Kept>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("$folder/$name") ?? [] {
+        let one = "$name/${e.name}"
+        if e.kind == .Dir { kept_in(folder, one, mut out) } else if e.kind == .File && is_kept(one) { out.push(Kept { at: "$folder/$one", name: one }) }
+    }
+}
+
+priv fn backup(file: str, data: str) needs { std.sys.Host } fails { Trouble } {
+    if file == "" || file.starts_with("--") { fail Trouble { why: "Say where to: bloodstudio backup FILE.tar.gz" } }
+    if file != "-" && is_there(file) { fail Trouble { why: "$file is there already." } }
+    if !is_there("$data/studio.db") { fail Trouble { why: "There is no studio in $data. Name its folder with --data." } }
+    let making = "$data/backups/making-${std.sys.Process.pid()}"
+    std.sys.Fs.make_dir_all("$making/games") catch { _ => fail Trouble { why: "The folder $data/backups cannot be written." } }
+    defer { std.sys.Fs.remove_tree(making) ?? () }
+    // The database first: what comes into a history after it does no harm, and the other way round something would be missing.
+    let all = server.copy_database(data, "$making/studio.db") catch { _ => fail Trouble { why: "The database in $data could not be copied. Look whether there is room." } }
+    let games: Vec<PackedGame> = []
+    for g in all {
+        if !is_there(g.folder) { note("“${g.name}” is not in ${g.folder} any more, so the backup has its versions and pictures, but not the game."); continue }
+        match (try runner.pack_game(g.folder, "$making/games/${g.id}.bundle")) {
+            .Ok(p) => {
+                if p.unsaved { note("“${g.name}” has changes in ${g.folder} that are not in its history yet. They are not in the backup.") }
+                games.push(PackedGame { id: g.id.clone(), inner: p.inner.clone(), branch: p.branch.clone(), origin: p.origin.clone() })
+            }
+            .Err(e) => fail Trouble { why: "“${g.name}” cannot go into the backup. ${e.why}" }
+        }
+    }
+    let files = [Kept { at: "$making/studio.db", name: "studio.db" }].to_vec()
+    kept_in(making, "games", mut files)
+    for folder in ["pages", "pictures"] { kept_in(data, folder, mut files) }
+    let about = About { format: BACKUP_FORMAT, version: VERSION.clone(), games }
+    let written: Option<()> = try { write_backup(files, about, file)? }
+    if written is .None {
+        if file != "-" { std.sys.Fs.remove(file) ?? () }
+        fail Trouble { why: "The backup could not be written. Look whether there is room." }
+    }
+    note("The backup has ${counted(all.len(), "project")} and ${counted(about.games.len(), "game")} with the whole history. It opens the studio with the password of today, so keep it where nobody else gets at it.")
+}
+
+/// Beside the output, which may be the backup itself.
+priv fn note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// Packs what was gathered and writes it behind the rest: into a file, or to the output.
+priv fn pack_piece(fd: Option<std.os.Fd>, mut raw: Vec<u8>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if raw.len() == 0 { return }
+    let packed = std.compress.gzip.compress(raw)
+    raw.clear()
+    if fd is .Some(f) { std.sys.Fs.write_all(f, packed)? } else if !std.sys.Stdio.write_out_or_broken_pipe(packed)? { fail std.sys.io_of(std.os.EPIPE, "the output") }
+}
+
+priv fn write_backup(files: Vec<Kept>, a: About, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, tar.Error } {
+    let fd: Option<std.os.Fd> = if to == "-" { .None } else { .Some(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), .CreateNew, 0o600)?) }
+    defer { if move fd is .Some(f) { std.sys.Fs.close_quiet(move f) } }
+    let out = tar.Writer.new()
+    let raw: Vec<u8> = []
+    let about = std.json.encode(a)
+    out.write_entry(tar.Header { mode: 0o600, ..tar.Header.file(ABOUT, about.len()) }, about, mut raw)?
+    for f in files {
+        // Somebody may take a project off the list while this runs.
+        let from = std.sys.Fs.open(f.at, .Read) catch { e => {
+            if f.name.starts_with("p") { continue }
+            fail e
+        } }
+        defer std.sys.Fs.close_quiet(move from)
+        let size = std.sys.Fs.size(from)?
+        out.begin_entry(tar.Header { mode: 0o600, ..tar.Header.file(f.name, size) }, mut raw)?
+        let at: u64 = 0
+        while at < size {
+            let part = std.bytes.Bytes.new()
+            let got = std.sys.Fs.read_at(from, at, std.num.min(PIECE, size - at), mut part)?
+            if got == 0 { fail std.sys.io_of(std.os.EIO, f.at) }
+            out.write_data(part.view_of(), mut raw)?
+            at += got
+            if raw.len() >= PIECE { pack_piece(fd, mut raw)? }
+        }
+        out.end_entry(mut raw)?
+    }
+    tar.Writer.finish(move out, mut raw)?
+    pack_piece(fd, mut raw)?
+    if fd is .Some(f) { std.sys.Fs.sync(f, .Stable)? }
+}
+
+/// Brings a backup into `data`, and its games into `work`, where games from an address lie too.
+priv fn restore(file: str, data: str, work: str) needs { std.sys.Host } fails { Trouble } {
+    if file == "" || file.starts_with("--") { fail Trouble { why: "Say what: bloodstudio restore FILE.tar.gz" } }
+    for name in ["studio.db", "pages", "pictures", "games"] { if is_there("$data/$name") { fail Trouble { why: "There is a studio in $data already. Move it away first, or name an empty folder with --data." } } }
+    let is_new = !is_there(data)
+    make_private(data) catch { _ => fail Trouble { why: "The folder $data cannot be made." } }
+    let from = if file == "-" { "$data/incoming" } else { file.clone() }
+    let made: Vec<str> = []
+    let why = ""
+    let n = bring_back(file, from, data, work, mut made) catch {
+        Trouble { why: w } => { why = w.clone(); 0 }
+        _ => { why = "The backup is damaged, or there is no room in $data."; 0 }
+    }
+    std.sys.Fs.remove_tree("$data/games") ?? ()
+    if file == "-" { std.sys.Fs.remove(from) ?? () }
+    if why == "" {
+        note("The backup is in $data, with ${counted(n, "game")}. Start the studio with it. The password is the one of that time.")
+        return
+    }
+    for name in ["studio.db", "studio.db-wal", "studio.db-shm"] { std.sys.Fs.remove("$data/$name") ?? () }
+    for name in ["pages", "pictures"] { std.sys.Fs.remove_tree("$data/$name") ?? () }
+    for one in made { std.sys.Fs.remove_tree(one) ?? () }
+    if is_new { std.sys.Fs.remove_tree(data) ?? () }
+    fail Trouble { why: "$why Nothing was kept." }
+}
+
+/// `made` gets each folder that it makes for a game.
+priv fn bring_back(file: str, from: str, data: str, work: str, mut made: Vec<str>) -> u64 needs { std.sys.Host } fails { std.sys.IoError, tar.Error, std.compress.gzip.Error, std.json.Bad, Trouble } {
+    if file == "-" { take_input(from)? }
+    let about = read_backup(from, data)?
+    let places: Vec<(str, str)> = []
+    for g in about.games {
+        let to = "$work/projects/${g.id}/game"
+        if !is_kept("games/${g.id}.bundle") || is_there(to) { fail Trouble { why: "There is a game in $to already. Move it away first." } }
+        made.push(to.clone())
+        let there = runner.unpack_game("$data/games/${g.id}.bundle", to, runner.Packed { inner: g.inner.clone(), branch: g.branch.clone(), origin: g.origin.clone(), unsaved: false }) catch { e => fail Trouble { why: e.why.clone() } }
+        places.push((g.id.clone(), there))
+    }
+    server.move_games(data, places) catch { _ => fail Trouble { why: "The database of the backup is damaged." } }
+    about.games.len()
+}
+
+/// Puts the input into a file, so that a backup can come out of a pipe.
+priv fn take_input(to: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", r#"umask 077; exec cat > "$0""#, to.clone()]
+    let good: Option<bool> = try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+        std.sys.IoChild.wait(move child)? == .Code(0)
+    }
+    if good != .Some(true) { fail Trouble { why: "The input could not be kept in $to. Look whether there is room." } }
+}
+
+priv fn read_backup(file: str, data: str) -> About needs { std.sys.Fs } fails { std.sys.IoError, tar.Error, std.compress.gzip.Error, std.json.Bad, Trouble } {
+    let fd = std.sys.Fs.open(file, .Read) catch { _ => fail Trouble { why: "$file cannot be read." } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let unpacked = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let r = tar.Reader.with_options(tar.Options.extract())
+    let about: Option<About> = .None
+    let name = ""
+    let small: Vec<u8> = []
+    let to: Option<std.os.Fd> = .None
+    defer { if move to is .Some(f) { std.sys.Fs.close_quiet(move f) } }
+    let at: u64 = 0
+    let ended = false
+    loop {
+        match r.next()? {
+            .Entry { header } => {
+                name = header.path.clone()
+                if name == ABOUT { continue }
+                if about is .None { fail Trouble { why: "This is no backup of a studio." } }
+                if header.kind != .Regular || !is_kept(name) { fail Trouble { why: "The backup has a file that does not belong there." } }
+                let path = "$data/$name"
+                std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+                let old: Option<std.os.Fd> = std.mem.replace(mut to, .Some(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?))
+                if move old is .Some(f) { std.sys.Fs.close_quiet(move f) }
+            }
+            .Data { at, len } => {
+                let part = r.buffer()[at..at + len]
+                if name == ABOUT { small.push_bytes(part) } else if to is .Some(f) { std.sys.Fs.write_all(f, part)? }
+            }
+            .EntryEnd => {
+                if name == ABOUT {
+                    let a = std.json.decode<About>(std.text.from_utf8_lossy(small))?
+                    if a.format > BACKUP_FORMAT { fail Trouble { why: "The backup comes from version ${a.version}, which is newer. Install that one first." } }
+                    about = .Some(a)
+                } else {
+                    if to is .Some(f) { std.sys.Fs.sync(f, .Stable)? }
+                    let old: Option<std.os.Fd> = std.mem.replace(mut to, .None)
+                    if move old is .Some(f) { std.sys.Fs.close_quiet(move f) }
+                }
+            }
+            .End => break
+            .NeedMore => {
+                if ended { r.finish() } else {
+                    let raw: Vec<u8> = []
+                    if at < size {
+                        let part = std.bytes.Bytes.new()
+                        at += std.sys.Fs.read_at(fd, at, std.num.min(65_536, size - at), mut part)?
+                        let _ = unpacked.push_bounded(part.view_of(), PIECE, mut raw)?
+                    } else if unpacked.finish_bounded(PIECE, mut raw)? == 0 { ended = true }
+                    loop {
+                        r.push(raw)
+                        raw.clear()
+                        if unpacked.push_bounded([], PIECE, mut raw)?.1 == 0 { break }
+                    }
+                }
+            }
+        }
+    }
+    if !is_there("$data/studio.db") { fail Trouble { why: "The backup has no database, so it is not whole." } }
+    about ?? fail Trouble { why: "This is no backup of a studio." }
+}
+
+test "only what belongs there comes out of a backup" {
+    for good in ["studio.db", "pages/abc/index.html", "pictures/a1.webp", "games/abc.bundle"] { assert is_kept(good) }
+    for bad in ["../x", "pages/../studio.json", "pages/a/../../x", "/etc/passwd", "pages", "pages/a", "pages/a/b/c", "pictures/.hidden", "games/x.sh", "work/x", "owner", ""] { assert !is_kept(bad) }
+}

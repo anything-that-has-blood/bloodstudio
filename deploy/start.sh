@@ -25,11 +25,13 @@ RULES
   else
     export FENCE=off
     rights=-all
-    echo "Helpers are off: start the container with --cap-add NET_ADMIN, so that they reach only what they may." >&2
+    [ "${1:-}" = restore ] || echo "Helpers are off: start the container with --cap-add NET_ADMIN, so that they reach only what they may." >&2
   fi
   exec setpriv --reuid=app --regid=app --init-groups --inh-caps="$rights" --ambient-caps="$rights" --bounding-set="$rights" --no-new-privs /app/start.sh "$@"
 fi
 umask 077
 mkdir -p "$HOME" "$XDG_CACHE_HOME"
 chmod 700 "$HOME"
+# `docker run -i .. /app/start.sh restore -` fills an empty volume, before the service starts with it.
+case "${1:-}" in restore | backup | password) exec ./bloodstudio "$@" ;; esac
 exec ./bloodstudio serve "$@"

@@ -37,7 +37,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.1 | Sign in as the owner; nobody else can | `node tools/try/login.mjs` | **proven** 2026-12-29 |
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
-| 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs` | open |
+| 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | **working** (the session of 1.1) |
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | open |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
@@ -82,6 +82,8 @@ One line for each thing that the next agent must know and cannot see in the code
 - `BLOODBIT_PICTURE` ends a game after 60 pictures. A page that stays open for several pictures must not have it. (1.10)
 - Loading a game takes most of the time of its picture, so pictures of parts are taken eight at a time from one page. `BLOODBIT_FRAMES` with an end waits for each picture on the way: a large game then needs a minute for each part. (1.10)
 - `ENGINE` in `runner/jobs.blood` is the bloodbit that the button of 1.12 brings, and `ENGINE` in `tools/try/game.mjs` the one of the walks. Keep both the same. (1.12)
+- The SQLite of Blood has no `VACUUM INTO`. `copy_database` holds the right to write and copies the file and then its `-wal`. (3.4)
+- GitHub keeps 10 GB of caches for a repository. One cache of 5 GB for all walks stays, one for each walk does not. (0.5)
 - A game names its version of Blood, and `tools/setup.sh` of the engine loads it only for the user who runs it. On a server the helpers of the other copies then had none, and in the CI a kept engine hid it. The studio loads it itself, once: `need_blood`. (3.2, 3.3)
 - `blood toolchain list` shows only real folders and no symbolic links, so each user gets hard links to the files. (3.2)
 - Not each picture in a repository is a part of the game. The studio leaves out the same folders as the engine: `docs`, `dist`, `tools` and a few more. (1.1)

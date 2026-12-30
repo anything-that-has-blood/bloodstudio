@@ -45,6 +45,17 @@ docker logs studio      # has a link that chooses the password of the owner, onc
 
 Put the program of the helper, such as `claude`, into `bin` in the data folder.
 
+### Back it up, and update
+
+```sh
+docker exec --user app studio ./bloodstudio backup - > studio.tar.gz    # also while it works
+docker run -i --rm -v new-studio:/app/data ghcr.io/anything-that-has-blood/bloodstudio /app/start.sh restore - < studio.tar.gz
+```
+
+A backup has all projects, versions and pictures, and each game with its whole history. Changes in the folder of a game that are not in its history yet are not in it, and the command says so. Nobody is signed in with it, but the password of that time opens the restored studio, so keep it safe. It only goes into a place where no studio is yet. On your own computer: `bloodstudio backup FILE.tar.gz` and `bloodstudio restore FILE.tar.gz --data FOLDER`.
+
+To update, make a backup, pull the newer image, remove the container and start a new one with the same volume. When the database needs other tables, the studio first copies it to `backups` in the data folder. An older image does not touch data of a newer one: it says so and stops.
+
 ## Release it
 
 People get one program for each system, with the page in it. It needs no Node and no sources. Building games with it needs Blood and Clang.

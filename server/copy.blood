@@ -1,0 +1,45 @@
+/// The database in a backup, and back from it.
+namespace server
+
+@derive(sql.Row) pub struct KeptGame { pub id: str, pub name: str, pub folder: str }
+
+/// Writes a copy of the database that is whole, also while a server works with it, and gives the projects in it. Nobody is signed in with the copy.
+pub fn copy_database(data: str, to: str) -> Vec<KeptGame> needs { std.sys.Host } fails { sql.Error } {
+    provide { sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } {
+        // Nobody else writes until this ends, so the file and what it has not taken in yet belong together. In this order nothing is missing.
+        let hold = sql.Db.begin(.Immediate)?
+        let copied = [(try std.sys.Fs.copy_file("$data/studio.db$end", "$to$end")) is .Ok(_) for end in ["", "-wal"] if std.sys.Fs.exists("$data/studio.db$end") ?? true]
+        sql.Db.rollback(hold)?
+        if copied.contains(false) { fail .Internal }
+    }
+    provide { sql.sqlite.Open(to.clone(), sql.sqlite.OpenOptions {}) } {
+        for table in ["sessions", "passes"] { let _ = sql.exec("DELETE FROM $table", [])? }
+        sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+        sql.query_as<KeptGame>("SELECT id, name, folder FROM projects ORDER BY id", [])?
+    }
+}
+
+/// Says where the games are now.
+pub fn move_games(data: str, places: Vec<(str, str)>) needs { std.sys.Host } fails { sql.Error } {
+    provide { sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } {
+        for (id, folder) in places { let _ = sql.exec("UPDATE projects SET folder = ? WHERE id = ?", [sql.text(folder), sql.text(id)])? }
+        let _ = sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+    }
+}
+
+test "a copy is whole while somebody writes, and opens no studio" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("it's a copy")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let to = "${t.path()}/to.db"
+        provide { sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}) } {
+            let _ = sql.migrate(migrations())?
+            let _ = sql.exec("INSERT INTO projects (id, name, kind, folder, created, opened) VALUES ('a', 'Boat', 'game', '/boat', 1, 1)", [])?
+            let _ = sql.exec("INSERT INTO sessions VALUES ('s', '', 9)", [])?
+            let all = copy_database(t.path(), to)?
+            assert all.len() == 1 && all[0].folder == "/boat"
+            assert sql.scalar<i64>("SELECT count(*) FROM sessions", [])? == 1
+        }
+        provide { sql.sqlite.Open(to, sql.sqlite.OpenOptions {}) } { assert sql.scalar<i64>("SELECT count(*) FROM sessions", [])? == 0 }
+    }
+}

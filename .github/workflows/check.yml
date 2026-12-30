@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A new push ends the run before it, which would otherwise hold the computers for its long walks.
+  cancel-in-progress: true
 
 jobs:
   code:
@@ -120,6 +121,7 @@ jobs:
           - kill
           - kill --image
           - fence --image
+          - backup --image
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
