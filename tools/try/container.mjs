@@ -12,7 +12,7 @@ export const docker = (...words) => execFileSync('docker', words, { encoding: 'u
 const KEPT = ['--volume', 'studio-try-seats:/app/data/work/seats', '--volume', 'studio-try-engines:/app/data/work/engines']
 
 /** Some networks sign what goes through them. The container then trusts whom this computer trusts. */
-const signed = process.env.GIT_SSL_CAINFO ?? process.env.SSL_CERT_FILE ?? ''
+export const signed = process.env.GIT_SSL_CAINFO ?? process.env.SSL_CERT_FILE ?? ''
 const TRUST = existsSync(signed) ? ['--volume', `${signed}:/etc/ssl/certs/ca-certificates.crt:ro`] : []
 
 /** `fill` gets the name of the volume before the start. `warm: false` begins with nothing at all, as on a new server. `fence: false` leaves out what helpers need. */

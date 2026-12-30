@@ -406,29 +406,39 @@ function Versions(props: { of: Project; part: Part; all: Shown[]; now: Shown }) 
 
 /** One picture for each step of a helper. */
 function Strip(props: { steps: Step[]; begun: number; picked?: number | undefined; pick?: (id: number) => void }) {
+  // One that builds and has trouble all the same could not be shown.
+  const unseen = () => {
+    const last = props.steps.at(-1)
+    return last?.page ? last.trouble : ''
+  }
   return (
-    <ol class="strip film">
-      <For each={props.steps} keyed={(s) => s.id}>
-        {(s) => (
-          <li>
-            <button
-              type="button"
-              aria-pressed={props.picked === s().id ? 'true' : 'false'}
-              disabled={!props.pick}
-              onClick={() => props.pick?.(s().id)}
-            >
-              <Show when={s().picture} fallback={<span class="shot" />}>
-                <img class="shot" src={pictureAt(s().picture)} alt="" />
-              </Show>
-              <strong>{span(s().at - props.begun)}</strong>
-              <span class={`small cut ${s().trouble ? 'wrong' : 'quiet'}`}>
-                {s().trouble ? 'Does not build yet' : s().words || 'A step'}
-              </span>
-            </button>
-          </li>
-        )}
-      </For>
-    </ol>
+    <>
+      <ol class="strip film">
+        <For each={props.steps} keyed={(s) => s.id}>
+          {(s) => (
+            <li>
+              <button
+                type="button"
+                aria-pressed={props.picked === s().id ? 'true' : 'false'}
+                disabled={!props.pick}
+                onClick={() => props.pick?.(s().id)}
+              >
+                <Show when={s().picture} fallback={<span class="shot" />}>
+                  <img class="shot" src={pictureAt(s().picture)} alt="" />
+                </Show>
+                <strong>{span(s().at - props.begun)}</strong>
+                <span class={`small cut ${s().trouble ? 'wrong' : 'quiet'}`}>
+                  {s().trouble ? (s().page ? 'No picture' : 'Does not build yet') : s().words || 'A step'}
+                </span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ol>
+      <Show when={unseen()}>
+        <p class="note">{unseen()}</p>
+      </Show>
+    </>
   )
 }
 

@@ -179,12 +179,28 @@ pub fn join(address: str, code: str, name: str) -> str needs { std.sys.Host, std
     if status == 200 { return deep(body, ["key"]) }
     if status == 422 || status == 400 { fail Trouble { why: "This code was used already, or it is older than 15 minutes. Make a new one in the settings of the studio." } }
     if status == 429 { fail Trouble { why: "Too many tries. Wait a minute, and try again." } }
-    fail Trouble { why: "There is no studio at $address${if status == 0 { ", or this computer cannot reach it" } else { "" }}." }
+    fail Trouble { why: if status == 0 { why_not(address) } else { "There is no studio at $address." } }
 }
 
 /// Whether the studio knows this computer: `.None` when it does not answer.
 pub fn is_known(address: str, key: str) -> Option<bool> needs { std.sys.Host, std.tasks.Tasks } {
     match post_once(address, key, "/internal/pulse", "{}").0 { 204 => .Some(true), 404 => .Some(false), _ => .None }
+}
+
+/// Why nobody answers there, for the person who wants to connect.
+priv fn why_not(address: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
+    provide { http.DnsLookup } {
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+            try { let _ = http.Client.execute(http.ClientRequest.get("$address/health"))?; "The studio at $address does not answer this. Try again." } catch {
+                http.ClientError.Request { kind, .. } => match kind {
+                    .Dns { .. } => "This computer does not find the name in $address. Is it spelled right?"
+                    .Tls { .. } => "This computer does not trust the certificate of $address, so it sent nothing. With a certificate of your own, first let this computer trust it."
+                    _ => "Nobody answers at $address. Does the studio run, and can this computer reach it?"
+                }
+                _ => "There is no studio at $address."
+            }
+        }
+    }
 }
 
 priv fn post_once(address: str, key: str, path: str, body: str) -> (u16, str) needs { std.sys.Host, std.tasks.Tasks } {

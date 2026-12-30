@@ -148,13 +148,16 @@ fn Chrome.load(mut c: Chrome, page: str) needs { std.sys.Clock } fails { Trouble
     let _ = c.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$WIDE,\"height\":$HIGH,\"deviceScaleFactor\":0.75,\"mobile\":false}", until)?
     let _ = c.ask("Page.enable", "{}", until)?
     let _ = c.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(BEFORE)}}", until)?
-    let _ = c.ask("Page.navigate", "{\"url\":${std.json.encode("$page?$HOW")}}", until)?
+    let wrong = deep(c.ask("Page.navigate", "{\"url\":${std.json.encode("$page?$HOW")}}", until)?, ["result", "errorText"])
+    if wrong.contains("ERR_CERT") { fail Trouble { why: "There is no picture, because the browser that takes it does not trust the certificate of the studio. Let the browser on the computer of the helper trust it too." } }
+    if wrong != "" { fail Trouble { why: "There is no picture, because the browser that takes it cannot open the game: $wrong." } }
     // A question that comes before the page is there would be asked of the empty one, and never answered.
     while std.sys.Clock.now() < until {
         let there = c.ask("Runtime.evaluate", "{\"expression\":\"location.pathname + document.readyState\",\"returnByValue\":true}", until)?
         if deep(there, ["result", "result", "value"]).ends_with("index.htmlcomplete") { return }
         std.sys.Clock.sleep(std.time.millis(50))
     }
+    fail Trouble { why: "There is no picture, because the game did not open in the browser that takes it." }
 }
 
 /// What the game shows at an address of its sandbox after so many seconds, as WebP. An empty address is the game itself.

@@ -38,7 +38,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
-| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs`, also with `--image` | **proven** 2026-12-30 |
+| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs`, and over https `node tools/try/proxy.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
 | 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs`, and `node tools/try/clear.mjs --image` | **proven** 2026-12-30 |
 | 3.8 | Go on when a helper eats the memory, starts programs without end, or fills the disk | `node tools/try/limits.mjs --image` | **proven** 2026-12-30 |
@@ -98,3 +98,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - `std.sys.Fs.try_lock_path("X")` locks a file beside it, `.X.lock`. Whoever clears a copy, or what Blood built for it, takes the lock of that copy first: the studio clears up while it works. (3.7)
 - In a container the first process has to collect what ends without its parent. `tini` does that in the image. Without it dead programs of helpers piled up until nothing could start any more. (3.8)
 - `ps -o rss=` counts memory that programs share more than once, so a seat reaches its limit a little early. A build needs 1.3 GB by that count, and the browser 1.5 GB. (3.8)
+- Blood trusts the certificates of the system and does not read `SSL_CERT_FILE`. Chromium has a list of its own: the policy `CACertificates` adds one. (3.5)
+- GitHub runs five jobs of ours at a time. More jobs than that only wait, so the walks are in six, and the programs of a release are built when the checks are over. (0.5)

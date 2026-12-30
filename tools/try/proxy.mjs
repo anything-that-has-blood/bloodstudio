@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import dns from 'node:dns'
-import { chmodSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { docker } from './container.mjs'
+import { docker, IMAGE, signed } from './container.mjs'
 import { atEnd, folder, freePort, shoot, until, walk } from './kit.mjs'
 import { PASSWORD } from './owner.mjs'
 
@@ -62,6 +62,50 @@ await walk({
     await shoot(page, 'proxy')
     await page.getByRole('button', { name: 'Stop and show me' }).first().click()
     await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 120_000 })
+  },
+  'a computer of the owner connects over https, and its helper works for the studio': async () => {
+    await page.goto(`${home}/settings`)
+    await page.getByRole('button', { name: 'Connect a computer' }).click()
+    const words = (await page.locator('.command').innerText()).split(' ').slice(1)
+    assert.equal(words[1], home)
+    // Another container stands for that computer. It trusts the certificate of Caddy, as every computer trusts a real one.
+    const trust = folder('trust')
+    chmodSync(trust, 0o755)
+    docker('cp', `studio-try-caddy-${port}:/data/caddy/pki/authorities/local/root.crt`, join(trust, 'root.crt'))
+    const others = existsSync(signed) ? readFileSync(signed, 'utf8') : docker('run', '--rm', '--entrypoint', 'cat', IMAGE, '/etc/ssl/certs/ca-certificates.crt')
+    writeFileSync(join(trust, 'all.crt'), `${others}\n${readFileSync(join(trust, 'root.crt'), 'utf8')}`)
+    chmodSync(join(trust, 'all.crt'), 0o644)
+    const name = `studio-try-far-${port}`
+    const far = (trusted, ...more) => ['run', ...more, '--network', 'host', '--add-host', 'studio.localhost:127.0.0.1', '--volume', `${process.execPath}:/usr/local/bin/node:ro`, '--volume', `${import.meta.dirname}:${import.meta.dirname}:ro`, '--env', `HELPER=node ${import.meta.dirname}/own-helper.mjs ${import.meta.dirname}/scripts/jump.mjs`, ...(trusted ? ['--volume', `${trust}/all.crt:/etc/ssl/certs/ca-certificates.crt:ro`] : []), '--user', 'root', '--env', 'HOME=/root', '--env', 'XDG_CACHE_HOME=/root/.cache', '--entrypoint', '/app/bloodstudio', IMAGE, ...words]
+    // With a certificate that nobody signed it says nothing, not even the code.
+    const doubts = spawnSync('docker', far(false, '--rm'), { encoding: 'utf8', timeout: 60_000 })
+    assert.equal(doubts.status, 1)
+    assert.match(doubts.stderr, /does not trust the certificate/)
+    docker(...far(true, '--detach', '--name', name))
+    atEnd(() => spawnSync('docker', ['rm', '--force', name]))
+    const says = () => { const got = spawnSync('docker', ['logs', name], { encoding: 'utf8' }); return got.stdout + got.stderr }
+    await until(() => says().includes('This computer works for'), `it connects`, 20_000).catch(() => assert.fail(`it does not connect: ${says()}, and before that: ${doubts.stderr}`))
+    await page.getByText('Connected', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /^Your own helper on / }).click()
+    const higher = async () => {
+      await page.goto(`${home}/p/${studio.id}/part/jump/game`)
+      await page.getByLabel('What should be different?').fill('jump 1.5')
+      await page.getByRole('button', { name: 'Ask', exact: true }).click()
+      await page.getByText(/being made by Your own helper on /).waitFor()
+      await until(async () => (await studio.whole()).versions[0].state !== 'making', 'the helper there is done', 400_000)
+      const [newest] = (await studio.whole()).versions
+      assert.deepEqual([newest.trouble, newest.ready, newest.steps.length], ['', true, 1], `${JSON.stringify(newest)} ${says()}`)
+      return newest.steps[0]
+    }
+    // The browser there has a list of its own, and does not trust this certificate yet. The version is made, and it says what is missing.
+    const unseen = await higher()
+    assert.equal(unseen.picture, '')
+    await page.getByText(/browser that takes it does not trust the certificate/).waitFor()
+    await page.getByText('No picture', { exact: true }).waitFor()
+    await shoot(page, 'proxy-unseen')
+    const root = readFileSync(join(trust, 'root.crt'), 'utf8').replace(/-----.*?-----|\s/g, '')
+    docker('exec', '--user', 'root', name, 'sh', '-c', `mkdir -p /etc/chromium/policies/managed && echo '{"CACertificates":["${root}"]}' > /etc/chromium/policies/managed/studio.json`)
+    assert((await higher()).picture)
   },
   'a browser never goes there without https again': async () => {
     const { headers } = await fetch(home)
