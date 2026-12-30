@@ -38,12 +38,12 @@ priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Hos
     let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work), ("ENGINES", std.sys.Env.var_non_empty("ENGINES") ?? "$data/work/engines"), ("FENCE", "")]
     let helpers: Vec<Helper> = Vec.new_linear()
     // The first one ends when the studio does not know this computer any more, and with it all of them.
-    for (lane, who) in [("beat", "beat"), ("far", "far-1"), ("far", "far-2")] {
+    for (lane, who) in [("beat", "beat"), ("far", "far-1"), ("far", "far-2"), ("far hands", "far-3"), ("far hands and warm", "far-4")] {
         let more = env.clone()
         more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", who.clone())])
         helpers.push_linear(helper("", program, ["runner"], more))
     }
-    say("This computer works for $address now, whenever you choose its helper there. Ctrl-C stops it.")
+    say("This computer works for $address now, whenever you choose its helper there. When that server leaves the building to computers, this one also builds and checks the games of your workspaces there. Ctrl-C stops it.")
     supervise(move helpers)?
 }
 

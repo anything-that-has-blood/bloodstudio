@@ -371,6 +371,13 @@ fn Slot.git(s: Slot, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Env
 
 /// Makes the copy what a commit says, engine included.
 fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble } {
+    s.files(commit)?
+    need_blood(s.user, s.path)?
+    s.use_engine(commit, engines)?
+}
+
+/// Only the files of the game in a commit. That is enough to change them, and nothing can be built.
+fn Slot.files(s: Slot, commit: str) needs { Tools } fails { Trouble } {
     let read = s.git(["read-tree", "--reset", "-u", s.repo.at(commit)])?
     if !read.good { fail Trouble { why: "The files of this version cannot be written: ${last_line(read.err)}" } }
     // `read-tree` trusts the times of files. A helper may have changed one behind its back.
@@ -378,8 +385,6 @@ fn Slot.show(s: Slot, commit: str, engines: str) needs { Tools } fails { Trouble
     let _ = s.git(["checkout-index", "--all", "--force", "--quiet"])?
     let _ = s.git(["clean", "-ffdq", "-e", ".studio", "-e", "bloodbit"])?
     std.sys.Fs.remove_tree("${s.path}/.studio") ?? ()
-    need_blood(s.user, s.path)?
-    s.use_engine(commit, engines)?
 }
 
 /// The state of the files as Git counts it: the same files give the same name.

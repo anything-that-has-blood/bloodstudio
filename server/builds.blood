@@ -1,0 +1,93 @@
+/// Games that are built and checked on computers that people connected, and not on the server. It keeps the history of the games and changes them, and nothing of a game runs there.
+///
+/// A computer takes what whoever connected it asked for, and all in the workspaces that they own. Nobody else does it in its place: without one the work waits.
+namespace server
+
+/// What a connected computer builds. `check` and `fit` are pieces of a job that the runner here does.
+const BUILT: Vec<str> = ["look", "play", "warm", "check", "fit"]
+/// What the runner here begins only when a computer is there to check it.
+const CHECKED: str = "'put', 'back', 'engine'"
+/// How it begins when the check of a game did not end because of the computer. The runner knows it by this too.
+const NO_COMPUTER: str = "No computer is there to check this"
+
+@derive(std.Json) priv struct PieceIn { job: str, kind: str, input: str }
+@derive(sql.Row) priv struct Owned { id: str, user: str }
+
+/// Which jobs are for the computers of `many` people. Their names come twice.
+priv fn theirs(many: u64) -> str {
+    let marks = std.text.join(Vec.filled<str>(many, "?"), ",")
+    "(author IN ($marks) OR project IN (SELECT p.id FROM projects p JOIN members m ON m.workspace = p.workspace WHERE m.role = 'owner' AND m.user IN ($marks)))"
+}
+
+priv fn twice(users: Vec<str>) -> Vec<sql.Val> {
+    let out: Vec<sql.Val> = []
+    for _ in 0..2 { for u in users { out.push(sql.text(u)) } }
+    out
+}
+
+/// A program from before there was this asks only for helpers, so it does not count.
+priv fn takes_builds(computer: str) -> str { "$computer builds" }
+
+/// Whoever has a computer there now that builds.
+priv fn builders() -> Vec<str> needs { sql.Db, bl.Log, Presence, std.sys.Clock } fails { bl.Fail } {
+    let out: Vec<str> = []
+    for c in rows<Owned>("SELECT id, user FROM computers WHERE key != ''", [])? { if is_near(c.id) && Presence.pulse_of(takes_builds(c.id)) > 0 && !out.contains(c.user) { out.push(c.user.clone()) } }
+    out
+}
+
+/// Whether something in a project cannot go on before a computer is there.
+priv fn waits_for_computer(project: str) -> bool needs { Shop, Presence } fails { bl.Fail } {
+    if !Settings.site().builds_elsewhere { return false }
+    let users = builders()?
+    let values = [sql.text(project)].to_vec()
+    for v in twice(users) { values.push(v.clone()) }
+    count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'waiting' AND kind IN ('look', 'play', $CHECKED) AND NOT ${theirs(users.len())}", values)? > 0
+}
+
+/// A piece of a job of the runner here, for a computer. The runner waits for it.
+priv fn give_piece(b: PieceIn) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    let j = running(b.job)?
+    if !Settings.site().builds_elsewhere || b.kind != "check" && b.kind != "fit" { fail .NotFound }
+    let users = builders()?
+    let values = [sql.text(j.id)].to_vec()
+    for v in twice(users) { values.push(v.clone()) }
+    if count("SELECT COUNT(*) FROM jobs WHERE id = ? AND ${theirs(users.len())}", values)? == 0 { fail .Conflict }
+    let id = give_job(j.project, b.kind, j.id, b.input, 0)?
+    sign(id, j.author)?
+    bl.Resp.json(200, Id { id })
+}
+
+/// Nobody waits for the pieces of a job that is over.
+priv fn end_pieces(job: str) needs { sql.Db, bl.Log } fails { bl.Fail } { let _ = run("UPDATE jobs SET state = 'done' WHERE about = ? AND kind IN ('check', 'fit') AND state != 'done'", [sql.text(job)])? }
+
+/// A computer is gone. What it built waits for the next one, and all else ends with these words.
+priv fn let_go(j: JobRow, why: str) needs { Shop } fails { bl.Fail } {
+    if j.kind == "check" || j.kind == "fit" { return finish(j, "", "$NO_COMPUTER any more. Nothing has changed. Try again when one is connected.")? }
+    if j.kind == "ask" { finish(j, "", why)? } else { lose(j, MOST_TRIES)? }
+}
+
+test "a computer builds for whoever connected it, and in the workspaces that they own" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("builds")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", builds_elsewhere: true }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            let _ = sql.migrate(migrations())?
+            for id in ["ada", "bob"] { let _ = run("INSERT INTO users (id, email, name, created) VALUES (?1, ?1, ?1, 0)", [sql.text(id)])? }
+            for (id, user) in [("adas", "ada"), ("bobs", "bob")] { let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES (?1, ?2, ?1, 'k', '', 0, 0)", [sql.text(id), sql.text(user)])? }
+            let _ = run("INSERT INTO workspaces (id, name, created) VALUES ('w', 'Boats', 0)", [])?
+            for (user, role) in [("ada", "owner"), ("bob", "editor")] { let _ = run("INSERT INTO members (workspace, user, role) VALUES ('w', ?, ?)", [sql.text(user), sql.text(role)])? }
+            let _ = run("INSERT INTO projects (id, workspace, name, kind, folder, created, opened) VALUES ('p', 'w', 'Boat', 'game', '/boat', 0, 0)", [])?
+            let take = Claim { kinds: ["look", "put"], runner: "far-3" }
+            let first = give_job("p", "look", "", "{}", 1)?
+            assert waits_for_computer("p")?
+            assert claim(take, "bobs")?.status == 204 && waits_for_computer("p")?
+            assert claim(take, "adas")?.status == 200 && !waits_for_computer("p")?
+            assert running(first)?.place == "adas"
+            let_go(running(first)?, "")?
+            assert row<JobRow>("$JOB id = ?", [sql.text(first)])?.place == ""
+            let _ = run("DELETE FROM jobs", [])?
+            sign(give_job("p", "look", "", "{}", 1)?, "bob")?
+            assert claim(take, "bobs")?.status == 200
+        }
+    }
+}

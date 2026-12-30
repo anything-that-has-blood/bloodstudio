@@ -43,7 +43,11 @@ export function Settings(props: { me: Me }) {
         </section>
         <section>
           <h2>The runner</h2>
-          <p class="quiet">It builds games, takes pictures and starts helpers.</p>
+          <p class="quiet">
+            {state.now()?.builds_elsewhere
+              ? 'It keeps the games and their history, and changes them. Your own computers build the games.'
+              : 'It builds games, takes pictures and starts helpers.'}
+          </p>
           <p class="row" role="status">
             <Show when={state.now() || state.lost()} fallback={<span class="quiet">Looking</span>}>
               <i class={works() ? 'dot good' : 'dot warn'} />
@@ -163,6 +167,12 @@ function Computers() {
         game from here, and what it makes comes back. The computer has to be on while it works. It works only for you,
         not for others here.
       </p>
+      <Show when={state.now()?.builds_elsewhere}>
+        <p class="quiet">
+          It also builds and checks the games: those in the workspaces that you own, with what others change there, and
+          what you ask for elsewhere. Without a computer that work waits.
+        </p>
+      </Show>
       <Show when={all().length > 0}>
         <ul class="lines">
           <For each={all()} keyed={(c) => c.id}>
@@ -263,7 +273,10 @@ function Helper(props: { runs: boolean }) {
             when={now().helpers.length > 0}
             fallback={
               now().fence ? (
-                <Show when={props.runs} fallback={<p>You have none yet. Connect a computer of yours below.</p>}>
+                <Show
+                  when={props.runs && !now().builds_elsewhere}
+                  fallback={<p>You have none yet. Connect a computer of yours below.</p>}
+                >
                   <NoneHere fence={now().fence} />
                 </Show>
               ) : (

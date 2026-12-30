@@ -13,7 +13,7 @@ namespace runner
 const A_PIECE: u64 = 16_000_000
 const PARCEL_WAIT: u64 = 1_200_000_000_000
 
-priv fn is_far() -> bool needs { std.sys.Env } { std.sys.Env.var("LANE") == .Some("far") }
+priv fn is_far() -> bool needs { std.sys.Env } { (std.sys.Env.var("LANE") ?? "").starts_with("far") }
 
 priv fn piece(name: str, n: u64) -> str { "$name.$n" }
 
@@ -112,8 +112,13 @@ priv fn take_back(job: Job, t: TakeIn) -> str needs { Tools } fails { Trouble } 
 priv fn wait_for(job: Job, path: str, body: str) -> str needs { Tools } fails { Trouble } {
     let id = deep(Home.post(path, body).1, ["id"])
     if id == "" { fail Trouble { why: "The studio does not answer this computer. Try again." } }
+    wait_until_told(job, id, PARCEL_WAIT, "The studio did not send the files of the game in time.")?
+}
+
+/// Waits for another job on which this one stands. `late` is what to say when it takes more than `most`.
+priv fn wait_until_told(job: Job, id: str, most: u64, late: str) -> str needs { Tools } fails { Trouble } {
     let begun = std.sys.Clock.now()
-    while std.sys.Clock.now() - begun < PARCEL_WAIT {
+    while std.sys.Clock.now() - begun < most {
         let (status, text) = Home.post("/internal/told", "{\"job\":\"${job.id}\",\"of\":\"$id\"}")
         if status == 404 { fail Trouble { why: "The studio does not wait for this any more." } }
         if (try std.json.decode<Told>(text)) is .Ok(t) {
@@ -121,7 +126,7 @@ priv fn wait_for(job: Job, path: str, body: str) -> str needs { Tools } fails { 
         }
         wait(300)
     }
-    fail Trouble { why: "The studio did not send the files of the game in time." }
+    fail Trouble { why: late.clone() }
 }
 
 /// Brings the files of the game here. Gives the folder of the game, and the commit that stands for the one from which the helper begins.

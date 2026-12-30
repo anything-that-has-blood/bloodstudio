@@ -82,7 +82,7 @@ priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mil
 
 priv fn ask_for_work() needs { Tools } {
     let lane_name = std.sys.Env.var("LANE") ?? ""
-    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"idea\",\"back\",\"play\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\",\"fetch\",\"send\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
+    let lane = std.json.encode(kinds_of(lane_name, builds_elsewhere()))
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
     // Where games of this computer may lie. Only one runner looks.
@@ -106,7 +106,7 @@ priv fn ask_for_work() needs { Tools } {
         let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
         if status != 200 {
             // The server may just start.
-            wait(if status == 204 && lane_name != "far" { 250 } else { 1000 })
+            wait(if status == 204 && !is_far() { 250 } else { 1000 })
             continue
         }
         let job = std.json.decode<Job>(body) ?? continue
@@ -120,6 +120,25 @@ priv fn ask_for_work() needs { Tools } {
             wait(1000)
         }
     }
+}
+
+/// What the runner of a lane does. The parcels have one of their own when others build: all hands may wait for a computer, and that one waits for a parcel.
+priv fn kinds_of(lane: str, elsewhere: bool) -> Vec<str> {
+    if lane == "helper" || lane == "far" { return ["ask"] }
+    if lane == "parcels" { return ["pack", "take", "drop"] }
+    let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send"] }
+    if !lane.starts_with("far") && !elsewhere { out.append_cloned(["play", "look"]) }
+    if lane.ends_with(" and warm") && !(elsewhere && !lane.starts_with("far")) { out.push("warm") }
+    out
+}
+
+test "nothing is built here when others build" {
+    for lane in ["hands", "hands and warm"] {
+        for kind in ["look", "play", "warm"] { assert !kinds_of(lane, true).contains(kind) }
+        assert kinds_of(lane, false).contains("look") && kinds_of(lane, true).contains("put")
+    }
+    assert kinds_of("hands and warm", false).contains("warm") && !kinds_of("hands", false).contains("warm") && kinds_of("far hands and warm", false).contains("warm")
+    assert kinds_of("far", false) == ["ask"] && !kinds_of("far hands", false).contains("ask")
 }
 
 @derive(std.Json) priv struct Lying { folder: str, name: str }
@@ -150,7 +169,7 @@ priv fn helpers_here() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let fence = std.sys.Env.var("FENCE") ?? ""
     // On a server without a fence nobody could say what a helper does there.
-    if fence == "off" { return out }
+    if fence == "off" || builds_elsewhere() { return out }
     if std.sys.Env.var_non_empty("HELPER").is_some() { out.push("own") }
     let paid = (std.sys.Env.var("MODELS") ?? "").split(" ")
     for name in ["claude", "codex"] {

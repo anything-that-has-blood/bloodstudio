@@ -57,6 +57,8 @@ export type State = {
   /** How many bytes of its disk are free, or -1. `tight`: so few that somebody should do something. */
   room: number
   tight: boolean
+  /** Whether the computers of people build the games, and not the server. */
+  builds_elsewhere: boolean
 }
 
 export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }
@@ -104,6 +106,8 @@ export type Whole = {
   program: string
   trouble: string
   old_engine: boolean
+  /** Whether something cannot go on before a computer is there that builds it. */
+  waits: boolean
   now: number
   parts: Part[]
   code: { file: string; names: string[] }[]

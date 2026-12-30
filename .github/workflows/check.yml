@@ -127,6 +127,7 @@ jobs:
           - limits --image
           - claude --pretend
           - github
+          - builds
           - runner
           - runner --image
     steps:

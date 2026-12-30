@@ -32,6 +32,8 @@ namespace server
 /// All that the page of a project shows. `now` is the time of the server.
 @derive(std.Json) priv struct ProjectAnswer {
     id: str, name: str, folder: str, page: str, program: str, trouble: str, old_engine: bool, now: i64
+    /// Whether something cannot go on before a computer is there that builds it.
+    waits: bool
     /// Where it belongs, and what who looks may do there.
     workspace: str, role: str
     parts: Vec<Part>, code: Vec<Code>, versions: Vec<VersionAnswer>, ideas: Vec<IdeaAnswer>, work: Vec<WorkRow>, portraits: Vec<Portrait>
@@ -134,7 +136,7 @@ priv fn new_project(m: Member, b: NewProject) -> bl.Resp needs { Shop, Presence 
     let id = new_id(12)?
     let now = now_ms()
     let _ = run("INSERT INTO projects (id, workspace, name, kind, folder, source, created, opened) VALUES (?, ?, ?, 'game', ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace), sql.text(tidy(without_end(last_of(from, "/"), ".git"), "Game")), sql.text(id), sql.text(from), sql.int(now), sql.int(now)])?
-    let _ = give_job(id, "bring", "", std.json.encode(BringIn { from_: from, alone }), 1)?
+    sign(give_job(id, "bring", "", std.json.encode(BringIn { from_: from, alone }), 1)?, m.user)?
     bl.Resp.json(201, Id { id })
 }
 
@@ -165,10 +167,10 @@ priv fn renew_engine(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } 
 priv fn again(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {
     let _ = run("UPDATE projects SET trouble = '' WHERE id = ?", [sql.text(p.id)])?
     if p.head != "" && is_away(p.source) { return look_away(p, user, true)? }
-    let _ = give_job(p.id, "bring", "", std.json.encode(BringIn { from_: if p.head == "" { p.source.clone() } else { "" }, alone: !is_lent(user, p.workspace)? }), 1)?
+    sign(give_job(p.id, "bring", "", std.json.encode(BringIn { from_: if p.head == "" { p.source.clone() } else { "" }, alone: !is_lent(user, p.workspace)? }), 1)?, user)?
 }
 
-priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
+priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let role = may(user, id, .Viewer)?
     let p = project_of(id)?
     let names = names_in(id)?
@@ -181,12 +183,12 @@ priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop } fails { bl.
     parts.append_cloned(drafts)
     let moments = rows<MomentRow>("SELECT head, version, inside FROM moments WHERE project = ?", [sql.text(id)])?
     bl.Resp.json(200, ProjectAnswer {
-        id: p.id.clone(), name: p.name.clone(), folder: place_for(user, if user == FIRST && p.head != "" { p.folder } else { p.source }), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), old_engine: p.trouble.starts_with(OLD_ENGINE), now: now_ms(), workspace: p.workspace.clone(), role: role.word(), parts, code: list_of<Code>(p.code), versions
+        id: p.id.clone(), name: p.name.clone(), folder: place_for(user, if user == FIRST && p.head != "" { p.folder } else { p.source }), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), old_engine: p.trouble.starts_with(OLD_ENGINE), waits: waits_for_computer(id)?, now: now_ms(), workspace: p.workspace.clone(), role: role.word(), parts, code: list_of<Code>(p.code), versions
         idea: p.idea.clone(), look: p.look.clone(), play: p.play.clone(), play_trouble: p.play_trouble.clone(), drafts: drafts.map({ d => d.id.clone() })
         at: if is_away(p.source) { place_of(p.source) } else { "" }, unsent: p.unsent, away: p.away.clone(), aside: p.aside.clone(), may_send: is_away(p.source) && is_lent(user, p.workspace)?
         past: list_of<Past>(p.past).map({ one => Moment { commit: one.commit.clone(), words: one.words.clone(), at: one.at, version: if moments.find({ m => m.head == one.commit }) is .Some(m) { m.version.clone() } else { "" } } })
         ideas: rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?.map({ i => IdeaAnswer { id: i.id.clone(), part: i.part.clone(), words: i.words.clone(), state: i.state.clone(), at: i.at, by: name_in(names, i.author) } })
-        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop') ORDER BY rank, at", [sql.text(id)])?
+        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit') ORDER BY rank, at", [sql.text(id)])?
         portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
     }).with_header("cache-control", "no-store")
 }
@@ -406,12 +408,12 @@ const LONGEST_IDEA: u64 = 20_000
 priv fn is_going(project: str, kind: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT COUNT(*) FROM jobs WHERE project = ? AND kind = ? AND state != 'done'", [sql.text(project), sql.text(kind)])? > 0 }
 
 /// Builds the game as players get it, when that is not done yet.
-priv fn build_to_play(p: ProjectRow) needs { Shop, Presence } fails { bl.Fail } {
+priv fn build_to_play(p: ProjectRow, user: str) needs { Shop, Presence } fails { bl.Fail } {
     if p.head == "" { fail .Conflict }
     if p.play != "" || is_going(p.id, "play")? { return }
     need_room()?
     let _ = run("UPDATE projects SET play_trouble = '' WHERE id = ?", [sql.text(p.id)])?
-    let _ = give_job(p.id, "play", p.head, std.json.encode(PlayIn { commit: p.head.clone(), program: p.program.replace(".cases", "") }), 1)?
+    sign(give_job(p.id, "play", p.head, std.json.encode(PlayIn { commit: p.head.clone(), program: p.program.replace(".cases", "") }), 1)?, user)?
 }
 
 priv fn write_idea(p: ProjectRow, b: IdeaBody, user: str) needs { Shop } fails { bl.Fail } {
@@ -560,7 +562,7 @@ priv fn warm_up(project: str) needs { Shop } fails { bl.Fail } {
 /// Builds the page of a version and takes its picture.
 priv fn see(v: VersionRow, commit: str) needs { Shop } fails { bl.Fail } {
     let p = project_of(v.project)?
-    let _ = give_job(p.id, "look", v.id, std.json.encode(LookIn { commit: commit.clone(), program: p.program.clone(), shots: [Shot { id: "version ${v.id}", address: v.address.clone() }] }), 3)?
+    sign(give_job(p.id, "look", v.id, std.json.encode(LookIn { commit: commit.clone(), program: p.program.clone(), shots: [Shot { id: "version ${v.id}", address: v.address.clone() }] }), 3)?, v.author)?
 }
 
 priv fn keep_portrait(project: str, part: str, picture: str) needs { sql.Db, bl.Log } fails { bl.Fail } { let _ = run("INSERT INTO portraits (project, part, picture) VALUES (?, ?, ?) ON CONFLICT (project, part) DO UPDATE SET picture = excluded.picture", [sql.text(project), sql.text(part), sql.text(picture)])? }

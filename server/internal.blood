@@ -121,6 +121,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/want" => want(req.json<WantIn>()?)?
         "/internal/take" => take(req.json<TakeIn>()?)?
         "/internal/told" => told(req.json<ToldIn>()?)?
+        "/internal/piece" => give_piece(req.json<PieceIn>()?)?
         "/internal/around" => { Presence.lie(req.json<Around>()?); bl.Resp.empty(204) }
         "/internal/room" => {
             Presence.measure(req.json<RoomIn>()?.free)
@@ -160,7 +161,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/shot" => {
             let b = req.json<ShotDone>()?
             let j = running(b.job)?
-            if b.id.starts_with("part ") { keep_portrait(j.project, b.id["part ".len()..].clone(), b.picture)? } else if b.id.starts_with("version ") { let _ = run("UPDATE versions SET picture = ? WHERE id = ?", [sql.text(b.picture), sql.text(b.id["version ".len()..].clone())])? }
+            if b.id.starts_with("part ") { keep_portrait(j.project, b.id["part ".len()..].clone(), b.picture)? } else if b.id.starts_with("version ") { let _ = run("UPDATE versions SET picture = ? WHERE id = ? AND project = ?", [sql.text(b.picture), sql.text(b.id["version ".len()..].clone()), sql.text(j.project)])? }
             tell(j.project)
             bl.Resp.empty(204)
         }
@@ -230,7 +231,8 @@ priv fn keep_file(folder: str, inside: str, name: str, req: bl.Req) -> bl.Resp n
 
 priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let now = now_ms()
-    let (who, asked) = if place == "" { (c.runner.clone(), c.kinds.clone()) } else { ("$place ${c.runner}", ["ask"].to_vec()) }
+    let who = if place == "" { c.runner.clone() } else { "$place ${c.runner}" }
+    let elsewhere = Settings.site().builds_elsewhere
     if place == "" {
         Presence.see(now)
         if c.kinds.contains("ask") { Presence.bring(c.helpers) }
@@ -239,15 +241,21 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
         Presence.pulse(place, now)
         let there = std.json.encode(c.helpers.filter({ h => is_plain(h) }))
         let _ = run("UPDATE computers SET helpers = ? WHERE id = ? AND helpers != ?", [sql.text(there), sql.text(place), sql.text(there)])?
+        if c.kinds.contains("look") { Presence.pulse(takes_builds(place), now) }
     }
     // A runner that asks again has lost what it did before.
     for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR place = '' AND beat < ?)", [sql.text(who), sql.int(now - SILENCE_MS)])? { lose(j, MOST_TRIES)? }
+    let asked = if place == "" { c.kinds.clone() } else { c.kinds.filter({ k => k == "ask" || elsewhere && BUILT.contains(k) }) }
+    if asked.is_empty() { return bl.Resp.empty(204) }
     let values = asked.map({ k => sql.text(k) })
     let marks = std.text.join(asked.map({ _ => "?" }), ",")
     values.push(sql.text(place))
+    let users = if !elsewhere { [] } else if place == "" { builders()? } else { [row<Owned>("SELECT id, user FROM computers WHERE id = ?", [sql.text(place)])?.user.clone()].to_vec() }
+    for v in twice(users) { values.push(v.clone()) }
+    let whose = if place != "" { "(place = ? OR place = '' AND kind != 'ask' AND ${theirs(users.len())})" } else if elsewhere { "place = ? AND (kind NOT IN ($CHECKED) OR ${theirs(users.len())})" } else { "place = ?" }
     // Two of these at the same moment would each begin from a game that the other one changes.
-    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND place = ? AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
-    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(j.id)])?
+    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND $whose AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, place = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(place), sql.text(j.id)])?
     let input = if j.kind == "ask" { begin_now(j, now)? } else { j.input.clone() }
     tell(j.project)
     let p = project_of(j.project)?
@@ -270,15 +278,21 @@ priv fn begin_now(j: JobRow, now: i64) -> str needs { sql.Db, bl.Log } fails { b
 /// The runner ended in the middle of a job. Short ones begin again. What a helper made until then is kept.
 priv fn lose(j: JobRow, most: i64) needs { Shop } fails { bl.Fail } {
     if j.kind == "ask" { return finish(j, "", if j.place == "" { "The studio stopped while the helper worked. What it had made until then is here." } else { "The program on that computer stopped while the helper worked. What it had made until then is here." })? }
+    end_pieces(j.id)?
+    if j.kind == "check" || j.kind == "fit" { return let_go(j, "")? }
     if j.tries >= most { return finish(j, "", "This did not work, $most times. The runner ended each time.")? }
-    let _ = run("UPDATE jobs SET state = 'waiting' WHERE id = ?", [sql.text(j.id)])?
+    let _ = run("UPDATE jobs SET state = 'waiting', place = '' WHERE id = ?", [sql.text(j.id)])?
+    tell(j.project)
 }
 
 priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
-    // Somebody still waits for the words of these two.
-    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ?", [sql.text(if j.kind == "pack" || j.kind == "take" { answer } else { "" }), sql.text(trouble), sql.text(j.id)])?
+    // Somebody still waits for the words of these.
+    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ?", [sql.text(if ["pack", "take", "check", "fit"].to_vec().contains(j.kind) { answer } else { "" }), sql.text(trouble), sql.text(j.id)])?
     if j.place != "" { clear_parcels(j)? }
+    end_pieces(j.id)?
     finished(j, answer, trouble)?
+    // What follows from it is for the same person.
+    if j.author != "" { let _ = run("UPDATE jobs SET author = ? WHERE project = ? AND author = '' AND state = 'waiting' AND kind IN ('look', 'warm')", [sql.text(j.author), sql.text(j.project)])? }
     tell(j.project)
 }
 

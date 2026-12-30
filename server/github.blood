@@ -106,7 +106,7 @@ priv fn look_outside(id: str, user: str) needs { Shop } fails { bl.Fail } {
 }
 
 priv fn look_away(p: ProjectRow, user: str, all: bool) needs { Shop } fails { bl.Fail } {
-    let _ = give_job(p.id, "fetch", "", std.json.encode(FetchIn { from_: p.source.clone(), alone: !is_lent(user, p.workspace)?, head: p.head.clone(), all }), if all { 1 } else { 6 })?
+    sign(give_job(p.id, "fetch", "", std.json.encode(FetchIn { from_: p.source.clone(), alone: !is_lent(user, p.workspace)?, head: p.head.clone(), all }), if all { 1 } else { 6 })?, user)?
 }
 
 priv fn send(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {

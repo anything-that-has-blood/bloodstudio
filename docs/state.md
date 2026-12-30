@@ -45,6 +45,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.8 | Go on when a helper eats the memory, starts programs without end, or fills the disk | `node tools/try/limits.mjs --image` | **proven** 2026-12-30 |
 | 3.9 | Work with several people in a workspace, each with an account and what they may do, and log in with GitHub or Google | `node tools/try/people.mjs` | **proven** 2026-12-30, `c6ff9e2`, with a stand-in for GitHub. Nobody tried the real one yet, nor Google |
 | 3.10 | Connect a server with GitHub, choose a game there from a list, get what others changed, and send back what one made | `node tools/try/github.mjs` | **built** 2026-12-30, with a stand-in for GitHub. Nobody tried the real one yet |
+| 3.11 | Leave building, pictures and checks to connected computers, so that a small server only keeps the games (`BUILDS=computer`) | `node tools/try/builds.mjs` | **built** 2026-12-30 |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-30, not tried on a phone |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
@@ -109,3 +110,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - GitHub runs five jobs of ours at a time. More jobs than that only wait, so the walks are in six, and the programs of a release are built when the checks are over. (0.5)
 - `props.right` of `Shell` is made anew at each look at it. Whatever a component takes once, such as `wish`, is then gone: keep pieces in a memo. (2.5)
 - Claude Code says that it is done and then waits for more words, until its input is closed. A helper of our own ends by itself, so only `claude.mjs --pretend` sees whether the studio heard it. (1.9)
+- With `BUILDS=computer` a job such as `put` stays with the runner of the server, which gives the computer a piece (`check`, `fit`) and waits. The files for that piece are a job as well, so they have a lane of their own, `parcels`: with all hands waiting for a computer nobody else could send them. (3.11)
+- A walk that takes a first picture and waits until the page looks different fails when the page was quicker than the picture. `drawn` in `tools/try/part.mjs` says whether something is there without a first picture. (4.1)

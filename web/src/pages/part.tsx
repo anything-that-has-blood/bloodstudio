@@ -20,7 +20,7 @@ import { Shell } from '../Shell'
 import { type Game, type Knob, Stage, useGame } from '../Stage'
 import { Act, Icon, Sheet, Trouble, tell, useWork, type Work } from '../ui'
 import { Compare } from './compare'
-import { Bar, Doing, menuOf, PartList, Wrong } from './project'
+import { Bar, Doing, menuOf, NoComputer, PartList, Wrong } from './project'
 
 /** The game as it is counts as a version, too. */
 export type Shown = {
@@ -215,14 +215,14 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
             {v()?.trouble}
           </p>
         </Show>
-        <Show when={v()?.state === 'going in'}>
+        <Show when={v()?.state === 'going in' && !props.of.now()?.waits}>
           <p class="row quiet" role="status">
             <i class="spin" />
             The game is built with this version, and its own checks run. Then it goes in.
           </p>
         </Show>
         <Wrong of={props.of} />
-        <Show when={!props.of.now()?.page}>
+        <Show when={!props.of.now()?.page} fallback={<NoComputer of={props.of} />}>
           <Doing of={props.of} />
         </Show>
         <Theatre

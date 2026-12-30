@@ -42,6 +42,7 @@ docker logs studio      # has a link that makes the first account, which is your
 | `PROXY` | `forwarded` or `cloudflare`: what is in front of it. See below |
 | `NAME`, `CONTACT`, `BRAND` | Another name, whom people ask, and a folder with another logo and colours |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The model of the helpers. No helper ever sees the key |
+| `BUILDS` | `server` or `computer`: where games are built and checked. Without it `server`. See [below](#let-your-own-computer-do-the-work) |
 | `HELPER_HOSTS` | More addresses that helpers may reach, with commas between them |
 | `GITHUB_ID`, `GITHUB_SECRET` | People log in with GitHub instead of a password. See below |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | The same with Google |
@@ -70,7 +71,7 @@ link for one address, and you send it, since the studio sends no mail.
 Projects belong to a workspace, and everybody in it has the same ones. A viewer looks, plays and writes down ideas, an editor also opens and changes games, and an admin also invites
 people. You can have several workspaces, and nobody sees those they are not in. Whoever is on the list `SIGNUP_ALLOW` gets a workspace of their own, too.
 
-The folders and the Git login of the server work only for the first account, and its helpers only in the workspaces of that account. A connected computer works only for whoever connected it.
+The folders and the Git login of the server work only for the first account, and its helpers only in the workspaces of that account. The helper of a connected computer works only for whoever connected it.
 
 Without more settings each account has a password. `docker exec --user app studio ./bloodstudio login NAME@EXAMPLE.COM` gives a link that lets somebody in again who forgot it.
 
@@ -99,6 +100,12 @@ bloodstudio connect https://studio.example.com CODE
 ```
 
 The code works once. Later `bloodstudio connect https://studio.example.com` is enough. The computer gets the files of a game and not its history, and the studio puts what comes back into the game only when you say so.
+
+A small server is slow at building games. With `-e BUILDS=computer` it leaves that to the connected computers as well: they build the games, take the pictures, run the checks before a version goes into a game, and try a newer engine. The server keeps the games with their history, talks to GitHub, and builds nothing, also when no computer is there. Then the work waits, the page says so, and it goes on when a computer is back. Helpers run only on connected computers, too.
+
+- Your computer does this for all games in the workspaces that you own, with what others change there, and for what you ask for in other workspaces. Whoever works in a workspace of somebody else needs that person's computer to be on, or one of their own.
+- A game is a program, and on your computer nothing keeps it from your files. Give the right to change games in your workspaces only to people whose programs you would start yourself.
+- That computer needs Blood, Clang and Chrome, and the program in the same version as the server.
 
 With a certificate of your own, such as one that Caddy signs itself, that computer and its Chrome have to trust it first. The program says so when one of them does not.
 

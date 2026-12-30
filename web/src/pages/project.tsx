@@ -9,7 +9,7 @@ import {
   RotateCw,
 } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { type Part, post, remove, type Whole } from '../api'
 import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
 import { go, path } from '../route'
@@ -233,17 +233,34 @@ const HOW: Record<string, string> = {
 const taking = (p: Whole) =>
   `Taking pictures of the parts: ${p.portraits.length} of ${p.parts.length} are there. You can work already`
 
+/** The game is built on a computer of somebody, and none is there. */
+export function NoComputer(props: { of: Project }) {
+  // Nothing in the project changes when a computer comes or goes.
+  const timer = setInterval(() => props.of.now()?.waits && props.of.again(), 5000)
+  onCleanup(() => clearInterval(timer))
+  return (
+    <Show when={props.of.now()?.waits}>
+      <p class="note" role="status">
+        This waits for a computer that builds it. Start the program there, or{' '}
+        <a href="/settings">connect one in the settings</a>. Then it goes on by itself.
+      </p>
+    </Show>
+  )
+}
+
 /** What the studio does with this game right now. */
 export function Doing(props: { of: Project }) {
   const p = () => props.of.now()
   const work = createMemo(() => p()?.work.find((w) => w.state === 'running') ?? p()?.work[0])
   return (
-    <Show when={work()}>
+    <Show when={work()} fallback={<NoComputer of={props.of} />}>
       {(w) => (
-        <p class="row quiet" role="status">
-          <i class="spin" />
-          {w().about === 'parts' ? taking(p() as Whole) : (HOW[w().kind] ?? 'Working')}
-        </p>
+        <Show when={!p()?.waits || w().state === 'running'} fallback={<NoComputer of={props.of} />}>
+          <p class="row quiet" role="status">
+            <i class="spin" />
+            {w().about === 'parts' ? taking(p() as Whole) : (HOW[w().kind] ?? 'Working')}
+          </p>
+        </Show>
       )}
     </Show>
   )

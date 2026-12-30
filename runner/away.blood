@@ -99,12 +99,9 @@ priv fn bring_together(job: Job, repo: Repo, head: str, there: str, tests: Vec<s
     let commit = repo.commit_on(lines[0], [head.clone(), there.clone()], NEWS)?
     // What came in may be about another game in the same repository.
     if repo.word(["rev-parse", "--verify", repo.at(commit)])? != repo.word(["rev-parse", "--verify", repo.at(head)])? {
-        let slot = take_slot(slots_of(job.project), repo)?
-        let got = try {
-            slot.show(commit, engines())?
-            run_tests(slot, tests)?
-        }
-        give_back(move slot)
+        let got = try check_game(job, repo, commit, tests)
+        // Nobody knows yet whether they work together, so nothing goes anywhere.
+        if got is .Err(e) { if e.why.starts_with(NO_COMPUTER) { fail e.clone() } }
         if got is .Err(e) { return "What is here and what is there do not work together. ${e.why}" }
     }
     repo.advance(job, commit)?

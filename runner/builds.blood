@@ -1,0 +1,88 @@
+/// Building and checking a game: here, or on a computer that somebody connected. BUILDS says which of the two.
+///
+/// When it is somewhere else, this computer only keeps the history and changes it. It gives the other one a commit, and waits for what that says.
+namespace runner
+
+priv fn builds_elsewhere() -> bool needs { std.sys.Env } { std.sys.Env.var("BUILDS") == .Some("computer") && !is_far() }
+
+@derive(std.Json) priv struct CheckIn { commit: str, tests: Vec<str> }
+@derive(std.Json) priv struct FitIn { commit: str, program: str, tests: Vec<str>, words: str }
+@derive(std.Json) priv struct PieceIn { job: str, kind: str, input: str }
+
+/// How it begins when the check of a game did not end because of the computer. The server says it in the same way.
+const NO_COMPUTER: str = "No computer is there to check this"
+/// All steps of a check have their own limits, and this is longer than all of them.
+const PIECE_WAIT: u64 = 7_200_000_000_000
+
+/// Gives a computer a piece of this job, and waits for the answer. Also gives the name of the piece.
+priv fn ask_computer(job: Job, kind: str, input: str) -> (str, str) needs { Tools } fails { Trouble } {
+    let (status, body) = Home.post("/internal/piece", std.json.encode(PieceIn { job: job.id.clone(), kind: kind.clone(), input: input.clone() }))
+    if status == 409 { fail Trouble { why: "$NO_COMPUTER. Start the program on yours, and try again." } }
+    let id = deep(body, ["id"])
+    if id == "" { fail Trouble { why: "The server does not answer. Try again." } }
+    (id.clone(), wait_until_told(job, id, PIECE_WAIT, "The computer that checks this took too long.")?)
+}
+
+/// Whether the game with this commit builds, and passes its own checks.
+priv fn check_game(job: Job, repo: Repo, commit: str, tests: Vec<str>) needs { Tools } fails { Trouble } {
+    if builds_elsewhere() { let _ = ask_computer(job, "check", std.json.encode(CheckIn { commit: commit.clone(), tests: tests.clone() }))?; return }
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(commit, engines())?
+        run_tests(slot, tests)?
+    }
+    give_back(move slot)
+    if got is .Err(e) { fail e }
+}
+
+/// Makes the files of a game fit to the engine that `shown` has, and tries it. Gives the commit after `parent`.
+priv fn fit_game(job: Job, repo: Repo, shown: str, parent: str, words: str, program: str, tests: Vec<str>) -> str needs { Tools } fails { Trouble } {
+    let slot = take_slot(slots_of(job.project), repo)?
+    let got = try {
+        slot.show(shown, engines())?
+        // The game names the version of Blood, and its lock the packages, that go with the engine.
+        let (mine, its) = ("${slot.path}/workspace.blood", std.sys.Fs.read_text("${slot.path}/bloodbit/workspace.blood") ?? "")
+        let text = std.sys.Fs.read_text(mine) ?? ""
+        let (had, has) = (quoted_after(text, "toolchain: "), quoted_after(its, "toolchain: "))
+        if had != "" && has != "" && had != has { std.sys.write_text(mine, text.replace("toolchain: \"$had\"", "toolchain: \"$has\"")) catch { _ => fail Trouble { why: "The file workspace.blood cannot be written." } } }
+        need_blood(slot.user, slot.path)?
+        let locked = run_long(slot.user, slot.path, ["sh", "-c", ". bloodbit/tools/env.sh && exec blood pkg lock"], 600)?
+        if !locked.good { fail Trouble { why: "The packages of the newer engine cannot be loaded. ${last_line(locked.err)}" } }
+        let commit = repo.commit_game(slot.tree()?, parent, words)?
+        run_tests(slot, tests)?
+        commit
+    }
+    give_back(move slot)
+    let commit = match got { .Ok(c) => c, .Err(e) => fail e }
+    let _ = page_for(job, repo, commit, program)?
+    commit
+}
+
+/// The same from a computer that somebody connected. What comes back stands on `shown`, and the history gets only one commit of it.
+priv fn fit_elsewhere(job: Job, repo: Repo, shown: str, parent: str, words: str, program: str, tests: Vec<str>) -> str needs { Tools } fails { Trouble } {
+    let (piece, answer) = ask_computer(job, "fit", std.json.encode(FitIn { commit: shown.clone(), program: program.clone(), tests: tests.clone(), words: words.clone() }))?
+    let made = read<AllowOut>(answer)?.commit.clone()
+    let commit = repo.commit_game(repo.word(["rev-parse", "--verify", repo.at(made)])?, parent, words)?
+    repo.forget(piece)?
+    commit
+}
+
+/// What a connected computer does for the studio. The files of the game come first, as a commit that stands for the one of the studio.
+priv fn do_far_job(whole: Job) -> str needs { Tools } fails { Trouble } {
+    let (folder, commit) = fetch_game(whole)?
+    let job = Job { folder, ..whole.clone() }
+    match job.kind {
+        "ask" => ask_helper(job, AskIn { commit, ..read<AskIn>(job.input)? })?
+        "look" => look(job, LookIn { commit, ..read<LookIn>(job.input)? })?
+        "play" => play(job, PlayIn { commit, ..read<PlayIn>(job.input)? })?
+        "warm" => warm(job, LookIn { commit, ..read<LookIn>(job.input)? })?
+        "check" => { check_game(job, repo_for(job)?, commit, read<CheckIn>(job.input)?.tests)?; "{}" }
+        "fit" => {
+            let f = read<FitIn>(job.input)?
+            let repo = repo_for(job)?
+            let made = fit_game(job, repo, commit, commit, f.words, f.program, f.tests)?
+            std.json.encode(AllowOut { commit: send_back(job, repo, commit, made)? })
+        }
+        _ => fail Trouble { why: "This computer does not know how to do this. Bring its program to the version of the studio." }
+    }
+}

@@ -36,7 +36,7 @@ runner (Blood) ── folder of a project (Git) ── a copy for each version
   of sliders and one way to compare serve all kinds of parts. Do not build a viewer for each kind.
 - **A version is a branch with a worktree.** "Put it in" merges it, runs the tests, and commits, or changes nothing.
 - **The runner is apart from the server** and only asks for jobs. It can run on the server, or on the computer of the owner with the helper that is
-  signed in there. blooddesign does the same with its `worker`.
+  signed in there. With `BUILDS=computer` the server only keeps the games, and all building is done there. blooddesign does the same with its `worker`.
 - **From blooddesign, copy and adapt**: `ui.tsx`, `look.css`, `api.ts`, `route.ts`, `opening.tsx`; the login, `local.blood`, `gate.blood`, `later.blood`, the jobs of
   `internal.blood`; `cli/` with settings, backup and install; `deploy/` and the tests in `tools/try/`. It has solved these once.
 

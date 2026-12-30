@@ -4,7 +4,7 @@ import { type Idea, post } from '../api'
 import type { Project } from '../project'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
 import { Later } from './idea'
-import { Frame, Wrong } from './project'
+import { Frame, NoComputer, Wrong } from './project'
 
 /** The whole game, as players get it. What one notices goes on the list for later. */
 export function Play(props: { of: Project }) {
@@ -27,6 +27,7 @@ export function Play(props: { of: Project }) {
       <div class="look">
         <Trouble of={building} />
         <Wrong of={props.of} />
+        <NoComputer of={props.of} />
         <Show when={p()?.play_trouble}>
           <div class="note stack" role="alert">
             <p>{p()?.play_trouble}</p>
@@ -53,7 +54,7 @@ export function Play(props: { of: Project }) {
                 />
               )}
             </Show>
-            <Show when={!p()?.play_trouble && !(p()?.play && there())}>
+            <Show when={!p()?.play_trouble && !p()?.waits && !(p()?.play && there())}>
               <p class="over" role="status">
                 <i class="spin" />{' '}
                 {p()?.play

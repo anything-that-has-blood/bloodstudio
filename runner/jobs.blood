@@ -23,15 +23,13 @@ priv fn engines() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("ENGI
 priv fn read<T: std.Json>(input: str) -> T fails { Trouble } { std.json.decode<T>(input) catch { _ => fail Trouble { why: "The runner does not understand this job. Bring it to the version of the studio." } } }
 
 priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
+    if is_far() { return do_far_job(job)? }
     if is_fenced() { std.sys.Fs.make_dir_all(slots_of(job.project)) ?? (); std.sys.write_text("${slots_of(job.project)}/workspace", job.workspace) ?? () }
     match job.kind {
         "bring" => bring(job, read<BringIn>(job.input)?)?
         "look" => look(job, read<LookIn>(job.input)?)?
         "numbers" => numbers(job, read<NumbersIn>(job.input)?)?
-        "ask" => if is_far() {
-            let (folder, commit) = fetch_game(job)?
-            ask_helper(Job { folder, ..job.clone() }, AskIn { commit, ..read<AskIn>(job.input)? })?
-        } else { ask_helper(job, read<AskIn>(job.input)?)? }
+        "ask" => ask_helper(job, read<AskIn>(job.input)?)?
         "pack" => pack(job, read<PackIn>(job.input)?)?
         "take" => take_back(job, read<TakeIn>(job.input)?)?
         "put" => put_in(job, read<PutIn>(job.input)?)?
@@ -44,10 +42,7 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
             write_down(job, repo_for(job)?, [(IDEA.clone(), "${i.idea}\n"), (LOOK.clone(), "${i.look}\n")], "Say what the game is, and how it looks")?
         }
         "back" => go_back(job, read<BackIn>(job.input)?)?
-        "play" => {
-            let p = read<PlayIn>(job.input)?
-            std.json.encode(LookOut { page: page_for(job, repo_for(job)?, p.commit, p.program)? })
-        }
+        "play" => play(job, read<PlayIn>(job.input)?)?
         "fetch" => fetch(job, read<FetchIn>(job.input)?)?
         "send" => send(job, read<SendIn>(job.input)?)?
         "drop" => { repo_for(job)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
@@ -204,6 +199,8 @@ priv fn look(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
     std.json.encode(LookOut { page })
 }
 
+priv fn play(job: Job, p: PlayIn) -> str needs { Tools } fails { Trouble } { std.json.encode(LookOut { page: page_for(job, repo_for(job)?, p.commit, p.program)? }) }
+
 /// Numbers that a person found with the sliders become numbers of the game, as a version.
 priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
@@ -213,7 +210,7 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
     let kept = n.values.map({ v => keep_number(mut files, cases, v.name, v.value) })
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
-        slot.show(n.commit, engines())?
+        slot.files(n.commit)?
         for i in 0..files.len() { if files[i].1 != before[i].1 { std.sys.write_text("${slot.path}/${files[i].0}", files[i].1) catch { _ => fail Trouble { why: "The file ${files[i].0} cannot be written." } } } }
         let commit = repo.commit_game(slot.tree()?, n.commit, n.words)?
         repo.keep(n.version, commit)?
@@ -238,13 +235,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
     if !merged.good { fail Trouble { why: "Another version changed the same place in the game${if lines.len() > 1 { " (${lines[1]})" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
     if repo.word(["rev-parse", "$head^{tree}"])? == lines[0] { fail Trouble { why: "The game has all of this already." } }
     let commit = repo.commit(lines[0], head, p.words)?
-    let slot = take_slot(slots_of(job.project), repo)?
-    let got = try {
-        slot.show(commit, engines())?
-        run_tests(slot, p.tests)?
-    }
-    give_back(move slot)
-    if got is .Err(e) { fail e }
+    check_game(job, repo, commit, p.tests)?
     // Somebody may have committed in the meantime. Then nothing changes, and the person tries again.
     repo.advance(job, commit)?
     repo.forget(p.version)?
@@ -263,24 +254,9 @@ priv fn new_engine(job: Job, e: EngineIn) -> str needs { Tools } fails { Trouble
     let old = repo.word(["rev-parse", "--verify", repo.engine_in(head)])?
     if old == ENGINE { return std.json.encode(find_parts(repo, head)?) }
     let words = "Bring the engine up to date"
-    let slot = take_slot(slots_of(job.project), repo)?
-    let got = try {
-        slot.show(repo.commit_engine(ENGINE, head, words)?, engines())?
-        // The game names the version of Blood, and its lock the packages, that go with the engine.
-        let (mine, its) = ("${slot.path}/workspace.blood", std.sys.Fs.read_text("${slot.path}/bloodbit/workspace.blood") ?? "")
-        let text = std.sys.Fs.read_text(mine) ?? ""
-        let (had, has) = (quoted_after(text, "toolchain: "), quoted_after(its, "toolchain: "))
-        if had != "" && has != "" && had != has { std.sys.write_text(mine, text.replace("toolchain: \"$had\"", "toolchain: \"$has\"")) catch { _ => fail Trouble { why: "The file workspace.blood cannot be written." } } }
-        need_blood(slot.user, slot.path)?
-        let locked = run_long(slot.user, slot.path, ["sh", "-c", ". bloodbit/tools/env.sh && exec blood pkg lock"], 600)?
-        if !locked.good { fail Trouble { why: "The packages of the newer engine cannot be loaded. ${last_line(locked.err)}" } }
-        let commit = repo.commit_game(slot.tree()?, head, words)?
-        run_tests(slot, e.tests)?
-        commit
-    }
-    give_back(move slot)
-    let commit = match got { .Ok(c) => c, .Err(e) => fail Trouble { why: "A newer engine does not work with this game yet, so nothing changed. ${e.why}" } }
-    let _ = page_for(job, repo, commit, e.program)?
+    let shown = repo.commit_engine(ENGINE, head, words)?
+    let got = try { if builds_elsewhere() { fit_elsewhere(job, repo, shown, head, words, e.program, e.tests)? } else { fit_game(job, repo, shown, head, words, e.program, e.tests)? } }
+    let commit = match got { .Ok(c) => c, .Err(e) => fail Trouble { why: if e.why.starts_with(NO_COMPUTER) { e.why.clone() } else { "A newer engine does not work with this game yet, so nothing changed. ${e.why}" } } }
     repo.advance(job, commit)?
     // The person may have the engine in the folder too. One that they changed stays as it is.
     let near = "${repo.folder}/bloodbit"
@@ -344,7 +320,7 @@ priv fn write_down(job: Job, repo: Repo, files: Vec<(str, str)>, words: str) -> 
     if repo.did(job)? { return std.json.encode(find_parts(repo, head)?) }
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
-        slot.show(head, engines())?
+        slot.files(head)?
         for (file, text) in files {
             std.sys.Fs.make_dir_all(folder_of("${slot.path}/$file")) ?? ()
             std.sys.write_text("${slot.path}/$file", text) catch { _ => fail Trouble { why: "The file $file cannot be written." } }
@@ -370,13 +346,7 @@ priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
     let tree = repo.word(["rev-parse", "--verify", repo.at(b.commit)])?
     if tree == repo.word(["rev-parse", "--verify", repo.at(head)])? { fail Trouble { why: "The game is like this already." } }
     let commit = repo.commit_game(tree, head, b.words)?
-    let slot = take_slot(slots_of(job.project), repo)?
-    let got = try {
-        slot.show(commit, engines())?
-        run_tests(slot, b.tests)?
-    }
-    give_back(move slot)
-    if got is .Err(e) { fail Trouble { why: "The game stays as it is. ${e.why}" } }
+    if (try check_game(job, repo, commit, b.tests)) is .Err(e) { fail Trouble { why: "The game stays as it is. ${e.why}" } }
     repo.advance(job, commit)?
     std.json.encode(find_parts(repo, commit)?)
 }
@@ -386,7 +356,7 @@ priv fn allow(job: Job, a: AllowIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
-        slot.show(a.commit, engines())?
+        slot.files(a.commit)?
         slot.patch(a.patch)?
         let parent = repo.word(["rev-parse", "--verify", "${a.commit}^"])?
         let commit = repo.commit_game(slot.tree()?, parent, repo.word(["log", "-1", "--format=%B", a.commit.clone()])?)?

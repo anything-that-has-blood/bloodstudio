@@ -20,6 +20,8 @@ has the ticket of a job. A ticket ends with its job. This needs `--cap-add NET_A
 
 On a computer of your own (`bloodstudio local`) there are no such users: a helper there can do what you can, as when you start it yourself. The same is true for a computer that you connect with `bloodstudio connect`. The studio still puts back what it changes outside its part.
 
+With `BUILDS=computer` connected computers also build the games, start them to take pictures, and run their checks. Then nothing of a game runs on the server any more, and the code of a game can do on that computer what its owner can.
+
 ## Threats
 
 | Threat | Answer | Test | Open |
@@ -36,7 +38,8 @@ On a computer of your own (`bloodstudio local`) there are no such users: a helpe
 | Somebody gets at the repositories that the studio may see on GitHub | The key of the app is a file that only the studio reads, in no database, log or backup. Each errand gets a login for one repository, which ends within an hour. Only whoever runs the studio can use it, and the app is private to their account | `github.mjs` | minor: with `TRUST_PEOPLE` and no fence, the checks of a game run as the studio itself and could read the key |
 | Somebody connects the studio of another person with an app of their own | The answer of GitHub counts once, and only with the secret of a connection that began in the settings | `github.mjs` | nothing |
 | The code of people in the studio reads the data of others | Builds and checks run behind the fence, and what they leave behind goes before the next workspace. Without the fence others can only look and play, unless `TRUST_PEOPLE` says otherwise | `people.mjs`, `fence.mjs --image` | minor: an account that somebody made by `SIGNUP_ALLOW` can only be taken out of workspaces, not closed |
-| Somebody uses up the money or the account of others for helpers | The helpers of the server work only in the workspaces of whoever runs it, and a connected computer only for whoever connected it | `people.mjs` | nothing |
+| The code of people in the studio runs on the computer of somebody else (`BUILDS=computer`) | A computer builds only the games in the workspaces that its owner owns, and what they themselves asked for elsewhere. In a workspace of others, an editor's work needs the computer of its owner, or their own | `builds.mjs`, a test in `server/builds.blood` | **yes**: nothing keeps a game there from the files of that computer. Whoever may change games in a workspace can run code on the computer of its owner, so let only people do that whom you trust so far |
+| Somebody uses up the money or the account of others for helpers | The helpers of the server work only in the workspaces of whoever runs it, and the helper of a connected computer only for whoever connected it | `people.mjs` | nothing |
 | Another website uses the login of somebody | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
 | The code of a game reads or changes the studio | The game runs in a closed frame with an origin of its own, and reaches only its own files | `mechanic.mjs` | nothing |
 | Names, words and reasons from strangers become code in the page | They are only ever text | `fence.mjs` | nothing |
@@ -44,7 +47,7 @@ On a computer of your own (`bloodstudio local`) there are no such users: a helpe
 | A helper reads the secrets of the server, the database or other folders | It runs as a user that cannot | `fence.mjs --image` | nothing |
 | A helper sends something out, or looks round in the network of the server | The kernel lets it reach the gate only, and the gate knows few addresses | `fence.mjs --image` | minor: GitHub is one of them, so with a key of its own it could put the game there |
 | A helper leads the studio to files outside with links | Its processes stand still while the studio reads, and links are gone by then | `fence.mjs --image` | nothing |
-| Somebody gets the key of a connected computer | It opens only what a helper asks and says, only for jobs that were given to that computer, and "Take away" in the settings ends it at once | `runner.mjs` | minor: with it one can make versions, which wait for you as all others |
+| Somebody gets the key of a connected computer | It opens only what a helper and a build ask and say, only for jobs that were given to that computer, and "Take away" in the settings ends it at once | `runner.mjs` | minor: with it one can make versions, which wait for you as all others. With `BUILDS=computer` one can also say that a version passed its checks, and send another newer engine than the one you wanted |
 | A connected computer learns more than it should | It gets the files of one game at one moment, without the history and without other games of the repository | `runner.mjs` | nothing |
 | A helper takes all memory, starts programs without end, or fills the disk | All programs of one helper have half of the memory together, or 3 GB when that is more, and 1000 processes at most, and end when 500 MB of the disk are left. When memory gets short all the same, the kernel ends them before the studio | `limits.mjs --image` | minor: on a computer of your own there is no such limit, a helper is a program like any other there |
 | A helper goes on when its time is over | All processes of its user end, also hidden ones | `fence.mjs --image`, `stop.mjs` | nothing |
