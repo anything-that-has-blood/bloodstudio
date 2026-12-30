@@ -26,15 +26,26 @@ runs:
         echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
         for again in 1 2 3; do sh install.sh --version "$BLOOD_VERSION" && break || sleep 10; done
         test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
-    # The clang that comes with this Ubuntu is too old for what Blood writes for WebAssembly.
+    # The clang that comes with this Ubuntu is too old for what Blood writes for WebAssembly. The mirror of Ubuntu is sometimes so slow that its 26 MB
+    # take 12 minutes, so GitHub keeps them for us.
+    - uses: actions/cache@v4
+      with:
+        path: ~/debs
+        key: clang-19-ubuntu-24.04
     - name: Install clang 19
       shell: bash
       run: |
-        # A mirror that hangs has cost minutes. It gets 15 s, and then the next try.
-        printf 'Acquire::Retries "5";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' | sudo tee /etc/apt/apt.conf.d/99-studio > /dev/null
-        sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/azure-cli*
-        sudo apt-get update -q
-        sudo apt-get install -y -q --no-install-recommends clang-19 lld-19
+        ls ~/debs/*.deb > /dev/null 2>&1 && sudo dpkg --refuse-downgrade -i ~/debs/*.deb || {
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' | sudo tee /etc/apt/apt.conf.d/99-studio > /dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/azure-cli*
+          sudo apt-get update -q
+          mkdir -p ~/debs/partial
+          sudo apt-get install -y -q --no-install-recommends --download-only -o Dir::Cache::archives="$HOME/debs" clang-19 lld-19
+          sudo rm -rf ~/debs/partial ~/debs/lock
+          sudo chown -R "$USER" ~/debs
+          sudo dpkg --refuse-downgrade -i ~/debs/*.deb
+        }
+        clang-19 --version
         echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
     - uses: actions/setup-node@v7.2.0
       with:
