@@ -29,8 +29,8 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | **built** 2026-12-30 for words. A picture and shapes are open |
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
-| 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **built** 2026-12-30 |
-| 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **built** 2026-12-30 |
+| 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
+| 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
 | 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-30 for the whole game. One part goes back when an old version of it is put in again, which no walk tries yet |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
