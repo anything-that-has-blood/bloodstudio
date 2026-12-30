@@ -1,6 +1,6 @@
 /// Takes jobs from the server and does them, one at a time. The studio starts several: hands for the short work, and helpers for the long one.
 ///
-/// It asks the server and never the other way round, so it can also run on another computer. The environment has SERVER, RUNNER_KEY, WORK and LANE.
+/// It asks the server and never the other way round, so it can also run on another computer: see far.blood. The environment has SERVER, RUNNER_KEY, WORK and LANE.
 namespace runner
 
 /// Why a job did not work, in words for the person who waits for it.
@@ -15,21 +15,49 @@ pub service Home {
     fn post(path: str, body: str) -> (u16, str) from {}
     /// Sends a file. False: it did not arrive.
     fn put(path: str, bytes: Vec<u8>) -> bool from {}
+    /// Gets a file.
+    fn get(path: str) -> Option<Vec<u8>> from {}
 }
 
-pub layer Home.At(move address: str, move key: str): Home needs { http.Client } {
+/// What nobody has to say twice: it comes again by itself.
+const SAID_ONCE: Vec<str> = ["/internal/say", "/internal/claim", "/internal/pulse", "/internal/told"]
+
+/// `tries` is how often it tries when nobody answers: a line to another computer can break for a moment.
+pub layer Home.At(move address: str, move key: str, move tries: i64): Home needs { http.Client, std.sys.Clock } {
     fn post(path: str, body: str) -> (u16, str) {
-        try {
-            let req = http.ClientRequest.post("$address$path").with_json_body(body).with_max_response_bytes(64_000_000).with_header("x-runner-key", key)?
-            let r = http.Client.execute(req)?
-            (r.status, r.text()?)
-        } catch { _ => (0, "") }
+        for i in 1..=tries {
+            let (status, text): (u16, str) = try {
+                let req = http.ClientRequest.post("$address$path").with_json_body(body).with_max_response_bytes(64_000_000).with_header("x-runner-key", key)?
+                let r = http.Client.execute(req)?
+                (r.status, r.text()?)
+            } catch { _ => (0, "") }
+            if status != 0 && status < 502 || i == tries || SAID_ONCE.contains(path) { return (status, text) }
+            wait(1000 * i)
+        }
+        (0, "")
     }
     fn put(path: str, bytes: Vec<u8>) -> bool {
-        try {
-            let req = http.ClientRequest.put("$address$path").with_bytes_body(bytes.clone()).with_header("x-runner-key", key)?
-            http.Client.execute(req)?.is_ok()
-        } catch { _ => false }
+        for i in 1..=tries {
+            let status = try {
+                let req = http.ClientRequest.put("$address$path").with_bytes_body(bytes.clone()).with_header("x-runner-key", key)?
+                http.Client.execute(req)?.status
+            } catch { _ => 0 }
+            if status != 0 && status < 502 { return status < 300 }
+            if i < tries { wait(1000 * i) }
+        }
+        false
+    }
+    fn get(path: str) -> Option<Vec<u8>> {
+        for i in 1..=tries {
+            let got: Option<Vec<u8>> = try {
+                let req = http.ClientRequest.get("$address$path").with_max_response_bytes(64_000_000).with_header("x-runner-key", key)?
+                let r = http.Client.execute(req)?
+                if r.is_ok() { .Some(std.slice.to_vec(r.bytes())) } else { .None }
+            } catch { _ => .None }
+            if got is .Some(_) { return got }
+            if i < tries { wait(1000 * i) }
+        }
+        .None
     }
 }
 
@@ -39,7 +67,7 @@ pub bundle Tools = { Home, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proce
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
     provide { http.DnsLookup } {
         provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
-            provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "") } { ask_for_work() }
+            provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "", if is_far() { 8 } else { 1 }) } { if std.sys.Env.var("LANE") == .Some("beat") { beat() } else { ask_for_work() } }
         }
     }
 }
@@ -48,7 +76,7 @@ priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mil
 
 priv fn ask_for_work() needs { Tools } {
     let lane_name = std.sys.Env.var("LANE") ?? ""
-    let lane = if lane_name == "helper" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
+    let lane = if lane_name == "helper" || lane_name == "far" { "[\"ask\"]" } else { "[\"bring\",\"allow\",\"parts\",\"engine\",\"numbers\",\"put\",\"drop\",\"look\",\"pack\",\"take\"${if lane_name == "hands and warm" { ",\"warm\"" } else { "" }}]" }
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
     // Where games of this computer may lie. Only one runner looks.
@@ -62,7 +90,7 @@ priv fn ask_for_work() needs { Tools } {
         let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
         if status != 200 {
             // The server may just start.
-            wait(if status == 204 { 250 } else { 1000 })
+            wait(if status == 204 && lane_name != "far" { 250 } else { 1000 })
             continue
         }
         let job = std.json.decode<Job>(body) ?? continue

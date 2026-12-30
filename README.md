@@ -58,6 +58,16 @@ studio.example.com {
 
 Start the studio with `-e ORIGIN=https://studio.example.com -e PROXY=forwarded`. `PROXY=forwarded` counts tries of the password for each visitor, from what the proxy says about them, and `PROXY=cloudflare` does it behind Cloudflare. Use neither without a proxy: a visitor could then say anything. Keep the port on `127.0.0.1`, so that nobody goes around the proxy.
 
+### Let your own computer do the work
+
+The helper of a studio on a server can run on your computer, with the account of Claude Code or Codex that is signed in there. Install the program there, choose "Connect a computer" in the settings of the studio, and run the command that it shows:
+
+```sh
+bloodstudio connect https://studio.example.com CODE
+```
+
+The code works once. Later `bloodstudio connect https://studio.example.com` is enough. The computer gets the files of a game and not its history, and the studio puts what comes back into the game only when you say so.
+
 ### Back it up, and update
 
 ```sh

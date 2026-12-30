@@ -8,7 +8,7 @@ const SHORTEST: u64 = 10
 @derive(sql.Row) priv struct KeptPassword { password: str }
 @derive(sql.Row) priv struct KeptSession { data: str, expires: i64 }
 
-pub layer SqlSessions: bl.Sessions needs { sql.Db, std.sys.Random, std.sys.Clock } {
+pub layer SqlSessions: bl.Sessions needs { sql.Db, bl.Log, std.sys.Random, std.sys.Clock } {
     fn create(data: str) -> bl.Session fails { bl.Fail } {
         let id = std.text.to_hex(std.sys.Random.bytes(16) ?? fail .Internal)
         let _ = run("DELETE FROM sessions WHERE expires < ?", [sql.int(now_ms())])?
@@ -56,14 +56,14 @@ priv fn is_password(password: str, kept: str) -> bool {
     std.crypto.ct_eq(std.text.to_hex(stretch(password, salt) ?? return false), halves[1])
 }
 
-priv fn log_in(password: str) -> bl.Resp needs { sql.Db, bl.Sessions } fails { bl.Fail } {
+priv fn log_in(password: str) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions } fails { bl.Fail } {
     let kept = maybe<KeptPassword>("SELECT password FROM owner", [])?
     if password.len() > 200 || !is_password(password, if kept is .Some(k) { k.password } else { "" }) { fail bl.invalid("password", "This is not the password.") }
     bl.Resp.empty(204).with_session(bl.Sessions.create("owner")?)
 }
 
 /// Whoever has the link chooses the password. All other sessions end.
-priv fn welcome(secret: str, password: str) -> bl.Resp needs { sql.Db, bl.Sessions, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+priv fn welcome(secret: str, password: str) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     if count("SELECT count(*) FROM passes WHERE id = ? AND expires > ?", [sql.text(hash_of(secret)), sql.int(now_ms())])? == 0 { fail bl.invalid("secret", "This link was used already, or it is older than a day. Ask the program for another one.") }
     if password.len() < SHORTEST { fail bl.invalid("password", "The password needs at least $SHORTEST characters.") }
     if password.len() > 200 { fail bl.invalid("password", "The password is too long.") }
@@ -74,20 +74,20 @@ priv fn welcome(secret: str, password: str) -> bl.Resp needs { sql.Db, bl.Sessio
     bl.Resp.empty(204).with_session(bl.Sessions.create("owner")?)
 }
 
-priv fn new_link(origin: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+priv fn new_link(origin: str) -> str needs { sql.Db, bl.Log, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let secret = new_secret()?
     let _ = run("INSERT INTO passes (id, expires) VALUES (?, ?)", [sql.text(hash_of(secret)), sql.int(now_ms() + DAY)])?
     "$origin/welcome/$secret"
 }
 
-priv fn first_link() -> Option<str> needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+priv fn first_link() -> Option<str> needs { sql.Db, bl.Log, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     if count("SELECT count(*) FROM owner", [])? > 0 { return .None }
     .Some(new_link(Settings.site().origin)?)
 }
 
 /// For whoever can read the folder with the data, which is more than any password opens.
 pub fn new_password_link(data: str, origin: str) -> Option<str> needs { std.sys.Host } {
-    try { provide { sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } { Option<str>.Some(new_link(origin)?) } } catch { _ => .None }
+    try { provide { bl.Log.Stderr, sql.sqlite.Open("$data/studio.db", sql.sqlite.OpenOptions {}) } { Option<str>.Some(new_link(origin)?) } } catch { _ => .None }
 }
 
 test "a password is known again, and nothing else is" {

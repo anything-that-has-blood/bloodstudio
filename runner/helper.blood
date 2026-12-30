@@ -245,6 +245,8 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
             s.commit = m.repo.commit_game(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
             s.page = page_for(m.job, m.repo, s.commit, m.a.program)?
             m.repo.keep(m.a.version, s.commit)?
+            // From here on it is the commit that the game itself has.
+            if is_far() { s.commit = send_back(m.job, m.repo, m.a.commit, s.commit)? }
             m.good = s.commit.clone()
             s.picture = take_picture(s.page, m.a.part.address, m.a.seconds)?
         }

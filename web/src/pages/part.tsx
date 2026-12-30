@@ -14,7 +14,7 @@ import {
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type Held, type Part, patch, post, type State, type Step, type Version, type Whole } from '../api'
 import { load } from '../load'
-import { HELPERS, helperName, kindOf, type Project, partAt, pictureAt, span } from '../project'
+import { helperName, helperOf, kindOf, type Project, partAt, pictureAt, span } from '../project'
 import { go } from '../route'
 import { Shell } from '../Shell'
 import { type Game, type Knob, Stage, useGame } from '../Stage'
@@ -737,10 +737,12 @@ let lastMinutes = 20
 
 function Ask(props: { of: Project; part: Part; now: Shown }) {
   const asking = useWork()
-  const state = load<State>('/state', 1000, (s) => !!s?.helper)
+  const state = load<State>('/state', 2000, (s) => !!s?.helper && !s.helper.includes('@'))
   const [words, setWords] = createSignal('')
   const [minutes, setMinutes] = createSignal(lastMinutes)
   const none = () => state.now()?.known && !state.now()?.helper
+  /** The computer of the chosen helper, when it is not there. */
+  const away = () => state.now()?.computers.find((c) => !c.near && state.now()?.helper.endsWith(`@${c.id}`))
   const send = async () => {
     const made = await post<{ id: string }>(`/projects/${props.of.id}/parts/${encodeURIComponent(props.part.id)}/ask`, {
       from: props.now.id === 'game' ? '' : props.now.id,
@@ -773,7 +775,11 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
         />
         <div class="row">
           <a class="quiet small" href="/settings">
-            {none() ? 'No helper yet' : (HELPERS[state.now()?.helper ?? ''] ?? 'Looking for a helper')}
+            {none()
+              ? 'No helper yet'
+              : state.now()?.helper
+                ? helperOf(state.now()?.helper ?? '', state.now()?.computers)
+                : 'Looking for a helper'}
           </a>
           <select
             class="plain push"
@@ -796,7 +802,7 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
             class="btn main icon"
             aria-label="Ask"
             title="Ask"
-            disabled={asking.busy() !== '' || words().trim() === '' || !state.now()?.helper}
+            disabled={asking.busy() !== '' || words().trim() === '' || !state.now()?.helper || !!away()}
           >
             <Show when={asking.busy()} fallback={<Icon of={ArrowUp} />}>
               <i class="spin" />
@@ -806,7 +812,18 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
       </form>
       <Trouble of={asking} />
       <p class="quiet small">
-        <Show when={none()} fallback="It makes a new version of this part. Nothing else changes.">
+        <Show
+          when={none()}
+          fallback={
+            <Show when={away()} fallback="It makes a new version of this part. Nothing else changes.">
+              {(c) => (
+                <>
+                  The computer “{c().name}” is not connected. <a href="/settings">The settings say how to start it.</a>
+                </>
+              )}
+            </Show>
+          }
+        >
           There is no helper on this computer. <a href="/settings">The settings say how to get one.</a>
         </Show>
       </p>
@@ -928,9 +945,9 @@ function Making(props: { of: Project; part: Part; v: Version }) {
   const step = createMemo(
     () => props.v.steps.find((s) => s.id === picked()) ?? props.v.steps.findLast((s) => s.picture),
   )
-  const whole = () => props.v.until - props.v.begun
-  const gone = () => Math.min(Math.max(time() - props.v.begun, 0), whole())
   const waits = () => props.of.now()?.work.find((w) => w.about === props.v.id)?.state === 'waiting'
+  const whole = () => props.v.until - props.v.begun
+  const gone = () => (waits() ? 0 : Math.min(Math.max(time() - props.v.begun, 0), whole()))
   createEffect(
     () => props.v.steps.length,
     () => setPicked(undefined),
@@ -938,7 +955,7 @@ function Making(props: { of: Project; part: Part; v: Version }) {
   return (
     <Shell
       title={props.part.name}
-      about={`Version ${props.v.number}, being made by ${helperName(props.v.helper)}`}
+      about={`Version ${props.v.number}, being made by ${helperName(props.v.helper, props.v.place)}`}
       menu={menuOf(props.of)}
       bar={<Bar of={props.of} />}
       list={<PartList of={props.of} kind={props.part.kind} />}
@@ -1025,7 +1042,9 @@ function Making(props: { of: Project; part: Part; v: Version }) {
               <p class="over" role="status" data-over-picture="">
                 <i class="spin" />{' '}
                 {waits()
-                  ? 'It begins when another helper is done'
+                  ? props.v.place
+                    ? `It begins when the helper on ${props.v.place} is free`
+                    : 'It begins when another helper is done'
                   : 'It works. The first picture comes with its first step'}
               </p>
             </Show>

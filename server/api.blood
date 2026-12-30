@@ -1,7 +1,7 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Choose }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, Welcome, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Choose, NewComputer, ForgetComputer }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/welcome", .Welcome)
@@ -9,12 +9,12 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
-    .post("/api/held/{h}", .Held).post("/api/choices", .Choose)
+    .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
 
 @derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str> }
 @derive(std.Json) priv struct PasswordBody { password: str, secret: str = "" }
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
-@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str }
+@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer> }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
 /// The games on this computer that are no project yet. `looked`: whether the runner has said it.
 @derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, games: Vec<Lying> }
@@ -54,7 +54,8 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
         }
         .State => {
             let seen = Presence.seen()
-            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: Presence.helpers() ?? [], helper: chosen_tool().kind, model: chosen_tool().model, fence: Settings.site().fence.clone() })
+            let tool = chosen_tool()
+            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers()?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), fence: Settings.site().fence.clone() })
         }
         .Choose => {
             let b = req.json<ChoiceBody>()?
@@ -62,6 +63,8 @@ priv fn answer_to(route: Route, req: bl.Req) -> bl.Resp needs { Shop, Presence, 
             let _ = run("INSERT INTO choices (name, value) VALUES ('helper', ?), ('model', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", [sql.text(b.helper), sql.text(b.model)])?
             bl.Resp.empty(204)
         }
+        .NewComputer => new_computer()?
+        .ForgetComputer => { forget_computer(req.param("c") ?? "")?; bl.Resp.empty(204) }
         .NewProject => new_project(req.json<NewProject>()?)?
         .Project => {
             let id = req.param("p") ?? ""

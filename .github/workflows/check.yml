@@ -123,6 +123,8 @@ jobs:
           - fence --image
           - backup --image
           - proxy --image
+          - runner
+          - runner --image
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready

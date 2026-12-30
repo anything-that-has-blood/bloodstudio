@@ -91,6 +91,14 @@ a {
   font-size: 12px;
 }
 
+.command {
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--panel);
+  border-radius: 6px;
+}
+
 .wrong {
   color: var(--warn);
 }
@@ -1168,7 +1176,8 @@ dialog.sheet h2 {
   justify-items: start;
 }
 
-.settings .facts {
+.settings .facts,
+.settings .lines {
   width: 100%;
 }
 

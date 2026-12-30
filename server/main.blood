@@ -41,7 +41,9 @@ priv fn listen(site: Site, address: [u8; 4], port: u16) needs { std.sys.Host, st
     provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/studio.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Pantry.Memory, Presence.Memory, SqlSessions } {
         renew_tables(site.data, migrations())?
         // Its runners ended too.
-        for j in sql.query_as<JobRow>("$JOB state = 'running'", [])? { lose(j, MOST_STARTS) ?? () }
+        for j in sql.query_as<JobRow>("$JOB state = 'running' AND place = ''", [])? { lose(j, MOST_STARTS) ?? () }
+        // Other computers did not end, and get time to say so.
+        for c in computers() ?? [] { Presence.pulse(c.id, now_ms()) }
         if !site.local && (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("Nobody has chosen a password yet. This link does it. It works once, for a day:\n  $link") }
         provide { App } { bl.server.serve_later_on(address, port, limits)? }
     }

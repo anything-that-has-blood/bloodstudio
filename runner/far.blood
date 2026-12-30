@@ -1,0 +1,215 @@
+/// A helper on another computer than the studio. The files of the game come from there in parcels, and what the helper made goes back in one.
+///
+/// Nothing else of the repository leaves the server: no history, and no other game in it. What goes over is a commit without a past that has only the game.
+namespace runner
+
+@derive(std.Json) priv struct PackIn { version: str, commit: str, have: str, parcel: str }
+/// `commit` is the one without a past. No pieces: the other side has it already.
+@derive(std.Json) priv struct PackOut { commit: str, inner: str, parcel: str, pieces: u64 }
+@derive(std.Json) priv struct TakeIn { version: str, commit: str, made: str, parcel: str, pieces: u64, words: str }
+@derive(std.Json) priv struct Told { state: str, answer: str, trouble: str }
+
+/// Proxies let only so much through at once.
+const A_PIECE: u64 = 16_000_000
+const PARCEL_WAIT: u64 = 1_200_000_000_000
+
+priv fn is_far() -> bool needs { std.sys.Env } { std.sys.Env.var("LANE") == .Some("far") }
+
+priv fn piece(name: str, n: u64) -> str { "$name.$n" }
+
+/// A place for one parcel of this process.
+priv fn parcel_file() -> str needs { Tools } {
+    std.sys.Fs.make_dir_all(workshop()) ?? ()
+    "${workshop()}/parcel-${std.sys.Process.pid()}"
+}
+
+priv fn send_pieces(name: str, file: str) -> u64 needs { Tools } fails { Trouble } {
+    let cut = run("", ["split", "-b", "$A_PIECE", "-a", "4", file.clone(), "$file."], [], 300)?
+    if !cut.good { fail Trouble { why: "The files of the game cannot be packed: ${last_line(cut.err)}" } }
+    let folder = file[0..file.rfind("/") ?? 0].clone()
+    let start = "${last_of(file, "/")}."
+    let all = (std.sys.Fs.list(folder) ?? []).filter({ f => f.name.starts_with(start) }).map({ f => f.name.clone() })
+    all.sort()
+    let good = true
+    for i in 0..all.len() {
+        let bytes = std.sys.Fs.read("$folder/${all[i]}") ?? []
+        good = good && !bytes.is_empty() && Home.put("/internal/parcel/${piece(name, i)}", bytes)
+        std.sys.Fs.remove("$folder/${all[i]}") ?? ()
+    }
+    if !good { fail Trouble { why: "The files of the game did not reach the studio. Try again." } }
+    all.len()
+}
+
+priv fn get_pieces(name: str, pieces: u64, file: str) needs { Tools } fails { Trouble } {
+    let whole: Vec<u8> = []
+    for i in 0..pieces { whole.push_bytes(Home.get("/internal/parcel/${piece(name, i)}") ?? fail Trouble { why: "The files of the game did not arrive. Try again." }) }
+    std.sys.Fs.write(file, whole) catch { _ => fail Trouble { why: "The files of the game cannot be written to $file. Is there room?" } }
+}
+
+// ── On the server ──
+
+/// The game of a commit as one without a past. The same files give the same one.
+fn Repo.alone(r: Repo, commit: str) -> str needs { Tools } fails { Trouble } {
+    let files = r.word(["rev-parse", "--verify", r.at(commit)])?
+    let tree = files.clone()
+    if r.inner != "" {
+        let steps: Vec<Vec<str>> = [["read-tree", "--empty"], ["read-tree", "--prefix=${r.inner}/", files]]
+        let modules = r.git(["rev-parse", "--verify", "--quiet", "$commit:.gitmodules"])?.text().trim().clone()
+        if modules != "" { steps.push(["update-index", "--add", "--cacheinfo", "100644,$modules,.gitmodules"].to_vec()) }
+        tree = r.tree_with(commit, steps)?
+    }
+    let who: Vec<(str, str)> = []
+    for name in ["AUTHOR", "COMMITTER"] { who.append_cloned([("GIT_${name}_NAME", "studio"), ("GIT_${name}_EMAIL", "studio@localhost"), ("GIT_${name}_DATE", "2000-01-01T00:00:00Z")]) }
+    let got = run("", ["git", "--git-dir", r.git.clone(), "commit-tree", tree, "-m", "The game"], who, 60)?
+    if !got.good { fail Trouble { why: "Git could not pack this: ${last_line(got.err)}" } }
+    got.text().trim().clone()
+}
+
+priv fn pack(job: Job, p: PackIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let commit = repo.alone(p.commit)?
+    let name = "out-${p.version}"
+    // What comes back stands on it.
+    repo.keep(name, commit)?
+    let out = PackOut { commit: commit.clone(), inner: repo.inner.clone(), parcel: p.parcel.clone(), pieces: 0 }
+    if p.have == commit { return std.json.encode(out) }
+    let file = parcel_file()
+    let words = ["bundle", "create", "--quiet", file.clone(), "refs/studio/$name"].to_vec()
+    if p.have != "" && !p.have.starts_with("-") && repo.git(["cat-file", "-e", "${p.have}^{commit}"])?.good { words.push("^${p.have}") }
+    let made = git_long(repo.top, words)?
+    if !made.good { fail Trouble { why: "The files of the game cannot be packed: ${last_line(made.err)}" } }
+    let sent = try send_pieces(p.parcel, file)
+    std.sys.Fs.remove(file) ?? ()
+    match sent { .Ok(n) => out.pieces = n, .Err(e) => fail e }
+    std.json.encode(out)
+}
+
+/// Puts what a helper far away made on top of the commit from which it began. Only the files of the game count, and the engine stays the same.
+priv fn take_back(job: Job, t: TakeIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_of(job.folder)?
+    let file = parcel_file()
+    get_pieces(t.parcel, t.pieces, file)?
+    let name = "back-${job.id}"
+    let got = try git_long(repo.top, ["-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", file.clone(), "+refs/studio/back:refs/studio/$name"])
+    std.sys.Fs.remove(file) ?? ()
+    let kept = try {
+        let done = match got { .Ok(g) => g.clone(), .Err(e) => fail Trouble { why: e.why.clone() } }
+        if !done.good { fail Trouble { why: "What the helper made is damaged: ${last_line(done.err)}" } }
+        let made = repo.word(["rev-parse", "--verify", "refs/studio/$name"])?
+        if made != t.made || !repo.git(["merge-base", "--is-ancestor", "refs/studio/out-${t.version}", made.clone()])?.good { fail Trouble { why: "What came from the helper is not about this game." } }
+        if repo.git(["rev-parse", "--verify", repo.engine_in(made)])?.text() != repo.git(["rev-parse", "--verify", repo.engine_in(t.commit)])?.text() { fail Trouble { why: "The helper changed the engine of the game, which it may not." } }
+        let commit = repo.commit_game(repo.word(["rev-parse", "--verify", repo.at(made)])?, t.commit, t.words)?
+        repo.keep(t.version, commit)?
+        commit
+    }
+    repo.forget(name)?
+    match kept { .Ok(commit) => std.json.encode(AllowOut { commit }), .Err(e) => fail e }
+}
+
+// ── On the other computer ──
+
+/// Asks the studio for something and waits until it is there.
+priv fn wait_for(job: Job, path: str, body: str) -> str needs { Tools } fails { Trouble } {
+    let id = deep(Home.post(path, body).1, ["id"])
+    if id == "" { fail Trouble { why: "The studio does not answer this computer. Try again." } }
+    let begun = std.sys.Clock.now()
+    while std.sys.Clock.now() - begun < PARCEL_WAIT {
+        let (status, text) = Home.post("/internal/told", "{\"job\":\"${job.id}\",\"of\":\"$id\"}")
+        if status == 404 { fail Trouble { why: "The studio does not wait for this any more." } }
+        if (try std.json.decode<Told>(text)) is .Ok(t) {
+            if t.state == "done" { if t.trouble != "" { fail Trouble { why: t.trouble.clone() } }; return t.answer.clone() }
+        }
+        wait(300)
+    }
+    fail Trouble { why: "The studio did not send the files of the game in time." }
+}
+
+/// Brings the files of the game here. Gives the folder of the game, and the commit that stands for the one from which the helper begins.
+priv fn fetch_game(job: Job) -> (str, str) needs { Tools } fails { Trouble } {
+    let home = slots_of(job.project)
+    std.sys.Fs.make_dir_all("$home/game") catch { _ => fail Trouble { why: "The folder $home cannot be made." } }
+    // Two helpers can begin at once.
+    let lock = std.sys.Fs.lock_path("$home/game.lock") catch { _ => fail Trouble { why: "The folder $home cannot be used." } }
+    defer std.sys.Fs.Lock.release(move lock)
+    let top = "$home/game"
+    if !(std.sys.Fs.exists("$top/.git") ?? false) { let _ = git_in(top, ["init", "--quiet"])? }
+    let have = git_in(top, ["rev-parse", "--verify", "--quiet", "refs/studio/have"])?.text().trim().clone()
+    let p = read<PackOut>(wait_for(job, "/internal/want", "{\"job\":\"${job.id}\",\"have\":\"$have\"}")?)?
+    if p.inner.starts_with("/") || p.inner.split("/").contains("..") { fail Trouble { why: "The studio names a folder outside the game." } }
+    if p.pieces > 0 {
+        let file = parcel_file()
+        get_pieces(p.parcel, p.pieces, file)?
+        let got = git_long(top, ["-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", file.clone(), "+refs/studio/*:refs/studio/came-*"])?
+        std.sys.Fs.remove(file) ?? ()
+        if !got.good { fail Trouble { why: "The files of the game arrived damaged: ${last_line(got.err)}" } }
+    }
+    let named = git_in(top, ["update-ref", "refs/studio/have", p.commit.clone()])?
+    if !named.good { fail Trouble { why: "The files of the game did not arrive whole: ${last_line(named.err)}" } }
+    let folder = if p.inner == "" { top } else { "$top/${p.inner}" }
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    (folder, p.commit.clone())
+}
+
+/// Sends a commit of a helper to the studio, and gives the one that the game has for it.
+priv fn send_back(job: Job, repo: Repo, begin: str, made: str) -> str needs { Tools } fails { Trouble } {
+    let file = parcel_file()
+    let index = "${job.id}-${made[0..12]}"
+    // The name has to be the same for each parcel, and two helpers may send one at the same time.
+    let lock = std.sys.Fs.lock_path("${slots_of(job.project)}/game.lock") catch { _ => fail Trouble { why: "The folder ${workshop()} cannot be used." } }
+    let packed = try {
+        repo.name(["update-ref", "refs/studio/back", made.clone()])?
+        git_long(repo.top, ["bundle", "create", "--quiet", file.clone(), "refs/studio/back", "^$begin"])?
+    }
+    std.sys.Fs.Lock.release(move lock)
+    let sent = try {
+        let got = match packed { .Ok(g) => g.clone(), .Err(e) => fail Trouble { why: e.why.clone() } }
+        if !got.good { fail Trouble { why: "What the helper made cannot be packed: ${last_line(got.err)}" } }
+        send_pieces(index, file)?
+    }
+    std.sys.Fs.remove(file) ?? ()
+    let pieces = match sent { .Ok(n) => n, .Err(e) => fail e }
+    read<AllowOut>(wait_for(job, "/internal/take", "{\"job\":\"${job.id}\",\"made\":\"$made\",\"parcel\":\"$index\",\"pieces\":$pieces}")?)?.commit.clone()
+}
+
+// ── Connected to a studio ──
+
+/// Shows the code to a studio, once, and gets the key of this computer.
+pub fn join(address: str, code: str, name: str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let (status, body) = post_once(address, "", "/internal/join", "{\"code\":${std.json.encode(code)},\"name\":${std.json.encode(name)}}")
+    if status == 200 { return deep(body, ["key"]) }
+    if status == 422 || status == 400 { fail Trouble { why: "This code was used already, or it is older than 15 minutes. Make a new one in the settings of the studio." } }
+    if status == 429 { fail Trouble { why: "Too many tries. Wait a minute, and try again." } }
+    fail Trouble { why: "There is no studio at $address${if status == 0 { ", or this computer cannot reach it" } else { "" }}." }
+}
+
+/// Whether the studio knows this computer: `.None` when it does not answer.
+pub fn is_known(address: str, key: str) -> Option<bool> needs { std.sys.Host, std.tasks.Tasks } {
+    match post_once(address, key, "/internal/pulse", "{}").0 { 204 => .Some(true), 404 => .Some(false), _ => .None }
+}
+
+priv fn post_once(address: str, key: str, path: str, body: str) -> (u16, str) needs { std.sys.Host, std.tasks.Tasks } {
+    provide { http.DnsLookup } {
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+            provide { Home.At(address.clone(), key.clone(), 1) } { Home.post(path, body) }
+        }
+    }
+}
+
+const PULSE_MS: i64 = 5000
+
+/// Says again and again that this computer is there, also while a build takes long. It ends when the studio does not know it any more, and that ends the others.
+priv fn beat() needs { Tools } {
+    let is_away = false
+    loop {
+        let status = Home.post("/internal/pulse", "{}").0
+        if status == 404 {
+            std.sys.Stdio.eprintln("The studio does not know this computer any more. To connect it again, make a new code in its settings.")
+            return
+        }
+        if (status != 204) != is_away {
+            is_away = !is_away
+            std.sys.Stdio.eprintln(if is_away { "The studio does not answer. This computer goes on trying." } else { "The studio is there again." })
+        }
+        wait(PULSE_MS)
+    }
+}

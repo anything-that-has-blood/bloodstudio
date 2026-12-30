@@ -38,8 +38,9 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
 | 3.4 | Back up, restore on an empty server, and update | `node tools/try/backup.mjs`, also with `--image` | **proven** 2026-12-30 |
-| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs` | **working** (the session of 1.1) |
+| 3.5 | Use a runner on your own computer with the server | `node tools/try/runner.mjs`, also with `--image` | **proven** 2026-12-30 |
 | 3.6 | Open it at an address of its own, with HTTPS behind a proxy | `node tools/try/proxy.mjs`, with Caddy in front of the image | **proven** 2026-12-30 |
+| 3.7 | Know in time when the disk gets full, and keep nothing there that nobody needs | `node tools/try/room.mjs` | **working** (the session of 1.1) |
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | open |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
@@ -82,6 +83,9 @@ One line for each thing that the next agent must know and cannot see in the code
 - `BLOODBIT_PICTURE` ends a game after 60 pictures. A page that stays open for several pictures must not have it. (1.10)
 - Loading a game takes most of the time of its picture, so pictures of parts are taken eight at a time from one page. `BLOODBIT_FRAMES` with an end waits for each picture on the way: a large game then needs a minute for each part. (1.10)
 - `ENGINE` in `runner/jobs.blood` is the bloodbit that the button of 1.12 brings, and `ENGINE` in `tools/try/game.mjs` the one of the walks. Keep both the same. (1.12)
+- When the disk is full, SQLite only says `Error.Internal`. The log names the statement now. Look at `df` first. (3.7)
+- A helper on another computer gets a commit without a past that has only the game, in pieces of 16 MB. What it makes comes back as files, and the runner of the server makes the commit from them: `runner/far.blood`. (3.5)
+- The picture of a step is of the same moment as before. A jump that is higher does not show there, because nobody has jumped yet. A part that is only seen when somebody plays needs a tape or a case that plays by itself. (1.4, 4.x)
 - The SQLite of Blood has no `VACUUM INTO`. `copy_database` holds the right to write and copies the file and then its `-wal`. (3.4)
 - GitHub keeps 10 GB of caches for a repository. One cache of 5 GB for all walks stays, one for each walk does not. (0.5)
 - A game names its version of Blood, and `tools/setup.sh` of the engine loads it only for the user who runs it. On a server the helpers of the other copies then had none, and in the CI a kept engine hid it. The studio loads it itself, once: `need_blood`. (3.2, 3.3)

@@ -30,6 +30,9 @@ runs:
     - name: Install clang 19
       shell: bash
       run: |
+        # A mirror that hangs has cost minutes. It gets 15 s, and then the next try.
+        printf 'Acquire::Retries "5";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' | sudo tee /etc/apt/apt.conf.d/99-studio > /dev/null
+        sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/azure-cli*
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends clang-19 lld-19
         echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
@@ -51,7 +54,7 @@ runs:
       run: |
         cd tools/try
         npm ci --no-audit --no-fund
-        npx playwright-core install --with-deps chromium-headless-shell
+        npx playwright-core install chromium-headless-shell
     # One for all: it has 5 GB, and GitHub keeps 10 GB for a repository. The job `walks` saves it.
     - name: Games that were built before
       id: games

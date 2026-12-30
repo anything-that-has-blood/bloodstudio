@@ -53,7 +53,9 @@ priv fn hash_of(secret: str) -> str { std.text.to_hex(std.slice.to_vec(std.crypt
 
 // ── The database ──
 
-priv fn db_fail(e: sql.Error) -> bl.Fail {
+/// What the database cannot do is a mistake of ours, unless it says that something is missing or there already. The values stay out of the log: they can be secrets.
+priv fn db_fail(e: sql.Error, text: str) -> bl.Fail needs { bl.Log } {
+    match e { .NotFound | .UniqueViolation | .ForeignKeyViolation => {}, _ => bl.Log.write(.Error, "the database: $e for: $text", [], bl.Span.none()) }
     match e {
         .NotFound => .NotFound
         .UniqueViolation | .ForeignKeyViolation => .Conflict
@@ -62,22 +64,22 @@ priv fn db_fail(e: sql.Error) -> bl.Fail {
     }
 }
 
-priv fn rows<T: sql.Row>(text: str, values: [sql.Val]) -> Vec<T> needs { sql.Db } fails { bl.Fail } { sql.query_as<T>(text, values) catch { e => fail db_fail(e) } }
+priv fn rows<T: sql.Row>(text: str, values: [sql.Val]) -> Vec<T> needs { sql.Db, bl.Log } fails { bl.Fail } { sql.query_as<T>(text, values) catch { e => fail db_fail(e, text) } }
 
-priv fn row<T: sql.Row>(text: str, values: [sql.Val]) -> T needs { sql.Db } fails { bl.Fail } { sql.query_one<T>(text, values) catch { e => fail db_fail(e) } }
+priv fn row<T: sql.Row>(text: str, values: [sql.Val]) -> T needs { sql.Db, bl.Log } fails { bl.Fail } { sql.query_one<T>(text, values) catch { e => fail db_fail(e, text) } }
 
-priv fn maybe<T: sql.Row>(text: str, values: [sql.Val]) -> Option<T> needs { sql.Db } fails { bl.Fail } { sql.query_opt<T>(text, values) catch { e => fail db_fail(e) } }
+priv fn maybe<T: sql.Row>(text: str, values: [sql.Val]) -> Option<T> needs { sql.Db, bl.Log } fails { bl.Fail } { sql.query_opt<T>(text, values) catch { e => fail db_fail(e, text) } }
 
-priv fn run(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.exec(text, values) catch { e => fail db_fail(e) } }
+priv fn run(text: str, values: [sql.Val]) -> i64 needs { sql.Db, bl.Log } fails { bl.Fail } { sql.exec(text, values) catch { e => fail db_fail(e, text) } }
 
-priv fn count(text: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { bl.Fail } { sql.scalar<i64>(text, values) catch { e => fail db_fail(e) } }
+priv fn count(text: str, values: [sql.Val]) -> i64 needs { sql.Db, bl.Log } fails { bl.Fail } { sql.scalar<i64>(text, values) catch { e => fail db_fail(e, text) } }
 
 /// From here on the database takes all changes or none, also when the program ends in the middle: `provide { sql.InTx(id) } { .. }`, then `end_whole`.
-priv fn begin_whole() -> u64 needs { sql.Db } fails { bl.Fail } { sql.Db.begin(.Immediate) catch { e => fail db_fail(e) } }
+priv fn begin_whole() -> u64 needs { sql.Db, bl.Log } fails { bl.Fail } { sql.Db.begin(.Immediate) catch { e => fail db_fail(e, "BEGIN") } }
 
-priv fn end_whole(id: u64, good: bool) needs { sql.Db } fails { bl.Fail } {
+priv fn end_whole(id: u64, good: bool) needs { sql.Db, bl.Log } fails { bl.Fail } {
     let ended = if good { try sql.Db.commit(id) } else { try sql.Db.rollback(id) }
-    if ended is .Err(e) { sql.Db.rollback(id) ?? (); fail db_fail(e) }
+    if ended is .Err(e) { sql.Db.rollback(id) ?? (); fail db_fail(e, if good { "COMMIT" } else { "ROLLBACK" }) }
 }
 
 /// A name in one line, neither empty nor too long.

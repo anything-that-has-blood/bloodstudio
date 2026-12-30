@@ -1,10 +1,10 @@
-import { createSignal, For, Show } from 'solid-js'
-import { type Me, post, type State } from '../api'
-import { NAME, SOURCE } from '../brand'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { type Me, post, remove, type State } from '../api'
+import { NAME, PROGRAM, SOURCE } from '../brand'
 import { load } from '../load'
-import { HELPERS } from '../project'
+import { helperOf } from '../project'
 import { Shell } from '../Shell'
-import { Act, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
+import { Act, copyText, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
 import { HOME } from './home'
 
 /** After so many milliseconds without a question, the runner is not there. */
@@ -48,6 +48,9 @@ export function Settings(props: { me: Me }) {
           </p>
         </section>
         <Helper />
+        <Show when={!props.me.local}>
+          <Computers />
+        </Show>
         <section>
           <h2>About</h2>
           <dl class="facts">
@@ -98,6 +101,97 @@ export function Settings(props: { me: Me }) {
   )
 }
 
+/** The command that connects this studio with the helpers of another computer. */
+const connect = (code = '') => `${PROGRAM} connect ${location.origin}${code && ` ${code}`}`
+
+/** Helpers can also work on the computer of the owner, with the account that is signed in there. */
+function Computers() {
+  const working = useWork()
+  const state = load<State>('/state', 2000)
+  const [made, setMade] = createSignal<{ id: string; code: string }>()
+  const all = () => state.now()?.computers ?? []
+  /** The new one, once it used its code. */
+  const came = createMemo(() => all().find((c) => c.id === made()?.id))
+  createEffect(came, (c) => {
+    if (!c) return
+    setMade(undefined)
+    tell(`${c.name} is connected. Choose its helper above.`)
+  })
+  return (
+    <section>
+      <h2>Your own computers</h2>
+      <p class="quiet">
+        A helper can work on a computer of yours, with the account that is signed in there. It gets the files of the
+        game from here, and what it makes comes back. The computer has to be on while it works.
+      </p>
+      <Show when={all().length > 0}>
+        <ul class="lines">
+          <For each={all()} keyed={(c) => c.id}>
+            {(c) => (
+              <li>
+                <div class="row">
+                  <i class={c().near ? 'dot good' : 'dot'} />
+                  <strong>{c().name}</strong>
+                  <span class="quiet">{c().near ? 'Connected' : 'Not connected'}</span>
+                  <Act
+                    of={working}
+                    what={c().id}
+                    class="btn plain push"
+                    text="Take away"
+                    now="Taking away"
+                    do={async () => {
+                      await remove(`/computers/${c().id}`)
+                      await state.again()
+                    }}
+                  />
+                </div>
+                <Show when={!c().near}>
+                  <p class="quiet small">
+                    Start it there with <span class="mono">{connect()}</span>
+                  </p>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show
+        when={made()}
+        fallback={
+          <Act
+            of={working}
+            what="new"
+            text="Connect a computer"
+            now="Making a code"
+            do={async () => {
+              setMade(await post<{ id: string; code: string }>('/computers'))
+            }}
+          />
+        }
+      >
+        {(one) => (
+          <>
+            <p>
+              Install <a href={SOURCE}>the program</a> on that computer and run this there. It works once, for 15
+              minutes.
+            </p>
+            <div class="row">
+              <code class="mono command">{connect(one().code)}</code>
+              <button type="button" class="btn" onClick={() => copyText(connect(one().code))}>
+                Copy
+              </button>
+            </div>
+            <p class="row quiet" role="status">
+              <i class="spin" /> Waiting for the computer
+            </p>
+          </>
+        )}
+      </Show>
+      <Trouble of={working} />
+    </section>
+  )
+}
+
 const GET: [string, string][] = [
   ['Claude Code', 'https://code.claude.com/docs/en/setup'],
   ['Codex', 'https://developers.openai.com/codex/cli'],
@@ -106,7 +200,7 @@ const GET: [string, string][] = [
 /** Who changes the parts when somebody asks. */
 function Helper() {
   const saving = useWork()
-  const state = load<State>('/state', 2000, (s) => !!s?.helper)
+  const state = load<State>('/state', 2000)
   const [model, setModel] = createSignal<string>()
   const save = async (helper: string, name: string) => {
     await post('/choices', { helper, model: name })
@@ -118,9 +212,11 @@ function Helper() {
       <h2>The helper</h2>
       <p class="quiet">
         It changes a part when you ask.{' '}
-        {state.now()?.fence
-          ? 'On this server it sees only a copy of the game, and never the key of its model.'
-          : 'It works on this computer, with the account that is signed in there.'}
+        {state.now()?.helper.includes('@')
+          ? 'This one works on a computer of yours, with the account that is signed in there.'
+          : state.now()?.fence
+            ? 'On this server it sees only a copy of the game, and never the key of its model.'
+            : 'It works on this computer, with the account that is signed in there.'}
       </p>
       <Show when={state.now()?.known && state.now()}>
         {(now) => (
@@ -156,7 +252,7 @@ function Helper() {
                     disabled={saving.busy() !== ''}
                     onClick={() => saving.run(() => save(h, ''))}
                   >
-                    {HELPERS[h] ?? h}
+                    {helperOf(h, now().computers)}
                   </button>
                 )}
               </For>

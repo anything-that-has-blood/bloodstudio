@@ -1,0 +1,135 @@
+/// Computers of the owner whose helpers work for a studio on a server. Each has a key of its own, which opens only what a helper needs and only for its own jobs.
+namespace server
+
+/// A code opens the door once, and for so long.
+const CODE_MS: i64 = 900_000
+/// So long after its last word a computer still counts as there.
+const NEAR_MS: i64 = 20_000
+/// After so long without a word nobody waits for it any more. A computer that sleeps for a moment comes back before.
+const GONE_MS: i64 = 300_000
+const MOST_COMPUTERS: i64 = 20
+/// What a helper has to ask and say. All else is for the runner of this computer.
+const FOR_FAR: Vec<str> = ["claim", "known", "page", "ready", "show", "done", "say", "step", "idea", "refused", "want", "take", "told", "pulse"]
+/// What is about one job, which then has to be theirs.
+const ABOUT_A_JOB: Vec<str> = ["done", "say", "step", "idea", "refused", "want", "take", "told"]
+
+@derive(sql.Row) priv struct ComputerRow { id: str, name: str, helpers: str }
+@derive(std.Json) priv struct Computer { id: str, name: str, near: bool }
+@derive(std.Json) priv struct NewComputer { id: str, code: str }
+@derive(std.Json) priv struct JoinBody { code: str, name: str }
+@derive(std.Json) priv struct JoinAnswer { key: str }
+@derive(std.Json) priv struct JobOnly { job: str }
+@derive(std.Json) priv struct ProjectOnly { project: str }
+@derive(sql.Row) priv struct PageRow { project: str, ready: i64 }
+@derive(std.Json) priv struct WantIn { job: str, have: str }
+@derive(std.Json) priv struct PackJob { version: str, commit: str, have: str, parcel: str }
+@derive(std.Json) priv struct TakeIn { job: str, made: str, parcel: str, pieces: i64 }
+@derive(std.Json) priv struct TakeJob { version: str, commit: str, made: str, parcel: str, pieces: i64, words: str }
+@derive(std.Json) priv struct ToldIn { job: str, of: str }
+@derive(std.Json, sql.Row) priv struct ToldAnswer { state: str, answer: str, trouble: str }
+
+priv fn computers() -> Vec<ComputerRow> needs { sql.Db, bl.Log } fails { bl.Fail } { rows<ComputerRow>("SELECT id, name, helpers FROM computers WHERE key != '' ORDER BY made", [])? }
+
+priv fn is_near(id: str) -> bool needs { Presence, std.sys.Clock } { now_ms() - Presence.pulse_of(id) < NEAR_MS }
+
+priv fn name_of_computer(id: str) -> str needs { sql.Db, bl.Log } fails { bl.Fail } { if maybe<ComputerRow>("SELECT id, name, helpers FROM computers WHERE id = ?", [sql.text(id)])? is .Some(c) { c.name.clone() } else { "" } }
+
+/// Makes the code that lets one more computer in. The old ones that nobody used end.
+priv fn new_computer() -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if Settings.site().local { fail .NotFound }
+    let _ = run("DELETE FROM computers WHERE key = ''", [])?
+    if count("SELECT COUNT(*) FROM computers", [])? >= MOST_COMPUTERS { fail bl.invalid("computer", "There are $MOST_COMPUTERS computers already. Take one away first.") }
+    let (id, code) = (new_id(12)?, new_id(16)?)
+    let _ = run("INSERT INTO computers (id, name, key, code, expires, made) VALUES (?, '', '', ?, ?, ?)", [sql.text(id), sql.text(hash_of(code)), sql.int(now_ms() + CODE_MS), sql.int(now_ms())])?
+    bl.Resp.json(201, NewComputer { id, code })
+}
+
+/// A computer shows its code and gets its key, which it alone knows from then on.
+priv fn join(b: JoinBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    let .Some(c) = maybe<Id>("SELECT id FROM computers WHERE key = '' AND code = ? AND expires > ?", [sql.text(hash_of(b.code)), sql.int(now_ms())])? else { fail bl.invalid("code", "This code was used already, or it is older than 15 minutes. Make a new one in the settings of the studio.") }
+    let key = new_secret()?
+    let _ = run("UPDATE computers SET key = ?, code = '', name = ? WHERE id = ?", [sql.text(hash_of(key)), sql.text(tidy(b.name, "Computer")), sql.text(c.id)])?
+    Presence.pulse(c.id, now_ms())
+    bl.Resp.json(200, JoinAnswer { key })
+}
+
+/// Its key opens nothing from here on. What a helper there had made stays.
+priv fn forget_computer(id: str) needs { Shop } fails { bl.Fail } {
+    if count("SELECT COUNT(*) FROM computers WHERE id = ?", [sql.text(id)])? == 0 { fail .NotFound }
+    for j in rows<JobRow>("$JOB state != 'done' AND place = ?", [sql.text(id)])? { finish(j, "", "You took the computer away on which the helper worked.")? }
+    let _ = run("DELETE FROM computers WHERE id = ?", [sql.text(id)])?
+}
+
+/// Ends what a computer does that was not heard of for too long.
+priv fn end_lost() needs { Shop, Presence } fails { bl.Fail } {
+    for id in rows<Place>("SELECT DISTINCT place FROM jobs WHERE state = 'running' AND place != ''", [])? {
+        if now_ms() - Presence.pulse_of(id.place) < GONE_MS { continue }
+        for j in rows<JobRow>("$JOB state = 'running' AND place = ?", [sql.text(id.place)])? { finish(j, "", "The computer “${name_of_computer(id.place)?}” was gone for ${GONE_MS / 60_000} minutes while the helper worked. What it had made until then is here.")? }
+    }
+}
+@derive(sql.Row) priv struct Place { place: str }
+
+/// Who asks: "" is the runner of this computer, and anything else a computer of the owner.
+priv fn who_asks(req: bl.Req) -> str needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let key = req.header("x-runner-key") ?? ""
+    if std.crypto.ct_eq(key, Settings.site().runner_key) { return "" }
+    if key.len() < 40 { fail .NotFound }
+    row<Id>("SELECT id FROM computers WHERE key = ?", [sql.text(hash_of(key))])?.id.clone()
+}
+
+/// Keeps a computer to what is its own.
+priv fn need_own(place: str, req: bl.Req) needs { Shop } fails { bl.Fail } {
+    let what = req.path["/internal/".len()..].clone()
+    if !FOR_FAR.contains(what) { fail .NotFound }
+    if ABOUT_A_JOB.contains(what) && count("SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'running' AND place = ?", [sql.text(req.json<JobOnly>()?.job), sql.text(place)])? == 0 { fail .NotFound }
+    if what == "known" || what == "page" { need_work(place, req.json<ProjectOnly>()?.project)? }
+    if what == "ready" { need_page(place, req.json<PageBody>()?.page)? }
+}
+
+priv fn need_work(place: str, project: str) needs { sql.Db, bl.Log } fails { bl.Fail } { if count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'running' AND place = ?", [sql.text(project), sql.text(place)])? == 0 { fail .NotFound } }
+
+/// A page that is ready does not change any more.
+priv fn need_page(place: str, page: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let p = row<PageRow>("SELECT project, ready FROM pages WHERE id = ?", [sql.text(page)])?
+    if p.ready == 1 { fail .NotFound }
+    need_work(place, p.project)?
+}
+
+// ── Parcels: files of a game on their way to a helper and back ──
+
+priv fn parcels() -> str needs { Settings } { "${Settings.site().data}/parcels" }
+
+/// A parcel has the job in its name, so that nobody opens that of others.
+priv fn need_parcel(place: str, name: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    if place == "" { return }
+    if count("SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'running' AND place = ?", [sql.text((name.split("-"))[0]), sql.text(place)])? == 0 { fail .NotFound }
+}
+
+/// Asks the runner here for the files of the game at the commit from which the helper begins.
+priv fn want(w: WantIn) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let j = running(w.job)?
+    if !is_plain(w.have) && w.have != "" { fail .NotFound }
+    let a = std.json.decode<AskIn>(j.input) catch { _ => fail .Internal }
+    let id = give_job(j.project, "pack", j.about, std.json.encode(PackJob { version: a.version.clone(), commit: a.commit.clone(), have: w.have.clone(), parcel: "${j.id}-${new_id(8)?}" }), 0)?
+    bl.Resp.json(200, Id { id })
+}
+
+/// Asks the runner here to take what the helper made into the history of the game.
+priv fn take(t: TakeIn) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let j = running(t.job)?
+    if !is_plain(t.made) || !is_plain(t.parcel) || (t.parcel.split("-"))[0] != j.id || t.pieces < 1 || t.pieces > 9999 { fail .NotFound }
+    let a = std.json.decode<AskIn>(j.input) catch { _ => fail .Internal }
+    let id = give_job(j.project, "take", j.about, std.json.encode(TakeJob { version: a.version.clone(), commit: a.commit.clone(), made: t.made.clone(), parcel: t.parcel.clone(), pieces: t.pieces, words: "${a.part.name}: ${a.words}" }), 0)?
+    bl.Resp.json(200, Id { id })
+}
+
+priv fn told(t: ToldIn) -> bl.Resp needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let j = running(t.job)?
+    bl.Resp.json(200, row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ? AND about = ? AND kind IN ('pack', 'take')", [sql.text(t.of), sql.text(j.about)])?)
+}
+
+/// What a helper far away needed is not needed any more.
+priv fn clear_parcels(j: JobRow) needs { Shop } fails { bl.Fail } {
+    for f in std.sys.Fs.list(parcels()) ?? [] { if f.name.starts_with("${j.id}-") { std.sys.Fs.remove("${parcels()}/${f.name}") ?? () } }
+    let _ = give_job(j.project, "drop", "", "{\"version\":\"out-${j.about}\"}", 15)?
+}

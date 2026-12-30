@@ -18,7 +18,7 @@ The container starts as root for a moment, writes the rules, and drops all right
 [The gate](runner/gate.blood) lets through what goes to the services of models and to GitHub, encrypted, and `HELPER_HOSTS` adds more. It gives the key of a model to a request that
 has the ticket of a job. A ticket ends with its job. This needs `--cap-add NET_ADMIN`: without it there are no helpers.
 
-On a computer of your own (`bloodstudio local`) there are no such users: a helper there can do what you can, as when you start it yourself. The studio still puts back what it changes outside its part.
+On a computer of your own (`bloodstudio local`) there are no such users: a helper there can do what you can, as when you start it yourself. The same is true for a computer that you connect with `bloodstudio connect`. The studio still puts back what it changes outside its part.
 
 ## Threats
 
@@ -35,5 +35,7 @@ On a computer of your own (`bloodstudio local`) there are no such users: a helpe
 | A helper reads the secrets of the server, the database or other folders | It runs as a user that cannot | `fence.mjs --image` | nothing |
 | A helper sends something out, or looks round in the network of the server | The kernel lets it reach the gate only, and the gate knows few addresses | `fence.mjs --image` | minor: GitHub is one of them, so with a key of its own it could put the game there |
 | A helper leads the studio to files outside with links | Its processes stand still while the studio reads, and links are gone by then | `fence.mjs --image` | nothing |
+| Somebody gets the key of a connected computer | It opens only what a helper asks and says, only for jobs that were given to that computer, and "Take away" in the settings ends it at once | `runner.mjs` | minor: with it one can make versions, which wait for you as all others |
+| A connected computer learns more than it should | It gets the files of one game at one moment, without the history and without other games of the repository | `runner.mjs` | nothing |
 | A helper goes on when its time is over | All processes of its user end, also hidden ones | `fence.mjs --image`, `stop.mjs` | nothing |
 | A helper spends more on its model than it should | Its ticket ends with its time, and opens only what a helper needs | `fence.mjs --image` | minor: the limit of money is the one that you set at the service of the model |

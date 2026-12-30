@@ -1,0 +1,53 @@
+/// Lets the helpers of this computer work for a studio on a server.
+namespace cli
+
+@derive(std.Json) priv struct Connected { address: str, key: str }
+
+/// The address of a studio without what a browser puts behind it. The key goes over the line, so it has to be a closed one.
+priv fn studio_at(text: str) -> str fails { Trouble } {
+    let whole = text.trim().clone()
+    let (kind, rest) = if whole.starts_with("https://") { ("https", whole["https://".len()..].clone()) } else if whole.starts_with("http://") { ("http", whole["http://".len()..].clone()) } else { fail Trouble { why: "Give the address of your studio, such as https://studio.example.com. Its settings show the whole command." } }
+    let host = (rest.split("/"))[0].clone()
+    if host == "" || !std.bytes.of_str(host).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '-' || b == ':' }) { fail Trouble { why: "\"$whole\" is no address of a studio." } }
+    if kind == "http" && (host.split(":"))[0] != "localhost" && (host.split(":"))[0] != "127.0.0.1" { fail Trouble { why: "Without https anybody on the way could read the key of this computer. Give the address with https://." } }
+    "$kind://$host"
+}
+
+test "only a closed line is good enough for a key" {
+    assert studio_at("https://studio.example.com/settings?x=1")? == "https://studio.example.com" && studio_at("http://localhost:8090")? == "http://localhost:8090"
+    for bad in ["http://studio.example.com", "studio.example.com", "https://", "https://a b", "https://you@evil.example", "http://localhost.evil.example"] { assert (try studio_at(bad)) is .Err(_) }
+}
+
+priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let address = studio_at(place)?
+    let data = data_folder(flags)
+    let kept = "$data/computers"
+    let name = address.replace("://", "-").replace(":", "-")
+    make_private(data) catch { _ => fail Trouble { why: "The folder $data cannot be made." } }
+    make_private(kept) catch { _ => fail Trouble { why: "The folder $kept cannot be made." } }
+    let file = "$kept/$name.json"
+    if code != "" {
+        let key = runner.join(address, code, own_name()) catch { runner.Trouble { why } => fail Trouble { why } }
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(Connected { address: address.clone(), key }))) catch { _ => fail Trouble { why: "The key of this computer cannot be written to $file." } }
+    }
+    let c = std.json.decode<Connected>(std.sys.Fs.read_text(file) ?? "") catch { _ => fail Trouble { why: "This computer is not connected to $address yet. The settings of the studio there show the command for it." } }
+    if runner.is_known(address, c.key) == .Some(false) { fail Trouble { why: "The studio at $address does not know this computer any more. To connect it again, make a new code in its settings." } }
+    let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
+    let work = std.sys.Env.var_non_empty("WORK") ?? "$data/far/$name"
+    // The engines are the same for each studio, and a studio on this computer has them too.
+    let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work), ("ENGINES", std.sys.Env.var_non_empty("ENGINES") ?? "$data/work/engines"), ("FENCE", "")]
+    let helpers: Vec<Helper> = Vec.new_linear()
+    // The first one ends when the studio does not know this computer any more, and with it all of them.
+    for (lane, who) in [("beat", "beat"), ("far", "far-1"), ("far", "far-2")] {
+        let more = env.clone()
+        more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", who.clone())])
+        helpers.push_linear(helper("", program, ["runner"], more))
+    }
+    say("This computer works for $address now, whenever you choose its helper there. Ctrl-C stops it.")
+    supervise(move helpers)?
+}
+
+priv fn own_name() -> str needs { std.sys.Host } {
+    let name = ((std.sys.Env.hostname() ?? "").trim().split("."))[0].clone()
+    if name == "" { "Computer" } else { name }
+}

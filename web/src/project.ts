@@ -1,7 +1,7 @@
 import type { IconNode } from 'bloodicons/nodes'
 import { AudioLines, Box, Clapperboard, Gamepad2, Grid3x3, Palette, Sun } from 'bloodicons/nodes'
 import { createSignal, onCleanup } from 'solid-js'
-import { get, type Part, type Version, type Whole, why } from './api'
+import { get, type Part, type State, type Version, type Whole, why } from './api'
 
 /** The kinds of parts, in the order of the menu. */
 export const KINDS: { kind: string; one: string; many: string; icon: IconNode }[] = [
@@ -72,7 +72,12 @@ export const wants = (all: Version[]): '' | 'busy' | 'wants' =>
 export const nameOf = (p: Whole | undefined, part: string): Part | undefined => p?.parts.find((one) => one.id === part)
 
 export const HELPERS: Record<string, string> = { own: 'Your own helper', claude: 'Claude Code', codex: 'Codex' }
-export const helperName = (kind: string) => HELPERS[kind] ?? 'The helper'
+export const helperName = (kind: string, place = '') => `${HELPERS[kind] ?? 'The helper'}${place && ` on ${place}`}`
+/** The same for one that somebody can choose. */
+export const helperOf = (id: string, computers: State['computers'] = []) => {
+  const [kind = '', place] = id.split('@')
+  return helperName(kind, computers.find((c) => c.id === place)?.name)
+}
 
 /** Minutes and seconds, such as 4:05. */
 export const span = (ms: number) => {

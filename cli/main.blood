@@ -17,6 +17,8 @@ const HELP: str = r#"Make games and videos together with AI helpers, and see wha
         Writes all projects with their games into one file, also while the studio works. FILE can be - for the output.
   bloodstudio restore FILE.tar.gz [--data FOLDER]
         Brings them back into a folder where no studio is yet. FILE can be - for the input.
+  bloodstudio connect ADDRESS [CODE]
+        Lets the helpers of this computer work for your studio on a server. Its settings show the whole command.
   bloodstudio version
 
 Settings come from the environment: NAME, CONTACT, BRAND, ORIGIN, PROXY, DATA, ADDRESS, PORT.
@@ -48,6 +50,11 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fa
         "restore" => {
             let data = data_folder(flags_of(after_first(rest), ["data"])?)
             restore(rest.get_cloned(0) ?? "", data, std.sys.Env.var_non_empty("WORK") ?? "$data/work")?
+        }
+        "connect" => {
+            let code = rest.get_cloned(1) ?? ""
+            let has_code = code != "" && !code.starts_with("--")
+            connect(rest.get_cloned(0) ?? "", if has_code { code } else { "" }, flags_of(after_first(if has_code { after_first(rest) } else { rest }), ["data"])?)?
         }
         "server" => return run_server()
         "runner" => runner.work()

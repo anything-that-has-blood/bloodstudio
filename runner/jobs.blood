@@ -27,7 +27,12 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
         "bring" => bring(job, read<BringIn>(job.input)?)?
         "look" => look(job, read<LookIn>(job.input)?)?
         "numbers" => numbers(job, read<NumbersIn>(job.input)?)?
-        "ask" => ask_helper(job, read<AskIn>(job.input)?)?
+        "ask" => if is_far() {
+            let (folder, commit) = fetch_game(job)?
+            ask_helper(Job { folder, ..job.clone() }, AskIn { commit, ..read<AskIn>(job.input)? })?
+        } else { ask_helper(job, read<AskIn>(job.input)?)? }
+        "pack" => pack(job, read<PackIn>(job.input)?)?
+        "take" => take_back(job, read<TakeIn>(job.input)?)?
         "put" => put_in(job, read<PutIn>(job.input)?)?
         "allow" => allow(job, read<AllowIn>(job.input)?)?
         "warm" => warm(job, read<LookIn>(job.input)?)?

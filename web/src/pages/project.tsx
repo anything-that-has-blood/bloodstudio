@@ -2,7 +2,7 @@ import { Folder, Hammer, LayoutDashboard, RotateCw } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { type Part, post, remove, type Whole } from '../api'
-import { HELPERS, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
+import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, useWork } from '../ui'
@@ -302,7 +302,7 @@ function Made(props: { of: Project }) {
                   <Portrait of={props.of} part={v().part} picture={v().picture} />
                   <strong>{nameOf(props.of.now(), v().part)?.name}</strong>
                   <span class="quiet cut">{v().words}</span>
-                  <span class="quiet small push">{HELPERS[v().helper]}</span>
+                  <span class="quiet small push">{helperName(v().helper, v().place)}</span>
                 </a>
               </li>
             )}

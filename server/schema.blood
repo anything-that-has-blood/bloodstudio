@@ -33,5 +33,9 @@ CREATE TABLE pages (id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projec
 CREATE INDEX pages_tree ON pages(project, tree, program);
 CREATE TABLE portraits (project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, part TEXT NOT NULL, picture TEXT NOT NULL, PRIMARY KEY (project, part));
 CREATE TABLE choices (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"# }, sql.Migration { version: 3, name: "computers of the owner", up: r#"
+CREATE TABLE computers (id TEXT PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, made INTEGER NOT NULL, helpers TEXT NOT NULL DEFAULT '[]');
+ALTER TABLE jobs ADD COLUMN place TEXT NOT NULL DEFAULT '';
+ALTER TABLE versions ADD COLUMN place TEXT NOT NULL DEFAULT '';
 "# }]
 }

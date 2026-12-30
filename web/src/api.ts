@@ -29,6 +29,8 @@ export type State = {
   helper: string
   model: string
   fence: '' | 'on' | 'off'
+  /** Those of the owner whose helpers work for this studio. A helper there is called `claude@ID`. */
+  computers: { id: string; name: string; near: boolean }[]
 }
 
 export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }
@@ -44,6 +46,8 @@ export type Version = {
   words: string
   told: string
   helper: string
+  /** The computer of the owner on which the helper works. Empty: the one with the studio. */
+  place: string
   page: string
   address: string
   picture: string

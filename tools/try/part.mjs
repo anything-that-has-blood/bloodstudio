@@ -30,6 +30,8 @@ const brought = async () => {
   const ready = join(kept, `brought-${mark}`)
   if (existsSync(ready)) return ready
   for (const old of readdirSync(kept)) if (old.startsWith('brought-')) rmSync(join(kept, old), { recursive: true, force: true })
+  // Each project that a walk brought in left copies of 190 MB there.
+  rmSync(join(work, 'projects'), { recursive: true, force: true })
   const half = mkdtempSync(join(kept, 'half-'))
   cpSync(game(), join(half, 'game'), { recursive: true })
   const studio = await start({ data: join(half, 'data'), env: { ENGINES: engines, WORK: work } })

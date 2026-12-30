@@ -14,11 +14,15 @@ pub service Presence {
     fn bring(helpers: Vec<str>)
     fn around() -> Option<Around> from {}
     fn lie(around: Around)
+    /// When a computer of the owner was last heard of, and 0 for never.
+    fn pulse_of(computer: str) -> i64
+    fn pulse(computer: str, at: i64)
 }
 
 pub layer Presence.Memory: Presence {
     let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
     let there: std.sync.Mutex<Option<Vec<str>>> = std.sync.Mutex.new(.None)
+    let pulses: std.sync.Mutex<Map<str, i64>> = std.sync.Mutex.new(Map.new())
     let lying: std.sync.Mutex<Option<Around>> = std.sync.Mutex.new(.None)
 
     fn seen() -> i64 { last.with({ mut at => at }) }
@@ -27,6 +31,8 @@ pub layer Presence.Memory: Presence {
     fn bring(helpers: Vec<str>) { there.with({ mut all => all = .Some(helpers.clone()) }) }
     fn around() -> Option<Around> { lying.with({ mut all => all.clone() }) }
     fn lie(around: Around) { lying.with({ mut all => all = .Some(around.clone()) }) }
+    fn pulse_of(computer: str) -> i64 { pulses.with({ mut all => all.get_cloned(computer) ?? 0 }) }
+    fn pulse(computer: str, at: i64) { pulses.with({ mut all => { all.insert(computer.clone(), at); () } }) }
 }
 
 /// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name.
@@ -36,7 +42,7 @@ const MOST_TRIES: i64 = 3
 const MOST_STARTS: i64 = 10
 
 @derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
-@derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64 }
+@derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64, place: str }
 @derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
 @derive(std.Json) priv struct PageOf { project: str, tree: str, program: str }
@@ -51,28 +57,52 @@ const MOST_STARTS: i64 = 10
 
 /// What was held back when it is no file, but a place outside that a helper wanted to reach.
 const AN_ADDRESS: str = "an address"
-const JOB: str = "SELECT id, project, kind, input, about, tries FROM jobs WHERE"
+const JOB: str = "SELECT id, project, kind, input, about, tries, place FROM jobs WHERE"
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
-    if !std.crypto.ct_eq(req.header("x-runner-key") ?? "", Settings.site().runner_key) { fail .NotFound }
     let data = Settings.site().data
+    if req.path == "/internal/join" && req.method == "POST" {
+        bl.require_content_type(req, ["application/json"])?
+        need_calm("join", visitor_of(req), 8, 4)?
+        return join(req.json<JoinBody>()?)?
+    }
+    let place = who_asks(req)?
+    if req.method == "GET" && req.path.starts_with("/internal/parcel/") {
+        let name = req.path["/internal/parcel/".len()..].clone()
+        if !is_plain(name) { fail .NotFound }
+        need_parcel(place, name)?
+        return bl.serve_file(parcels(), name, req)?
+    }
     if req.method == "PUT" {
         let words = req.path.split("/")
-        if req.path.starts_with("/internal/file/") && words.len() == 5 { return keep_file("$data/pages/${words[3]}", words[3], words[4], req)? }
-        if req.path.starts_with("/internal/picture/") && words.len() == 4 { return keep_file("$data/pictures", "pictures", "${words[3]}.webp", req)? }
+        if req.path.starts_with("/internal/file/") && words.len() == 5 {
+            if place != "" { need_page(place, words[3])? }
+            return keep_file("$data/pages/${words[3]}", words[3], words[4], req)?
+        }
+        if req.path.starts_with("/internal/parcel/") && words.len() == 4 { need_parcel(place, words[3])?; return keep_file(parcels(), "parcels", words[3], req)? }
+        if req.path.starts_with("/internal/picture/") && words.len() == 4 {
+            // Its name says what is in it, so one that is there needs no second.
+            if is_plain(words[3]) && (std.sys.Fs.exists("$data/pictures/${words[3]}.webp") ?? false) { return bl.Resp.empty(204) }
+            return keep_file("$data/pictures", "pictures", "${words[3]}.webp", req)?
+        }
         fail .NotFound
     }
     if req.method != "POST" { fail .MethodNotAllowed("POST, PUT") }
+    if place != "" { need_own(place, req)? }
     let id = begin_whole()?
-    let got = provide { sql.InTx(id) } { try hear_runner(req) }
+    let got = provide { sql.InTx(id) } { try hear_runner(req, place) }
     end_whole(id, got is .Ok(_))?
     got?
 }
 
-priv fn hear_runner(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let data = Settings.site().data
     match req.path {
-        "/internal/claim" => claim(req.json<Claim>()?)?
+        "/internal/claim" => claim(req.json<Claim>()?, place)?
+        "/internal/pulse" => { Presence.pulse(place, now_ms()); bl.Resp.empty(204) }
+        "/internal/want" => want(req.json<WantIn>()?)?
+        "/internal/take" => take(req.json<TakeIn>()?)?
+        "/internal/told" => told(req.json<ToldIn>()?)?
         "/internal/around" => { Presence.lie(req.json<Around>()?); bl.Resp.empty(204) }
         "/internal/done" => {
             let d = req.json<Done>()?
@@ -154,7 +184,7 @@ priv fn hear_runner(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.
 
 priv fn tidy_words(words: str) -> str { let t = words.trim(); t[0..t.floor_char_boundary(std.num.min(t.len(), MOST_WORDS))].clone() }
 
-priv fn running(id: str) -> JobRow needs { sql.Db } fails { bl.Fail } { row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(id)])? }
+priv fn running(id: str) -> JobRow needs { sql.Db, bl.Log } fails { bl.Fail } { row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(id)])? }
 
 priv fn is_plain(name: str) -> bool {
     if name == "" || name.starts_with(".") || name.len() > 100 { return false }
@@ -171,30 +201,54 @@ priv fn keep_file(folder: str, inside: str, name: str, req: bl.Req) -> bl.Resp n
     bl.Resp.empty(204)
 }
 
-priv fn claim(c: Claim) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     let now = now_ms()
-    Presence.see(now)
-    if c.kinds.contains("ask") { Presence.bring(c.helpers) }
+    let (who, asked) = if place == "" { (c.runner.clone(), c.kinds.clone()) } else { ("$place ${c.runner}", ["ask"].to_vec()) }
+    if place == "" {
+        Presence.see(now)
+        if c.kinds.contains("ask") { Presence.bring(c.helpers) }
+        end_lost()?
+    } else {
+        Presence.pulse(place, now)
+        let there = std.json.encode(c.helpers.filter({ h => is_plain(h) }))
+        let _ = run("UPDATE computers SET helpers = ? WHERE id = ? AND helpers != ?", [sql.text(there), sql.text(place), sql.text(there)])?
+    }
     // A runner that asks again has lost what it did before.
-    for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR beat < ?)", [sql.text(c.runner), sql.int(now - SILENCE_MS)])? { lose(j, MOST_TRIES)? }
-    let kinds = c.kinds.map({ k => sql.text(k) })
-    let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
-    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) ORDER BY rank, at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
-    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(c.runner), sql.text(j.id)])?
+    for j in rows<JobRow>("$JOB state = 'running' AND (runner = ? OR place = '' AND beat < ?)", [sql.text(who), sql.int(now - SILENCE_MS)])? { lose(j, MOST_TRIES)? }
+    let values = asked.map({ k => sql.text(k) })
+    let marks = std.text.join(asked.map({ _ => "?" }), ",")
+    values.push(sql.text(place))
+    let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND place = ? ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(j.id)])?
+    let input = if j.kind == "ask" { begin_now(j, now)? } else { j.input.clone() }
     tell(j.project)
     let p = project_of(j.project)?
-    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: p.folder.clone(), input: j.input.clone() })
+    bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input })
+}
+
+/// The time of a helper begins when it begins, and not while it waits for another one.
+priv fn begin_now(j: JobRow, now: i64) -> str needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let v = version_of(j.about)?
+    let a = std.json.decode<AskIn>(j.input) catch { _ => fail .Internal }
+    let until = now + v.until - v.begun
+    let _ = run("UPDATE versions SET begun = ?, until = ? WHERE id = ?", [sql.int(now), sql.int(until), sql.text(v.id)])?
+    // Time that was added while it waited is in the version already.
+    let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
+    let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { until: 0, ..orders })), sql.text(j.id)])?
+    std.json.encode(AskIn { until, ..a })
 }
 
 /// The runner ended in the middle of a job. Short ones begin again. What a helper made until then is kept.
 priv fn lose(j: JobRow, most: i64) needs { Shop } fails { bl.Fail } {
-    if j.kind == "ask" { return finish(j, "", "The studio stopped while the helper worked. What it had made until then is here.")? }
+    if j.kind == "ask" { return finish(j, "", if j.place == "" { "The studio stopped while the helper worked. What it had made until then is here." } else { "The program on that computer stopped while the helper worked. What it had made until then is here." })? }
     if j.tries >= most { return finish(j, "", "This did not work, $most times. The runner ended each time.")? }
     let _ = run("UPDATE jobs SET state = 'waiting' WHERE id = ?", [sql.text(j.id)])?
 }
 
 priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
-    let _ = run("UPDATE jobs SET state = 'done', answer = '', trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.id)])?
+    // Somebody still waits for the words of these two.
+    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ?", [sql.text(if j.kind == "pack" || j.kind == "take" { answer } else { "" }), sql.text(trouble), sql.text(j.id)])?
+    if j.place != "" { clear_parcels(j)? }
     finished(j, answer, trouble)?
     tell(j.project)
 }

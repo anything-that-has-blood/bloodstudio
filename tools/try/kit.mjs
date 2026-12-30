@@ -78,6 +78,7 @@ export const start = async ({ mode = 'local', data = folder('data'), env = {}, a
     await gone
   }
   atEnd(() => stop())
+  logs.push(() => said)
   const home = `http://localhost:${at}`
   await until(async () => over || (await fetch(`${home}/health`).catch(() => undefined))?.ok, `the studio does not start: ${said}`)
   assert(!over, `the studio ended: ${said}`)
@@ -156,6 +157,9 @@ export const soundFor = async (page, name) => {
   assert.deepEqual(faults, [], `${name} is not for everybody`)
 }
 
+/** What the studios of a walk said. When a step fails, their mistakes tell more than the page. */
+const logs = []
+
 /** Runs the steps one after the other, says how long each took, and ends everything. */
 export const walk = async (steps) => {
   let bad
@@ -167,6 +171,7 @@ export const walk = async (steps) => {
       console.log(`ok   ${name} (${Math.round(performance.now() - begin)} ms)`)
     } catch (error) {
       console.log(`BAD  ${name}\n${error.stack}`)
+      for (const said of logs) for (const line of said().split('\n').filter((l) => /error/i.test(l)).slice(-5)) console.log(`     the studio: ${line}`)
       for (const page of (browser?.contexts() ?? []).flatMap((c) => c.pages()).filter((p) => p.url() !== 'about:blank')) await shoot(page, 'bad').catch(() => {})
       bad = true
       break
