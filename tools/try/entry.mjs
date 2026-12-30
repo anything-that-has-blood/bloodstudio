@@ -56,6 +56,7 @@ await walk({
     await shoot(page, 'entry-projects')
     await page.getByRole('link', { name: 'Open another game' }).click()
     await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
+    await page.getByText('Old boat').waitFor()
     assert.deepEqual(await page.getByRole('list', { name: 'On this computer' }).locator('strong').allInnerTexts(), ['Old boat'])
   },
   'when no game is there, it says where it looked': async () => {
