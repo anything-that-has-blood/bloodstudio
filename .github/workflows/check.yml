@@ -53,12 +53,12 @@ jobs:
         walks:
           # GitHub gives five computers at a time, and each job needs a minute before its first walk. So these are few, each of about five minutes, and the
           # shortest is the last: it waits for the computer that makes the image.
-          - compare entry idea
+          - engine new bring
           - fence name history
-          - inside mechanic play
           - ask stop sliders
+          - inside mechanic play room
           - put shell login helper people
-          - engine new bring room
+          - compare entry idea
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -76,7 +76,7 @@ jobs:
           retention-days: 7
       # This one builds a game with both engines.
       - name: Keep the games for the next time
-        if: matrix.walks == 'compare entry' && steps.ready.outputs.games != 'true'
+        if: startsWith(matrix.walks, 'compare entry') && steps.ready.outputs.games != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
