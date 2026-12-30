@@ -1,6 +1,6 @@
 // Row 4.1: a person plays the whole game in the page, and writes down what they notice.
 import assert from 'node:assert/strict'
-import { frameOf, moves, bring, picture } from './part.mjs'
+import { frameOf, moves, bring, drawn, picture } from './part.mjs'
 import { shoot, sleep, soundFor, until, walk } from './kit.mjs'
 
 let studio
@@ -17,8 +17,7 @@ await walk({
   },
   'it shows itself, and listens to the keys': async () => {
     await until(async () => frameOf(page), 'the frame')
-    const paper = await picture(page)
-    await until(() => moves(page, paper, 40), 'the game is on the screen', 60_000)
+    await until(async () => (await drawn(page)) > 40, 'the game is on the screen', 60_000)
     await sleep(1500)
     // Nobody clicked: the keys go to the game by themselves.
     const before = await picture(page)

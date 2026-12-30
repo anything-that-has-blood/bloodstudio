@@ -127,6 +127,12 @@ export const apart = (a, b) => {
   return (count / (a.length / 4)) * 100
 }
 
+/** How many of a hundred points have another colour than the first one: none on an empty page, most in a game. */
+export const drawn = async (page) => {
+  const now = await picture(page)
+  return apart(now, now.map((_, i) => now[i % 4]))
+}
+
 export const moves = async (page, before, least = 0.5) => apart(before, await picture(page)) > least
 
 /** A picture that the studio kept, as points of colour. */
