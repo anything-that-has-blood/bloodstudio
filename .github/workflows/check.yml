@@ -111,7 +111,10 @@ jobs:
         run: |
           image="ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA"
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag bloodstudio "$image" && docker push -q "$image"
+          docker tag bloodstudio "$image"
+          # The registry sometimes loses a piece on the way ("unknown blob"). What arrived is not sent again.
+          for again in 1 2 3; do docker push -q "$image" && exit 0; sleep 5; done
+          exit 1
 
   # These take longer than the ten minutes from a push to the image, so the image does not wait for them. They are red on their own.
   # They begin after the rest, or they would take its computers.
