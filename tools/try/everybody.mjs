@@ -60,6 +60,7 @@ const holds = async (page, name) => {
 const byKeyboard = async (page, name) => {
   await page.evaluate(() => {
     window.met = []
+    window.left = false
     window.controls = () =>
       [...document.querySelectorAll('a[href], button, input, select, textarea, summary')].filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.disabled && el.tabIndex >= 0)
     window.calls = (el) => `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || '').trim().slice(0, 40)}"`
@@ -71,6 +72,8 @@ const byKeyboard = async (page, name) => {
       // The page learns only after the key that a game has the keys now, and draws the line then. No person sees less than a drawn picture.
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
       const el = document.activeElement
+      // After the last control the keys leave the page, and the next Tab begins at its top. Who began in the middle, as in a game, goes on there once.
+      if ((!el || el === document.body) && !window.left && !window.met.includes(window.controls()[0])) return { out: (window.left = true) }
       if (!el || el === document.body || window.met[0] === el) return { end: true }
       if (window.met.at(-1) === el) return { stuck: window.calls(el) }
       const before = window.met.at(-1)
