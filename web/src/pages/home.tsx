@@ -1,4 +1,4 @@
-import { ChevronDown, Settings as Cog, FolderOpen, Gamepad2, Plus, Users } from 'bloodicons/nodes'
+import { ChevronDown, Settings as Cog, FolderOpen, Gamepad2, Plus, Sprout, Users } from 'bloodicons/nodes'
 import { createSignal, For, Show } from 'solid-js'
 import { ago, type Games, type Me, type Project, post } from '../api'
 import { load } from '../load'
@@ -183,6 +183,12 @@ function Projects(props: { me: Me; id: string }) {
                   <strong>Open another game</strong>
                 </a>
               </li>
+              <li hidden={!may()}>
+                <a class="game another" href="/new">
+                  <Icon of={Sprout} size={24} />
+                  <strong>Start a new game</strong>
+                </a>
+              </li>
             </ul>
           </Shell>
         </Show>
@@ -223,6 +229,16 @@ export function Open(props: { me: Me }) {
     <Shell title="Open a game" menu={HOME()} bar={<Here />}>
       <div class="begin">
         <h2>Which game do you want to work on?</h2>
+        <a class="pickings one" href="/new">
+          <Icon of={Sprout} size={20} />
+          <span class="stack">
+            <strong>Start a new game</strong>
+            <span class="quiet small">With a small finished one or an empty floor, and an idea of yours</span>
+          </span>
+          <span class="push" aria-hidden="true">
+            Start
+          </span>
+        </a>
         <Show when={props.me.local && !(games.now()?.looked && games.now()?.places.length === 0)}>
           <section class="stack">
             <h3 id="here">On this computer</h3>
