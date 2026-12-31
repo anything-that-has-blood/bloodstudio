@@ -1,3 +1,5 @@
+import { createSignal } from 'solid-js'
+
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner'
 export type Workspace = { id: string; name: string; role: Role }
 export type Me = {
@@ -182,6 +184,11 @@ export const trust = (token: string) => {
   csrf = token
 }
 
+/** Whether the last question found no studio at all. */
+const [gone, setGone] = createSignal(false)
+
+export { gone }
+
 /** Asks the server. What comes back is what the server's own types say. */
 export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
   const stop = AbortSignal.timeout(PATIENCE)
@@ -195,8 +202,10 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     text = await res.text()
+    setGone(false)
   } catch {
     const status = stop.aborted ? 408 : 0
+    if (status === 0) setGone(true)
     throw new Refused(status, words[status] ?? '')
   }
   if (res.status === 401) out()
