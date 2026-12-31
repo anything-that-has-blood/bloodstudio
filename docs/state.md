@@ -34,7 +34,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
 | 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-31. The walk goes back and forward with the whole game, and puts an older version of one part in again while the change of another part stays |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
-| 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
+| 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | **built** 2026-12-31. The walk starts each of the five small games and the empty floor on a computer, cuts the power twice, and starts one on a server that builds nothing. Open: on a server with the fence, and the idea is written down but no helper begins with it by itself |
 | 3.1 | Make the first account with the link in the log; nobody else can | `node tools/try/login.mjs` | **proven** again 2026-12-30, `c6ff9e2`, with accounts instead of one password |
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
 | 3.3 | Lose nothing when it stops at any moment | `node tools/try/kill.mjs`, also with `--image` | **proven** 2026-12-29 |
@@ -116,3 +116,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - On a Mac the walks draw with the graphics card. Drawing on the processor took 6.5 of its 12 cores. (all)
 - A helper that is stopped right after the wish has not begun, and then there is no version to see. A walk waits for its first step. (1.5, 3.9)
 - In CSS a frame has neither `:focus` nor `:focus-visible` when something in it has the keys. `document.activeElement` is the frame all the same. (7.2)
+- `puzzle` of the engine is not offered as a new game: its levels have the names `go_to` and `enter`, which cases of a part need as well. Three others and the empty floor have no cases, so the runner writes one that is the whole game. (2.8)
+- A new game is made in a hidden folder beside its place and then renamed. `refs/studio/did-JOB` in it says after a power cut that it is there already. (2.8)
