@@ -1,0 +1,68 @@
+/// What a person decides about versions, when several things happen at once, and what strangers may send.
+namespace server
+
+const A_SITE: Site = Site { origin: "http://x", runner_key: "", fence: "on", signup_allow: "@yard.test" }
+
+/// Two people, a workspace of the first one with the second as editor, and a game in it that is one state old.
+priv fn a_yard() needs { sql.Db, bl.Log } fails { bl.Fail, sql.Error } {
+    let _ = sql.migrate(migrations())?
+    for id in ["ada", "bob"] { let _ = run("INSERT INTO users (id, email, name, created) VALUES (?1, ?1 || '@yard.test', ?1, 0)", [sql.text(id)])? }
+    let _ = run("INSERT INTO workspaces (id, name, created) VALUES ('w', 'Boats', 0)", [])?
+    for (user, role) in [("ada", "owner"), ("bob", "editor")] { let _ = run("INSERT INTO members (workspace, user, role) VALUES ('w', ?, ?)", [sql.text(user), sql.text(role)])? }
+    let part = std.json.encode([Part { id: "jump", kind: "mechanic", name: "Jump", address: "game.cases#jump" }].to_vec())
+    let _ = run("INSERT INTO projects (id, workspace, name, kind, folder, created, opened, head, program, parts) VALUES ('p', 'w', 'Boat', 'game', '/boat', 0, 0, 'c0', 'game.cases', ?)", [sql.text(part)])?
+}
+
+priv fn a_version(id: str, number: i64, state: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let _ = run("INSERT INTO versions (id, project, part, number, kind, state, words, base, made, address, begun, until, author) VALUES (?, 'p', 'jump', ?, 'ask', ?, 'Higher', 'c0', 'c1', 'game.cases#jump', 0, 0, 'bob')", [sql.text(id), sql.int(number), sql.text(state)])?
+}
+
+priv fn a_held(id: str, version: str) needs { sql.Db, bl.Log } fails { bl.Fail } { let _ = run("INSERT INTO held (id, version, at, file, what, owns, patch) VALUES (?1, ?2, 0, ?1, 'the file', '[]', 'patch of ' || ?1)", [sql.text(id), sql.text(version)])? }
+
+/// The next job that the runner of this computer gets, or nothing.
+priv fn next_job(kinds: Vec<str>) -> Option<JobOut> needs { Shop, Presence } fails { bl.Fail } {
+    let got = claim(Claim { kinds: kinds.clone(), runner: "hands-${new_id(4)?}" }, "")?
+    if got.status == 200 { .Some(std.json.decode<JobOut>(got.body) catch { _ => fail .Internal }) } else { .None }
+}
+
+test "each change that somebody allows is in the version, and it goes into the game with all of them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("allow")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            a_version("v", 1, "new")?
+            for id in ["one", "two", "three"] { a_held(id, "v")? }
+            decide_held("one", true, "ada")?
+            decide_held("two", true, "ada")?
+            put(version_of("v")?, "ada")?
+            // It is on its way now, so nothing can still come into it.
+            assert (try decide_held("three", true, "ada")) is .Err(.Conflict)
+            let first = next_job(["allow", "put"])? ?? fail bl.Fail.NotFound
+            assert first.kind == "allow" && next_job(["allow", "put"])? is .None
+            finish(running(first.id)?, "{\"commit\":\"c2\"}", "")?
+            let second = next_job(["allow", "put"])? ?? fail bl.Fail.NotFound
+            assert second.kind == "allow" && (std.json.decode<AllowIn>(second.input)?).commit == "c2"
+            finish(running(second.id)?, "{\"commit\":\"c3\"}", "")?
+            let last = next_job(["allow", "put"])? ?? fail bl.Fail.NotFound
+            assert last.kind == "put" && (std.json.decode<PutIn>(last.input)?).commit == "c3"
+        }
+    }
+}
+
+test "a change that could not come in is still held back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("held")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            a_version("v", 1, "new")?
+            a_held("one", "v")?
+            decide_held("one", true, "ada")?
+            let job = next_job(["allow"])? ?? fail bl.Fail.NotFound
+            finish(running(job.id)?, "", "It does not fit any more.")?
+            assert version_of("v")?.trouble == "It does not fit any more."
+            assert row<HeldWhole>("SELECT id, version, owns, patch, state FROM held WHERE id = 'one'", [])?.state == "held"
+        }
+    }
+}

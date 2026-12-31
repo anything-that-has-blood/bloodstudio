@@ -369,7 +369,7 @@ priv fn decide_held(id: str, allow: bool, user: str) needs { Shop } fails { bl.F
         let owns = list_of<str>(h.owns)
         let is_told = order(v, Orders { owns, patches: [h.patch.clone()], words: ["The person allows the change that was held back. It is in the files again, and you may change this too: ${std.text.join(owns, ", ")}"] })?
         if !is_told {
-            if v.made == "" || v.state == "in" { fail .Conflict }
+            if v.made == "" || v.state == "in" || v.state == "going in" { fail .Conflict }
             let _ = give_job(v.project, "allow", v.id, std.json.encode(AllowIn { version: v.id.clone(), commit: v.made.clone(), patch: h.patch.clone() }), 1)?
         }
     }
@@ -532,7 +532,11 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
         }
         "allow" => {
             let v = version_of(j.about)?
-            if bad { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])? } else {
+            if bad {
+                let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])?
+                // It is still out, so the person can decide again.
+                let _ = run("UPDATE held SET state = 'held' WHERE version = ? AND patch = ? AND state = 'allowed'", [sql.text(v.id), sql.text((std.json.decode<AllowIn>(j.input) ?? return).patch)])?
+            } else {
                 let a = std.json.decode<AllowOut>(answer) ?? return
                 let _ = run("UPDATE versions SET made = ?, trouble = '' WHERE id = ?", [sql.text(a.commit), sql.text(v.id)])?
                 see(v, a.commit)?
