@@ -114,3 +114,4 @@ One line for each thing that the next agent must know and cannot see in the code
 - A walk that takes a first picture and waits until the page looks different fails when the page was quicker than the picture. `drawn` in `tools/try/part.mjs` says whether something is there without a first picture. (4.1)
 - On a Mac the walks draw with the graphics card. Drawing on the processor took 6.5 of its 12 cores. (all)
 - A helper that is stopped right after the wish has not begun, and then there is no version to see. A walk waits for its first step. (1.5, 3.9)
+- In CSS a frame has neither `:focus` nor `:focus-visible` when something in it has the keys. `document.activeElement` is the frame all the same. (7.2)

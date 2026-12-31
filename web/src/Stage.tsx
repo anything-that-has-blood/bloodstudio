@@ -102,6 +102,17 @@ export type Game = ReturnType<typeof useGame>
 /** The menus of the game look as in a window of this width, only smaller. Otherwise they would lie over each other. */
 const AS_WIDE = 'BLOODBIT_LAID=1280'
 
+/** Marks the game that has the keys. In CSS a frame has no focus any more as soon as something in it does. */
+const markKeys = () => {
+  for (const frame of document.querySelectorAll('.stage > iframe'))
+    frame.classList.toggle('keys', frame === document.activeElement)
+}
+// The window loses the keys to a frame just before the page knows which one it is.
+const markSoon = () => setTimeout(markKeys)
+addEventListener('blur', markSoon)
+addEventListener('focus', markSoon)
+document.addEventListener('focusin', markSoon)
+
 type Place = { of: Game; page: string; address: string; title: string }
 
 /** A game in a closed frame, at one address of its sandbox. The frame stays when only the address changes. Another program gets another frame: in the same one the game

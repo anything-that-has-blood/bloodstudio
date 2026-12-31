@@ -207,6 +207,20 @@ await walk({
       await page.getByRole('button', { name: 'Play with the keys' }).focus()
       await page.keyboard.press('Enter')
       assert.equal(await page.evaluate(() => document.activeElement.tagName), 'IFRAME', `${name}: the game has the keys`)
+      const isSeen = () => page.evaluate(() => getComputedStyle(document.querySelector('.stage')).outlineStyle !== 'none')
+      await until(isSeen, `${name}: one sees that the game has them`, 3000)
+      // For the browser the frame has no focus any more when something in it does.
+      const inside = page.frames().find((frame) => frame.url().includes('/look/'))
+      await inside.evaluate(() => {
+        const button = document.body.appendChild(document.createElement('button'))
+        button.focus()
+      })
+      await sleep(200)
+      assert(await isSeen(), `${name}: one sees it also at a button of the game`)
+      await inside.evaluate(() => document.querySelector('button').remove())
+      await page.getByRole('button', { name: 'Play with the keys' }).focus()
+      await until(async () => !(await isSeen()), `${name}: outside of the game one does not see it`, 3000)
+      await page.keyboard.press('Enter')
       await page.keyboard.press('Tab')
       await until(() => page.evaluate(() => document.activeElement.matches('button, a')), `${name}: the Tab key leaves the game`)
     }

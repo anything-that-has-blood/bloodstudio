@@ -855,7 +855,7 @@ fieldset {
 }
 
 /* One is in the game: the keys go there. */
-.stage:has(> iframe:focus-visible) {
+.stage:has(> iframe.keys) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
