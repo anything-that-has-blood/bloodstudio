@@ -32,7 +32,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
 | 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
 | 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
-| 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-30 for the whole game. One part goes back when an old version of it is put in again, which no walk tries yet |
+| 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-31. The walk goes back and forward with the whole game, and puts an older version of one part in again while the change of another part stays |
 | 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
 | 3.1 | Make the first account with the link in the log; nobody else can | `node tools/try/login.mjs` | **proven** again 2026-12-30, `c6ff9e2`, with accounts instead of one password |
@@ -46,7 +46,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 3.9 | Work with several people in a workspace, each with an account and what they may do, and log in with GitHub or Google | `node tools/try/people.mjs` | **proven** 2026-12-30, `c6ff9e2`, with a stand-in for GitHub. Nobody tried the real one yet, nor Google |
 | 3.10 | Connect a server with GitHub, choose a game there from a list, get what others changed, and send back what one made | `node tools/try/github.mjs` | **built** 2026-12-30, with a stand-in for GitHub. Nobody tried the real one yet |
 | 3.11 | Leave building, pictures and checks to connected computers, so that a small server only keeps the games (`BUILDS=computer`) | `node tools/try/builds.mjs` | **proven** 2026-12-30, `8de1df2`, with server and computer on one machine |
-| 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-30, not tried on a phone |
+| 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-31. Also played with a finger on a phone that the browser only pretends to be, upright and on its side. Nobody tried a real one yet |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
 | 5.1 | Place, move, turn and take away things in a scene | `node tools/try/arrange.mjs` | open |
@@ -58,7 +58,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 6.5 | Save it wide, square and for phones, with subtitles | `node tools/try/shapes.mjs` | open |
 | 6.6 | Take shots from a game, and film them again | `node tools/try/trailer.mjs` | open |
 | 7.1 | Publish a game as a page and as programs | `node tools/try/publish.mjs` | open |
-| 7.2 | Use each screen by keyboard, screen reader, light and dark | `node tools/try/everybody.mjs` | open |
+| 7.2 | Use each screen by keyboard, screen reader, light and dark | `node tools/try/everybody.mjs` | **built** 2026-12-31 for the screens that there are: keyboard, names, light and dark, 390 to 1920 wide, and words when there is no WebGPU. Open: the Tab key does not lead out of a real game, because the engine takes each key; no screen reader and only Chrome tried |
 | 7.3 | Use it at the speed that the goal names | `node tools/try/speed.mjs` | open |
 | 7.4 | Let it run for a day | `node tools/try/day.mjs` | open |
 | 7.5 | Learn it from one page | `docs/start.md`, tried by somebody new | open |
@@ -112,3 +112,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - Claude Code says that it is done and then waits for more words, until its input is closed. A helper of our own ends by itself, so only `claude.mjs --pretend` sees whether the studio heard it. (1.9)
 - With `BUILDS=computer` a job such as `put` stays with the runner of the server, which gives the computer a piece (`check`, `fit`) and waits. The files for that piece are a job as well, so they have a lane of their own, `parcels`: with all hands waiting for a computer nobody else could send them. (3.11)
 - A walk that takes a first picture and waits until the page looks different fails when the page was quicker than the picture. `drawn` in `tools/try/part.mjs` says whether something is there without a first picture. (4.1)
+- On a Mac the walks draw with the graphics card. Drawing on the processor took 6.5 of its 12 cores. (all)
+- A helper that is stopped right after the wish has not begun, and then there is no version to see. A walk waits for its first step. (1.5, 3.9)
