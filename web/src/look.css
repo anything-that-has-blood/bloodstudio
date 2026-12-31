@@ -127,7 +127,7 @@ a {
   cursor: pointer;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--raised);
 }
 
@@ -308,8 +308,27 @@ textarea.input {
   background: var(--panel);
 }
 
+.top > * {
+  min-width: 0;
+}
+
+.top > :is(.icon, .play) {
+  flex: none;
+}
+
+.top > .btn:not(.icon, .play) {
+  flex: 0 1 auto;
+}
+
+/* The name of the game counts more than who works on it. */
+.top > a.btn:not(.icon, .play) {
+  flex-shrink: 9;
+  min-width: 52px;
+}
+
 .top .logo {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   height: var(--h);
@@ -325,6 +344,7 @@ textarea.input {
 
 .left {
   overflow: auto;
+  scroll-padding: 8px;
   padding: 8px;
   border-right: 1px solid var(--line);
   background: var(--panel);
@@ -370,7 +390,7 @@ textarea.input {
 
 .centre {
   display: grid;
-  grid-template-rows: 48px auto minmax(0, 1fr);
+  grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -382,10 +402,14 @@ textarea.input {
   border-bottom: 1px solid var(--line);
 }
 
-.centre h1 {
+.centre > header > .row {
   flex: none;
+}
+
+.centre h1 {
+  flex: 0 1 auto;
   overflow: hidden;
-  max-width: 60%;
+  min-width: 30px;
   font-size: 16px;
   font-weight: 600;
   line-height: 22px;
@@ -393,14 +417,26 @@ textarea.input {
   white-space: nowrap;
 }
 
+/* It takes the keys when a page opens, and is no control. */
+.centre h1:focus {
+  outline: 0;
+}
+
+/* The title goes on when there is no room for both. */
+.centre h1 + .cut {
+  flex: 0 1000 auto;
+}
+
 .centre > .body {
   grid-row: 3;
   overflow: auto;
+  scroll-padding: 8px;
   padding: 16px;
 }
 
 .right {
   overflow: auto;
+  scroll-padding: 8px;
   width: 292px;
   padding: 14px 12px;
   border-left: 1px solid var(--line);
@@ -531,7 +567,11 @@ fieldset {
   cursor: pointer;
 }
 
-.pickings button:hover {
+.pickings button:focus-visible {
+  outline-offset: -2px;
+}
+
+.pickings button:hover:not(:disabled) {
   background: var(--raised);
 }
 
@@ -578,6 +618,11 @@ fieldset {
 .way li[aria-current]::before {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.game > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .games {
@@ -650,6 +695,11 @@ fieldset {
   font-weight: 400;
 }
 
+.cards :is(strong, .small) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -694,8 +744,31 @@ fieldset {
   background: var(--raised);
 }
 
+.lines a.row > strong {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+.lines a.row > .push {
+  flex: none;
+}
+
+.folder > .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.touch {
+  display: none;
+}
+
 .idea {
   max-width: 720px;
+}
+
+.later > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .lines > li.later {
@@ -764,6 +837,37 @@ fieldset {
   color: #f1f0ef;
 }
 
+/* Only who comes by keyboard needs it. */
+.stage > .enter {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  background: var(--panel);
+}
+
+.stage > .enter:not(:focus-visible) {
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+}
+
+/* One is in the game: the keys go there. */
+.stage:has(> iframe:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.stage > .over .btn {
+  height: 24px;
+}
+
+.stage > .over .btn:hover {
+  background: #343332;
+}
+
 .stage:fullscreen {
   max-width: none;
   border-radius: 0;
@@ -796,10 +900,10 @@ fieldset {
   overflow-x: auto;
   gap: 4px;
   margin: 0 -8px;
-  padding: 2px;
+  padding: 4px;
 }
 
-.strip :is(a, button) {
+.strip :is(a, .step) {
   display: grid;
   gap: 2px;
   width: 146px;
@@ -811,7 +915,7 @@ fieldset {
   text-decoration: none;
 }
 
-.strip :is(a, button:enabled):hover {
+.strip :is(a, button):hover {
   background: var(--raised);
   cursor: pointer;
 }
@@ -1040,6 +1144,19 @@ th {
 
 /* ── Over the page ── */
 
+/* What opens comes from where it belongs, and goes faster than it came. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --from: 8px;
+  }
+}
+
+.behind {
+  position: fixed;
+  z-index: 59;
+  inset: 0;
+}
+
 .menu {
   position: fixed;
   z-index: 60;
@@ -1051,6 +1168,14 @@ th {
   border-radius: 8px;
   background: var(--panel);
   box-shadow: var(--shade);
+  transition:
+    opacity 100ms ease-out,
+    translate 100ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 calc(-0.5 * var(--from, 0px));
+  }
 }
 
 .menu button {
@@ -1097,7 +1222,27 @@ dialog.sheet {
   border-radius: 10px;
   background: var(--panel);
   color: var(--ink);
+  opacity: 0;
   box-shadow: var(--shade);
+  transition:
+    opacity 100ms ease-in,
+    translate 100ms ease-in,
+    overlay 100ms allow-discrete,
+    display 100ms allow-discrete;
+  translate: 0 var(--from, 0px);
+}
+
+dialog.sheet[open] {
+  opacity: 1;
+  transition:
+    opacity 160ms ease-out,
+    translate 160ms ease-out;
+  translate: 0 0;
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 var(--from, 0px);
+  }
 }
 
 dialog.sheet.wide {
@@ -1141,6 +1286,25 @@ dialog.sheet h2 {
   background: var(--ink);
   color: var(--ground);
   box-shadow: var(--shade);
+  overflow-wrap: anywhere;
+  transition:
+    opacity 160ms ease-out,
+    translate 160ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 var(--from, 0px);
+  }
+}
+
+/* LEAVES in ui.tsx is as long. */
+.toast.out {
+  opacity: 0;
+  transition-duration: 120ms;
+}
+
+.toast > span {
+  min-width: 0;
 }
 
 .wait {
@@ -1159,53 +1323,9 @@ dialog.sheet h2 {
   }
 }
 
-/* A narrow window has the same panels, one below the other. */
-@media (max-width: 820px) {
-  .studio {
-    display: block;
-    height: auto;
-    min-height: 100dvh;
-  }
-
-  .top {
-    position: sticky;
-    z-index: 5;
-    top: 0;
-    height: 44px;
-  }
-
-  .left {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .left ul {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .left hr {
-    display: none;
-  }
-
-  .right {
-    width: auto;
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
-
-  .two {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-  }
-
-  .clock {
-    flex-wrap: wrap;
-  }
-}
-
 .settings {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   max-width: 460px;
 }
@@ -1214,6 +1334,11 @@ dialog.sheet h2 {
   display: grid;
   gap: 8px;
   justify-items: start;
+}
+
+.settings .row {
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .settings .facts,
@@ -1269,7 +1394,16 @@ dialog.sheet h2 {
 }
 
 .people .row {
+  flex-wrap: nowrap;
   width: 100%;
+}
+
+.people .row > .stack {
+  overflow-wrap: anywhere;
+}
+
+.people .row > :is(.push, .btn) {
+  flex: none;
 }
 
 .people .row .input:not(.fit) {
@@ -1293,4 +1427,152 @@ dialog.sheet h2 {
 .people .note.stack {
   gap: 8px;
   width: 100%;
+}
+
+/* A narrow window, and a phone that lies on its side, have the same panels, one below the other. */
+@media (max-width: 820px), (max-height: 500px) {
+  .studio {
+    display: block;
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .top {
+    position: sticky;
+    z-index: 5;
+    top: 0;
+    height: 48px;
+  }
+
+  /* There the name of the game counts more. */
+  .top:has(.name) .logo > span {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+
+  .top .logo:has(+ span + .name) {
+    padding: 0 4px;
+  }
+
+  .left {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .left ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .left li {
+    min-width: 0;
+  }
+
+  .left hr {
+    display: none;
+  }
+
+  .centre {
+    display: block;
+  }
+
+  .centre > header {
+    flex-wrap: wrap;
+    min-height: 48px;
+    padding: 8px 16px;
+  }
+
+  .centre h1 {
+    max-width: 100%;
+  }
+
+  .centre h1 + .cut {
+    flex-shrink: 1;
+    white-space: normal;
+  }
+
+  .centre > header > .row {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
+
+  .centre > header .input {
+    flex: 1 1 120px;
+    width: 120px;
+  }
+
+  .clock {
+    gap: 4px;
+  }
+
+  .centre > header > .row:empty {
+    display: none;
+  }
+
+  .stage {
+    max-width: calc((100dvh - 64px) * 16 / 9);
+    min-width: 0;
+  }
+
+  .right {
+    width: auto;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .clock,
+  .held > .row,
+  .past > li,
+  .folder {
+    flex-wrap: wrap;
+  }
+
+  .past > li > .cut {
+    flex: 1 1 60%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* For a finger: room to press, and letters so large that the browser does not enlarge the page when somebody writes. */
+@media (pointer: coarse) {
+  :root {
+    --h: 36px;
+  }
+
+  .pick button {
+    height: 32px;
+  }
+
+  :is(input, select, textarea) {
+    font-size: 16px;
+  }
+
+  input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+
+  input[type="range"] {
+    height: 32px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  .keys {
+    display: none;
+  }
+
+  .touch {
+    display: inline;
+  }
 }
