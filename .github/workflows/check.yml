@@ -51,14 +51,19 @@ jobs:
       fail-fast: false
       matrix:
         walks:
-          # All of these run at the same time, each for about five minutes: the image waits for the longest one.
-          - engine new people
-          - compare idea
-          - ask inside
-          - play mechanic room entry
-          - fence bring plain
-          - name stop
-          - put sliders shell login helper
+          # All of these run at the same time, and the image waits for the longest one. A computer of GitHub may take a third longer than another, so each has
+          # room for that: about three minutes, and five for the longest walk, which is alone.
+          - compare
+          - engine sliders
+          - new
+          - ask
+          - play
+          - name
+          - fence
+          - put shell login helper
+          - inside people
+          - stop bring
+          - mechanic room entry idea plain
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
