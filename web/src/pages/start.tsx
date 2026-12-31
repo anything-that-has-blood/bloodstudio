@@ -120,6 +120,8 @@ export function Start(props: { me: Me }) {
               placeholder="Who are you in it, what do you do, and what is the fun of it?"
               value={written() ?? ''}
               onInput={(e) => setIdea(e.currentTarget.value)}
+              // With the Tab key the browser shows only the line with the cursor, and cuts the rest of the field.
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
             />
           </label>
           <p class="quiet small">
