@@ -135,7 +135,6 @@ function Files(props: { of: Project; home: string; path: string }) {
         <div class="stack wide source">
           <Show when={!props.path}>
             <Wrong of={props.of} />
-            <Refused of={props.of} />
             <Place of={props.of} />
             <Changed of={props.of} home={props.home} />
             <Arrived of={props.of} />
@@ -215,6 +214,16 @@ function Changed(props: { of: Project; home: string }) {
   const words = () => written() ?? ''
   const going = () => p().work.some((w) => w.kind === 'gather')
   const can = () => o().loose.filter(canKeep)
+  // The words stay until the files are kept, for another try.
+  const [sent, setSent] = createSignal('')
+  createEffect(
+    () => sent() !== '' && !going() && (o().why ? 'not' : p().head !== sent() ? 'kept' : ''),
+    (end) => {
+      if (!end) return
+      setSent('')
+      if (end === 'kept') setWords(undefined)
+    },
+  )
   return (
     <section class="stack">
       <h2>Changed in the folder, and not kept yet</h2>
@@ -280,9 +289,10 @@ function Changed(props: { of: Project; home: string }) {
             onSubmit={(e) => {
               e.preventDefault()
               const seen = can().map((l) => l.file)
+              const head = p().head
               keeping.run(async () => {
                 await props.of.tell(`/projects/${props.of.id}/gather`, { words: words(), files: seen })
-                setWords(undefined)
+                setSent(head)
               })
             }}
           >
@@ -307,6 +317,7 @@ function Changed(props: { of: Project; home: string }) {
           </p>
         </Show>
       </Show>
+      <Refused of={props.of} />
     </section>
   )
 }
@@ -340,8 +351,12 @@ function Arrived(props: { of: Project }) {
         when={o().came.length > 0}
         fallback={
           <p class="quiet">
-            Nothing yet. Commit with your own programs as you like: while the game is open here, it comes in by itself
-            within seconds.
+            Nothing yet.
+            <Show when={props.of.may()}>
+              {' '}
+              Commit with your own programs as you like: while the game is open here, it comes in by itself within
+              seconds.
+            </Show>
           </p>
         }
       >
@@ -444,7 +459,7 @@ function One(props: { of: Project; home: string; path: string; loose?: boolean }
                   {/* biome-ignore lint/a11y/noNoninteractiveTabindex: whoever has only a keyboard pushes it sideways */}
                   <section class="code" tabindex={0} aria-label={`What is different in ${props.path}`}>
                     <pre>
-                      <For each={f().text.split('\n')} keyed={false}>
+                      <For each={f().text.replace(/\n$/, '').split('\n')} keyed={false}>
                         {(line) => <span class={kindOfLine(line())}>{`${line()}\n`}</span>}
                       </For>
                     </pre>

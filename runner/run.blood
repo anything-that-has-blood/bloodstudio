@@ -229,7 +229,8 @@ fn Repo.tree_with(r: Repo, parent: str, steps: Vec<Vec<str>>) -> str needs { Too
         let all = ["git", "--git-dir", r.git.clone(), "--work-tree", r.top.clone()].to_vec()
         all.append_cloned(words)
         let got = run(r.top, all, env, 120)?
-        if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
+        // The first mistake names the file, and the last line only says that there was one.
+        if !got.good { fail Trouble { why: "Git could not keep this: ${(got.err.split("\n").find({ line => line.starts_with("error: ") }) ?? last_line(got.err)).replace("error: ", "")}" } }
         tree = got.text().trim().clone()
     }
     std.sys.Fs.remove(index) ?? ()
