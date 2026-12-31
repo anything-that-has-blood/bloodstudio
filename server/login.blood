@@ -128,6 +128,8 @@ priv fn new_account(email: str, name: str, password: str, proven: i64) -> User n
 @derive(sql.Row) priv struct LinkRow { email: str, name: str, first: str, expires: i64 }
 const LINK_MS: i64 = 900_000
 const PATIENCE_MS: u64 = 25_000
+/// What GitHub and Google send back is much shorter. It is kept until they answer, and comes from anybody.
+const LONGEST_CODE: u64 = 2000
 
 /// The keys of the services are only in the process that asks them, see runner/door.blood. An address to go to needs none.
 priv fn doors() -> bl.auth.Config needs { Settings } fails { bl.Fail } {
@@ -146,6 +148,7 @@ priv fn leave(kind: str) -> bl.Resp needs { Settings, std.sys.Random } fails { b
 /// Asks the service who this is. That takes a while, so the answer comes when `who_it_is` hears it.
 priv fn come_back(b: SocialBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if !bl.auth.providers(doors()?).any({ p => p.name == b.kind }) { fail .NotFound }
+    if b.key.len() > LONGEST_CODE || b.state.len() > LONGEST_CODE || b.code.len() > LONGEST_CODE { fail .BadRequest }
     let id = bl.Later.promise("{\"error\":\"This took too long. Try again.\"}", PATIENCE_MS)?
     let first = b.first != "" && pass_of(b.first)?.id == FIRST
     let input = std.json.encode(SocialCall { login: bl.auth.Login { provider: b.kind.clone(), callback: "/with/${b.kind}", key: b.key.clone() }, state: b.state.clone(), code: b.code.clone() })

@@ -74,6 +74,10 @@ const MOST_STARTS: i64 = 10
 
 /// What was held back when it is no file, but a place outside that a helper wanted to reach.
 const AN_ADDRESS: str = "an address"
+/// So many addresses, and so many ideas, are kept of one helper. More of them say nothing new, and would hide what people wrote.
+const MOST_PLACES: i64 = 30
+const MOST_IDEAS: i64 = 30
+const LONGEST_PLACE: u64 = 300
 /// What changes the game itself.
 const WRITERS: str = "'put', 'back', 'engine', 'idea', 'parts', 'fetch', 'send'"
 /// Changes that somebody allowed come into a version one after the other, and all of them before it goes into the game. Otherwise one would be lost.
@@ -85,6 +89,7 @@ priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fai
     if req.path == "/internal/join" && req.method == "POST" {
         bl.require_content_type(req, ["application/json"])?
         need_calm("join", visitor_of(req), 8, 4)?
+        bl.limit_body(req, MOST_ASKED)?
         return join(req.json<JoinBody>()?)?
     }
     let place = who_asks(req)?
@@ -135,7 +140,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/done" => {
             let d = req.json<Done>()?
             let j = row<JobRow>("$JOB id = ? AND state = 'running'", [sql.text(d.job)])?
-            finish(j, d.answer, d.trouble)?
+            finish(j, d.answer, tidy_words(d.trouble))?
             bl.Resp.empty(204)
         }
         "/internal/known" => {
@@ -181,7 +186,8 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
             let j = running(b.job)?
             let _ = run("UPDATE jobs SET beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
             let v = version_of(j.about)?
-            if b.words != "" && b.words != v.told { let _ = run("UPDATE versions SET told = ? WHERE id = ?", [sql.text(b.words), sql.text(v.id)])?; tell(j.project) }
+            let words = tidy_words(b.words)
+            if words != "" && words != v.told { let _ = run("UPDATE versions SET told = ? WHERE id = ?", [sql.text(words), sql.text(v.id)])?; tell(j.project) }
             let o = row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?
             let orders = std.json.decode<Orders>(o.orders) ?? Orders {}
             let left = Orders { words: [], patches: [], ..orders.clone() }
@@ -193,6 +199,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
             let b = req.json<SayBody>()?
             let j = running(b.job)?
             let v = version_of(j.about)?
+            if count("SELECT COUNT(*) FROM ideas WHERE project = ? AND part = ? AND author = ? AND at >= ?", [sql.text(v.project), sql.text(v.part), sql.text(v.author), sql.int(v.begun)])? >= MOST_IDEAS { return bl.Resp.empty(204) }
             let _ = run("INSERT INTO ideas (id, project, part, words, at, author) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(j.project), sql.text(v.part), sql.text(tidy_words(b.words)), sql.int(now_ms()), sql.text(v.author)])?
             tell(j.project)
             bl.Resp.empty(204)
@@ -200,9 +207,12 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/refused" => {
             let b = req.json<RefusedBody>()?
             let j = running(b.job)?
+            let kept = count("SELECT COUNT(*) FROM held WHERE version = ? AND what = ?", [sql.text(j.about), sql.text(AN_ADDRESS)])?
             for place in b.places {
+                if kept >= MOST_PLACES { break }
+                if place.len() > LONGEST_PLACE { continue }
                 let known = maybe<Id>("SELECT id FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(j.about), sql.text(place), sql.text(AN_ADDRESS)])?
-                if known is .None { let _ = run("INSERT INTO held (id, version, at, file, what, owns, patch, state) VALUES (?, ?, ?, ?, ?, '[]', '', 'out')", [sql.text(new_id(12)?), sql.text(j.about), sql.int(now_ms()), sql.text(place), sql.text(AN_ADDRESS)])? }
+                if known is .None { kept += run("INSERT INTO held (id, version, at, file, what, owns, patch, state) VALUES (?, ?, ?, ?, ?, '[]', '', 'out')", [sql.text(new_id(12)?), sql.text(j.about), sql.int(now_ms()), sql.text(place), sql.text(AN_ADDRESS)])? }
             }
             tell(j.project)
             bl.Resp.empty(204)
@@ -329,7 +339,7 @@ priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
     let v = version_of(j.about)?
     let now = now_ms()
     if s.commit != "" {
-        let _ = run("INSERT INTO steps (version, at, words, made, page, picture, trouble) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(v.id), sql.int(now), sql.text(tidy_words(s.words)), sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.trouble)])?
+        let _ = run("INSERT INTO steps (version, at, words, made, page, picture, trouble) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(v.id), sql.int(now), sql.text(tidy_words(s.words)), sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(tidy_words(s.trouble))])?
         // One that does not build is only a step. The version stays at the last one that does.
         if s.page != "" { let _ = run("UPDATE versions SET made = ?, page = ?, picture = CASE WHEN ? = '' THEN picture ELSE ? END WHERE id = ?", [sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.picture), sql.text(v.id)])? }
     }

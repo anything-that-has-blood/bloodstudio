@@ -123,6 +123,31 @@ test "the name of a new part is free again when all its versions are thrown away
     }
 }
 
+test "words, places and ideas of a helper have an end" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("words")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            a_version("v", 1, "making")?
+            let job = give_job("p", "ask", "v", "{}", 3)?
+            let _ = run("UPDATE jobs SET state = 'running' WHERE id = ?", [sql.text(job)])?
+            let long = "é".repeat(100_000)
+            let _ = hear_runner(bl.Req.post("/internal/say", std.json.encode(SayBody { job: job.clone(), words: long.clone() })), "")?
+            assert version_of("v")?.told.len() <= MOST_WORDS
+            let places = [n for n in 0..500u64].map({ n => "$n.example.com" })
+            let _ = hear_runner(bl.Req.post("/internal/refused", std.json.encode(RefusedBody { job: job.clone(), places })), "")?
+            assert count("SELECT COUNT(*) FROM held WHERE version = 'v'", [])? <= 50
+            for _ in 0..60 { let _ = hear_runner(bl.Req.post("/internal/idea", std.json.encode(SayBody { job: job.clone(), words: "Later" })), "")? }
+            assert count("SELECT COUNT(*) FROM ideas", [])? <= 30
+            let _ = hear_runner(bl.Req.post("/internal/step", std.json.encode(StepIn { job: job.clone(), words: "", commit: "c1", page: "", picture: "", trouble: long.clone(), held: [] })), "")?
+            assert count("SELECT MAX(LENGTH(trouble)) FROM steps", [])? <= 4000
+            finish(running(job)?, std.json.encode(AskOut { commit: "c1", words: long, cost: 0.0 }), "")?
+            assert version_of("v")?.told.len() <= MOST_WORDS
+        }
+    }
+}
+
 test "work that takes long is not begun a second time" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("long")?
@@ -151,6 +176,35 @@ test "a page that is about to be shown again is not cleared away" {
             assert got.body.contains("\"old\"")
             clear_old()?
             assert rows<Id>("SELECT id FROM pages", [])?.map({ p => p.id.clone() }) == ["old"]
+        }
+    }
+}
+
+priv fn send_it(path: str, body: str) -> Result<bl.Resp, bl.Fail> needs { Shop, Presence, bl.Sessions } { try api(bl.Req.post(path, body.clone()).with_header("content-type", "application/json")) }
+
+test "nobody fills the database with what the page never sends" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("large")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "https://studio.test", github: "id", local: true, ..A_SITE.clone() }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory, SqlSessions } {
+            a_yard()?
+            assert send_it("/api/social", std.json.encode(SocialBody { kind: "github", key: "k", state: "x".repeat(100_000), code: "c" })) is .Err(.BadRequest)
+            assert send_it("/api/choices", std.json.encode(ChoiceBody { helper: "x".repeat(100_000) })) is .Err(.Validation(_))
+            assert send_it("/api/choices", "{\"helper\":\"${"x".repeat(2_000_000)}\"}") is .Err(.PayloadTooLarge)
+            assert send_it("/api/social", std.json.encode(SocialBody { kind: "github", key: "k", state: "s", code: "c" })) is .Ok(_)
+        }
+    }
+}
+
+test "a part owns only what is in the game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("owns")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let _ = run("UPDATE projects SET code = ?", [sql.text(std.json.encode([Code { file: "game.blood", names: ["jump"] }].to_vec()))])?
+            correct_part(project_of("p")?, "jump", PartBody { name: "Jump", owns: ["game.blood", "game.blood#jump"] }, "ada")?
+            for wrong in ["game.blood#run", "other.blood", "game.blood#jump#more"] { assert (try correct_part(project_of("p")?, "jump", PartBody { name: "Jump", owns: [wrong.clone()] }, "ada")) is .Err(.Validation(_)) }
         }
     }
 }

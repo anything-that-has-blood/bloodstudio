@@ -16,6 +16,9 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
     .get("/api/github", .GitHub).post("/api/github/{what}", .GitHubDo).post("/api/projects/{p}/send", .Send)
 
+/// The longest thing that the page sends is the idea of a game. Only the runner sends files.
+const MOST_ASKED: u64 = 1_000_000
+
 /// `fresh`: nobody has made the first account yet. `google` and `github`: whether these say who somebody is. `open`: whether anybody may make an account.
 /// `runs`: whether this is who runs the studio. `begins`: whether they may have a workspace of their own. `safe`: whether others may change games here.
 @derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str>, fresh: bool, google: bool, github: bool, open: bool, user: Option<User>, runs: bool, begins: bool, safe: bool, workspaces: Vec<Workspace> }
@@ -27,6 +30,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
 
 priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
+    bl.limit_body(req, MOST_ASKED)?
     // Another website can make a browser send a form, but not JSON.
     if !req.is_safe() { bl.require_content_type(req, ["application/json"])? }
     let is_open = match route { .Me | .LogIn | .SignUp | .Leave | .Social | .Enter | .Pass | .Welcome | .Offer => true, _ => false }
@@ -89,6 +93,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .Choose => {
             let b = req.json<ChoiceBody>()?
             if b.model.len() > 100 || b.model.contains(" ") || b.model.starts_with("-") { fail bl.invalid("model", "This is not the name of a model.") }
+            if b.helper.len() > 100 { fail bl.invalid("helper", "There is no such helper.") }
             let _ = run("UPDATE users SET helper = ?, model = ? WHERE id = ?", [sql.text(b.helper), sql.text(b.model), sql.text(user)])?
             bl.Resp.empty(204)
         }

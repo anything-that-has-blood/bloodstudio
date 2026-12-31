@@ -221,7 +221,7 @@ priv fn correct_part(p: ProjectRow, id: str, b: PartBody, user: str) needs { Sho
     let code = list_of<Code>(p.code)
     for o in b.owns {
         let halves = o.split("#")
-        let is_known = if halves.len() == 1 { part.owns.contains(o) || code.any({ c => c.file == o }) } else { code.any({ c => c.file == halves[0] && c.names.contains(halves[1]) }) }
+        let is_known = if halves.len() > 2 { false } else if halves.len() == 1 { part.owns.contains(o) || code.any({ c => c.file == o }) } else { code.any({ c => c.file == halves[0] && c.names.contains(halves[1]) }) }
         if !is_known { fail bl.invalid("owns", "${o} is not in this game.") }
     }
     part.name = tidy(b.name, part.name)
@@ -533,7 +533,7 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
             let a = std.json.decode<AskOut>(answer) ?? AskOut { commit: "", words: "", cost: 0.0 }
             let why = if bad { trouble.clone() } else if a.commit == "" { "The helper ended without a change that builds." } else { "" }
             let made = if a.commit != "" { a.commit.clone() } else { v.made.clone() }
-            let _ = run("UPDATE versions SET state = ?, made = ?, told = ?, trouble = ?, cost = ?, ended = ? WHERE id = ?", [sql.text(if made == "" { "broken" } else { "new" }), sql.text(made), sql.text(if a.words != "" { a.words.clone() } else { v.told.clone() }), sql.text(why), sql.real(a.cost), sql.int(now_ms()), sql.text(v.id)])?
+            let _ = run("UPDATE versions SET state = ?, made = ?, told = ?, trouble = ?, cost = ?, ended = ? WHERE id = ?", [sql.text(if made == "" { "broken" } else { "new" }), sql.text(made), sql.text(if a.words != "" { tidy_words(a.words) } else { v.told.clone() }), sql.text(why), sql.real(a.cost), sql.int(now_ms()), sql.text(v.id)])?
         }
         "allow" => {
             let v = version_of(j.about)?
