@@ -16,6 +16,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import { type Held, type Part, patch, post, type Step, type Version, type Whole } from '../api'
 import { draft } from '../draft'
 import { lack } from '../graphics'
+import { me } from '../me'
 import { askedBy, helperName, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
 import { go, onward } from '../route'
 import { Shell } from '../Shell'
@@ -219,9 +220,10 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
       <div class="look">
         <Trouble of={deciding() as Work} />
         <Show when={v()?.trouble}>
-          <p class="note" role="alert">
-            {v()?.trouble}
-          </p>
+          <div class="note stack" role="alert">
+            <p>{v()?.trouble}</p>
+            <Amiss v={v() as Version} may={props.of.may()} />
+          </div>
         </Show>
         <Show when={v()?.state === 'going in' && !props.of.now()?.waits}>
           <p class="row quiet" role="status">
@@ -252,6 +254,45 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
         <Versions of={props.of} part={props.part} all={props.all} now={props.now} />
       </div>
     </Shell>
+  )
+}
+
+/** What the studio says when the game does not hold with a version. A helper can mend that. */
+const FAILED = ['The game has its own checks,', 'The game with this version does not build.']
+/** What the program of the helper says when nobody has signed in there. */
+const NO_LOGIN = /not logged in/i
+
+/** What somebody can do about a version with trouble. The words go into the field beside it, where one can still change them. */
+function Amiss(props: { v: Version; may: boolean }) {
+  const mend = () => props.v.state !== 'broken' && FAILED.some((begin) => props.v.trouble.startsWith(begin))
+  const place = () => (props.v.place ? `the computer “${props.v.place}”` : me()?.local ? 'this computer' : '')
+  const write = (words: string) => setAgain({ part: props.v.part, words })
+  return (
+    <>
+      <Show when={props.v.state === 'broken' && NO_LOGIN.test(props.v.trouble) && place()}>
+        <p>
+          Open a terminal on {place()}, start <span class="mono">{props.v.helper}</span> there and sign in. Then ask
+          again.
+        </p>
+      </Show>
+      <Show when={props.may && (mend() || (props.v.state === 'broken' && props.v.kind === 'ask'))}>
+        <div class="row">
+          <button
+            type="button"
+            class="btn"
+            onClick={() =>
+              write(
+                mend()
+                  ? `${props.v.words.split('\n')[0]}\nMend what goes wrong with it: ${props.v.trouble}`
+                  : props.v.words,
+              )
+            }
+          >
+            {mend() ? 'Ask a helper to mend it' : 'Ask for the same again'}
+          </button>
+        </div>
+      </Show>
+    </>
   )
 }
 
@@ -813,6 +854,8 @@ function Slider(props: { knob: () => Knob | undefined; say: (words: string) => v
 
 const MINUTES = [5, 10, 20, 40, 60]
 let lastMinutes = 20
+/** Words for the field of a part, from another place on its page. */
+const [again, setAgain] = createSignal<{ part: string; words: string }>()
 
 function Ask(props: { of: Project; part: Part; now: Shown }) {
   const asking = useWork()
@@ -824,6 +867,15 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
   if (brought) setWords(brought.words)
   const words = () => written() ?? ''
   const [minutes, setMinutes] = createSignal(lastMinutes)
+  let field!: HTMLTextAreaElement
+  createEffect(again, (more) => {
+    if (more?.part !== props.part.id) return
+    setAgain(undefined)
+    // What somebody wrote meanwhile stays.
+    if (!words().includes(more.words)) setWords([words().trim(), more.words].filter(Boolean).join('\n'))
+    field.focus()
+    field.scrollIntoView({ block: 'nearest' })
+  })
   const may = () => words().trim() !== '' && helper.ready()
   /** One filled button in a view is enough: a version that waits has its own. */
   const isSecond = () => props.now.id !== 'game' && props.now.version?.state === 'new'
@@ -851,6 +903,7 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
         }}
       >
         <textarea
+          ref={field}
           rows={3}
           aria-label="What should be different?"
           placeholder="What should be different?"

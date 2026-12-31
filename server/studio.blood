@@ -250,6 +250,8 @@ priv fn begin_at(p: ProjectRow, part: Part, from: str) -> Begin needs { sql.Db, 
     if from == "" { return Begin { commit: p.head.clone(), page: p.page.clone(), base: p.head.clone(), address: part.address.clone(), picture: "" } }
     let v = version_of(from)?
     if v.project != p.id || v.part != part.id { fail .NotFound }
+    // A helper that failed left nothing to begin at.
+    if v.made == "" && v.state == "broken" { return begin_at(p, part, "")? }
     if v.made == "" { fail bl.invalid("from", "This version is still being written down. Try again in a few seconds.") }
     Begin { commit: v.made.clone(), page: v.page.clone(), base: v.base.clone(), address: v.address.clone(), picture: v.picture.clone() }
 }
