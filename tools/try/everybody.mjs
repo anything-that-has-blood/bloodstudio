@@ -67,7 +67,9 @@ const byKeyboard = async (page, name) => {
   const faults = []
   for (let i = 0; i < 150; i++) {
     await page.keyboard.press('Tab')
-    const said = await page.evaluate(() => {
+    const said = await page.evaluate(async () => {
+      // The page learns only after the key that a game has the keys now, and draws the line then. No person sees less than a drawn picture.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
       const el = document.activeElement
       if (!el || el === document.body || window.met[0] === el) return { end: true }
       if (window.met.at(-1) === el) return { stuck: window.calls(el) }
