@@ -54,11 +54,11 @@ jobs:
           # GitHub gives five computers at a time, and each job needs a minute before its first walk. So these are few, each of about five minutes, and the
           # shortest is the last: it waits for the computer that makes the image.
           - engine new bring
-          - fence name history
-          - ask stop sliders play
-          - inside mechanic room
-          - put shell login helper people plain entry
-          - compare idea
+          - ask stop play
+          - compare entry idea
+          - inside mechanic sliders room
+          - put shell login helper people plain
+          - fence name
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
@@ -128,6 +128,7 @@ jobs:
           - claude --pretend
           - github
           - everybody
+          - history
           - builds
           - runner
           - runner --image
