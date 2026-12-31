@@ -9,12 +9,12 @@ import {
   RotateCw,
 } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
-import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
-import { type Part, remove, type Whole } from '../api'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { gone, type Part, remove, type Version, type Whole } from '../api'
 import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
-import { Act, Icon, Trouble, useWork } from '../ui'
+import { Act, Icon, Trouble, tell, useWork } from '../ui'
 import { Sending } from './github'
 import { History } from './history'
 import { HOME } from './home'
@@ -32,8 +32,35 @@ const plain = (piece: string) => {
   }
 }
 
+/** Says what became of a version while somebody was busy with something else. */
+function useNews(project: Project) {
+  let before: Map<string, Version['state']> | undefined
+  createEffect(
+    () => project.now()?.versions,
+    (all) => {
+      if (!all) return
+      for (const v of all) {
+        const was = before?.get(v.id)
+        const name = `${nameOf(project.now(), v.part)?.name}, version ${v.number},`
+        const isSeen = path().startsWith(partAt(project.id, v.part))
+        const look = {
+          text: 'Look at it',
+          now: 'Opening it',
+          do: async () => go(partAt(project.id, v.part, v.id)),
+        }
+        if (was === 'going in' && v.state === 'in') tell(`${name} is in the game.`)
+        else if (was === 'going in' && v.state !== was && v.trouble && !isSeen) tell(`${name} did not go in.`, look)
+        else if (was === 'making' && v.mine && !isSeen && (v.state === 'new' || v.state === 'broken'))
+          tell(v.state === 'new' ? `${name} is ready.` : `${name} does not work.`, look)
+      }
+      before = new Map(all.map((v) => [v.id, v.state]))
+    },
+  )
+}
+
 export function ProjectPage(props: { id: string }) {
   const project = open(props.id)
+  useNews(project)
   const at = createMemo(() => path().split('/').slice(3).filter(Boolean).map(plain))
   const part = createMemo(() => (at()[0] === 'part' ? nameOf(project.now(), at()[1] ?? '') : undefined))
   return (
@@ -91,6 +118,9 @@ export const menuOf = (project: Project): Place[] => {
   ]
 }
 
+/** Its address or folder was wrong, so there is no game in it. */
+const neverCame = (p: Whole | undefined) => !!p?.trouble && !p.program && !p.old_engine && p.parts.length === 0
+
 /** What the bar above says: which project, and what is going on in it. */
 export function Bar(props: { of: Project }) {
   const p = () => props.of.now()
@@ -103,7 +133,7 @@ export function Bar(props: { of: Project }) {
       <a class="btn plain name" href={`/p/${props.of.id}`}>
         <span class="cut">{p()?.name}</span>
       </a>
-      <Show when={props.of.lost()}>
+      <Show when={!gone() && props.of.lost()}>
         <span class="wrong" role="alert">
           {props.of.lost()}
         </span>
@@ -123,10 +153,12 @@ export function Bar(props: { of: Project }) {
       <Show when={p() && !props.of.may()}>
         <span class="quiet small push cut">You can look and play here</span>
       </Show>
-      <a class="btn play" href={`/p/${props.of.id}/play`}>
-        <Icon of={Go} />
-        Play
-      </a>
+      <Show when={!neverCame(p())}>
+        <a class="btn play" href={`/p/${props.of.id}/play`}>
+          <Icon of={Go} />
+          Play
+        </a>
+      </Show>
     </>
   )
 }
@@ -241,6 +273,9 @@ const HOW: Record<string, string> = {
   engine: 'Trying the game with a newer engine. This takes a few minutes',
 }
 
+const FIRST =
+  'Building the game for the first time. This takes a minute or two, and then the pictures of its parts come'
+
 /** How far the pictures of the parts are. */
 const taking = (p: Whole) =>
   `Taking pictures of the parts: ${p.portraits.length} of ${p.parts.length} are there. You can work already`
@@ -270,7 +305,11 @@ export function Doing(props: { of: Project }) {
         <Show when={!p()?.waits || w().state === 'running'} fallback={<NoComputer of={props.of} />}>
           <p class="row quiet" role="status">
             <i class="spin" />
-            {w().about === 'parts' ? taking(p() as Whole) : (HOW[w().kind] ?? 'Working')}
+            {w().about === 'parts'
+              ? taking(p() as Whole)
+              : w().kind === 'look' && !p()?.page
+                ? FIRST
+                : (HOW[w().kind] ?? 'Working')}
           </p>
         </Show>
       )}
@@ -326,9 +365,9 @@ function Overview(props: { of: Project }) {
     <Frame
       of={props.of}
       title={p().name}
-      about="Pick a part to work on"
+      about={neverCame(p()) ? 'It could not be opened' : 'Pick a part to work on'}
       actions={
-        <>
+        <Show when={!neverCame(p())}>
           <input
             class="input fit"
             type="search"
@@ -352,12 +391,17 @@ function Overview(props: { of: Project }) {
               New part
             </button>
           </Show>
-        </>
+        </Show>
       }
     >
       <div class="stack wide">
         <Trouble of={looking} at={(what) => what !== 'forget'} />
         <Wrong of={props.of} />
+        <Show when={neverCame(p()) && props.of.may()}>
+          <p>
+            <a href="/open">Open another game</a>, or take this one off the list below.
+          </p>
+        </Show>
         <Doing of={props.of} />
         <Sending of={props.of} />
         <For each={KINDS.filter((k) => found().some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
@@ -411,7 +455,7 @@ function Kind(props: { of: Project; kind: string }) {
 }
 
 function Made(props: { of: Project }) {
-  const all = createMemo(() => props.of.now()?.versions.filter((v) => v.kind === 'ask' && v.state !== 'out') ?? [])
+  const all = createMemo(() => props.of.now()?.versions.filter((v) => v.state !== 'out') ?? [])
   const list = (text: string, of: () => ReturnType<typeof all>) => (
     <Show when={of().length > 0}>
       <section class="stack">
@@ -425,7 +469,7 @@ function Made(props: { of: Project }) {
                   <strong class="cut">{nameOf(props.of.now(), v().part)?.name}</strong>
                   <span class="quiet cut">{v().words}</span>
                   <span class="quiet small push">
-                    {helperName(v().helper, v().place)}
+                    {v().kind === 'ask' ? helperName(v().helper, v().place) : 'From the sliders'}
                     {!v().mine && v().by ? `, for ${v().by}` : ''}
                   </span>
                 </a>
@@ -437,18 +481,18 @@ function Made(props: { of: Project }) {
     </Show>
   )
   return (
-    <Frame of={props.of} title="Being made" about="What helpers do, and what they did">
+    <Frame of={props.of} title="Being made" about="What is made now, and what waits for you">
       <Show
         when={all().length > 0}
         fallback={
           <div class="empty">
-            <h2>No helper has worked here yet</h2>
+            <h2>Nothing has been made here yet</h2>
             <p class="quiet">Open a part and ask for a change. You then see a picture of each step.</p>
           </div>
         }
       >
         <div class="stack wide">
-          {list('Now', () => all().filter((v) => v.state === 'making'))}
+          {list('Now', () => all().filter((v) => v.state === 'making' || v.state === 'going in'))}
           {list('They wait for you', () => all().filter((v) => v.state === 'new' || v.state === 'broken'))}
           {list('In the game', () => all().filter((v) => v.state === 'in' || v.state === 'was in'))}
         </div>
