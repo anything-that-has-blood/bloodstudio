@@ -142,6 +142,17 @@ priv fn clear_folder(folder: str, user: str) needs { Tools } {
     std.sys.Fs.remove_tree(folder) ?? ()
 }
 
+/// The same where a copy goes next. When a runner was killed, its `cp` may still write there for a while, and what is left makes the next `cp` put its copy
+/// inside of that folder instead of in its place.
+priv fn make_way(folder: str, user: str) needs { Tools } fails { Trouble } {
+    for _ in 0..240 {
+        clear_folder(folder, user)
+        if !(std.sys.Fs.exists(folder) ?? true) { return }
+        wait(250)
+    }
+    fail Trouble { why: "The folder $folder cannot be cleared." }
+}
+
 // ── Tickets ──
 
 /// A helper on a server gets a ticket in the place of the key of a model. The gate takes it as long as the job lasts.

@@ -489,7 +489,9 @@ fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { T
     let mark = "${s.path}.engine"
     if (std.sys.Fs.read_text(mark) ?? "") == engine { return }
     let from = engine_at(s.repo, commit, engine, engines, s.user)?
-    clear_folder("${s.path}/bloodbit", s.user)
+    // Until the new one is whole there is no mark: after a power cut the old mark would speak for half an engine.
+    std.sys.Fs.remove(mark) ?? ()
+    make_way("${s.path}/bloodbit", s.user)?
     // With its times: `tools/bit` builds itself again when it is older than its source.
     let copied = run("", ["cp", "-Rp", from, "${s.path}/bloodbit"], [], 120)?
     if !copied.good { fail Trouble { why: "The engine cannot be copied: ${last_line(copied.err)}" } }
@@ -518,7 +520,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
     if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
     let source = engine_source(repo, commit, engine, "$engines/$engine.git")?
     let making = "$engines/$engine.making"
-    clear_folder(making, user)
+    make_way(making, user)?
     share_folder(making, user)?
     let words = ["git", "-C", source, "archive", "--format=tar", "-o", "$ready.tar", engine.clone()].to_vec()
     words.append_cloned(ENGINE_FILES)
@@ -534,7 +536,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
         let got = run_long(user, making, words, 1200)?
         if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.text())}" } }
     }
-    std.sys.Fs.remove_tree(ready) ?? ()
+    make_way(ready, "")?
     let kept = run("", ["cp", "-Rp", making.clone(), ready.clone()], [], 300)?
     if !kept.good { fail Trouble { why: "The engine cannot be kept: ${last_line(kept.err)}" } }
     clear_folder(making, user)
