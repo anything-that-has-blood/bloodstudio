@@ -43,7 +43,7 @@ With `BUILDS=computer` connected computers also build the games, start them to t
 | Another website uses the login of somebody | Cookies that stay on this site, a token for each change, and only JSON is taken | `login.mjs` | nothing |
 | The code of a game reads or changes the studio | The game runs in a closed frame with an origin of its own, and reaches only its own files | `mechanic.mjs` | nothing |
 | Names, words and reasons from strangers become code in the page | They are only ever text | `fence.mjs` | nothing |
-| A helper changes more than it was asked for | Its copy is compared after each step, and the rest is put back until the owner allows it | `fence.mjs`, `fence.mjs --image` | nothing |
+| A helper changes more than it was asked for | Its copy is compared after each step: files, folders, links, and code that hides in a text. The rest is put back until the owner allows it, and then compared again. A step that cannot be put back makes no version | `fence.mjs`, `fence.mjs --image`, tests in `runner/code_tests.blood` and `runner/git_tests.blood` | nothing |
 | A helper reads the secrets of the server, the database or other folders | It runs as a user that cannot | `fence.mjs --image` | nothing |
 | A helper sends something out, or looks round in the network of the server | The kernel lets it reach the gate only, and the gate knows few addresses | `fence.mjs --image` | minor: GitHub is one of them, so with a key of its own it could put the game there |
 | A helper leads the studio to files outside with links | Its processes stand still while the studio reads, and links are gone by then | `fence.mjs --image` | nothing |
