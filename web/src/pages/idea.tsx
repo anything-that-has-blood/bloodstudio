@@ -1,5 +1,6 @@
-import { createSignal, For, Show, untrack } from 'solid-js'
-import { type Idea, post, type Whole } from '../api'
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
+import type { Idea, Whole } from '../api'
+import { draft } from '../draft'
 import { nameOf, type Project, partAt, wish } from '../project'
 import { go } from '../route'
 import { Act, Trouble, tell, useWork } from '../ui'
@@ -11,13 +12,28 @@ export function IdeaPage(props: { of: Project }) {
   const saving = useWork()
   const adding = useWork()
   const p = () => props.of.now() as Whole
-  const [idea, setIdea] = createSignal<string>()
-  const [look, setLook] = createSignal<string>()
-  const [words, setWords] = createSignal('')
+  const { id } = props.of
+  const [idea, setIdea] = draft(`${id} idea`)
+  const [look, setLook] = draft(`${id} look`)
+  const [written, setWords] = draft(`${id} later`)
+  const words = () => written() ?? ''
+  // Once it is written down, what others change shows again.
+  createEffect(
+    () => idea() === p().idea,
+    (same) => {
+      if (same) setIdea(undefined)
+    },
+  )
+  createEffect(
+    () => look() === p().look,
+    (same) => {
+      if (same) setLook(undefined)
+    },
+  )
   const changed = () => (idea() ?? p().idea) !== p().idea || (look() ?? p().look) !== p().look
   const going = () => p().work.some((w) => w.kind === 'idea')
   const save = async () => {
-    await post(`/projects/${props.of.id}/idea`, { idea: idea() ?? p().idea, look: look() ?? p().look })
+    await props.of.tell(`/projects/${props.of.id}/idea`, { idea: idea() ?? p().idea, look: look() ?? p().look })
     tell('Each helper reads it from now on.')
   }
   const waiting = () => p().ideas.filter((i) => i.state === 'new')
@@ -69,8 +85,8 @@ export function IdeaPage(props: { of: Project }) {
             onSubmit={(e) => {
               e.preventDefault()
               adding.run(async () => {
-                await post(`/projects/${props.of.id}/ideas`, { words: words() })
-                setWords('')
+                await props.of.tell(`/projects/${props.of.id}/ideas`, { words: words() })
+                setWords(undefined)
               })
             }}
           >
@@ -133,10 +149,11 @@ export function Later(props: { of: Project; all: Idea[] }) {
                   now="Forgetting"
                   do={async () => {
                     const { id } = i()
-                    await post(`/ideas/${id}`, { state: 'gone' })
+                    await props.of.tell(`/ideas/${id}`, { state: 'gone' })
                     tell('It is off the list.', {
                       text: 'Bring it back',
-                      do: () => post(`/ideas/${id}`, { state: 'new' }),
+                      now: 'Bringing it back',
+                      do: () => props.of.tell(`/ideas/${id}`, { state: 'new' }),
                     })
                   }}
                 />

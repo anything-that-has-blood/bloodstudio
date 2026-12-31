@@ -1,9 +1,9 @@
 import type { Element as Piece } from 'solid-js'
 import { createSignal, For, onSettled, Show } from 'solid-js'
-import type { Role } from '../api'
-import { get, type Me, post, why } from '../api'
+import { get, type Me, post, Refused, type Role, why } from '../api'
 import { NAME } from '../brand'
 import { pick, roleOf } from '../me'
+import { leaveTo } from '../route'
 import { comeBack, isKind, type Kind, leave, SERVICES } from '../social'
 import { Act, Trouble, useWork } from '../ui'
 
@@ -23,6 +23,12 @@ const Card = (props: { title: string; children: Piece }) => {
   )
 }
 
+const Asking = (props: { what: string }) => (
+  <p class="row quiet" role="status">
+    <i class="spin" /> {props.what}
+  </p>
+)
+
 const quick = (me: Me) => me.github || me.google
 
 /** The ways in through other services. */
@@ -36,7 +42,8 @@ function Doors(props: { me: Me; next: string; first?: string }) {
           <Act
             of={leaving}
             what={kind}
-            class="btn main"
+            // Two ways are equal, and neither is the main one.
+            class={all().length > 1 ? 'btn' : 'btn main'}
             text={`Continue with ${SERVICES[kind]}`}
             now={`Going to ${SERVICES[kind]}`}
             do={() => leave(kind, props.next, props.first)}
@@ -151,7 +158,7 @@ export function Sign(props: { me: Me }) {
                 fresh={false}
                 send={async (body) => {
                   await post('/login', body)
-                  location.assign(here())
+                  await leaveTo(here())
                 }}
               />
             }
@@ -163,7 +170,7 @@ export function Sign(props: { me: Me }) {
               fresh
               send={async (body) => {
                 await post('/signup', body)
-                location.assign('/')
+                await leaveTo('/')
               }}
             />
           </Show>
@@ -199,14 +206,30 @@ export function Welcome(props: { me: Me; secret: string }) {
   })
   const send = async (body: object) => {
     await post(`/welcome/${props.secret}`, body)
-    location.assign('/')
+    await leaveTo('/')
   }
   return (
-    <Card title={whose()?.first ? 'Make the first account' : 'Welcome back'}>
+    <Card
+      title={
+        lost()
+          ? 'This link does not open'
+          : whose()?.first
+            ? 'Make the first account'
+            : whose()
+              ? 'Welcome back'
+              : 'One moment'
+      }
+    >
+      <Show when={!lost() && !whose()}>
+        <Asking what="Looking at the link" />
+      </Show>
       <Show when={lost()}>
         <p class="wrong" role="alert">
           {lost()}
         </p>
+        <a class="btn" href="/">
+          Go to the first page
+        </a>
       </Show>
       <Show when={whose()}>
         {(one) => (
@@ -268,14 +291,7 @@ export function ComeBack(props: { kind: string }) {
   })
   return (
     <Card title={trouble() ? 'You are not logged in' : 'One moment'}>
-      <Show
-        when={trouble()}
-        fallback={
-          <p class="row quiet" role="status">
-            <i class="spin" /> Asking who you are
-          </p>
-        }
-      >
+      <Show when={trouble()} fallback={<Asking what="Asking who you are" />}>
         <p class="wrong" role="alert">
           {trouble()}
         </p>
@@ -291,17 +307,40 @@ export function ComeBack(props: { kind: string }) {
 export function Join(props: { me: Me; secret: string }) {
   const [offer, setOffer] = createSignal<{ name: string; email: string; role: Role }>()
   const [ended, setEnded] = createSignal(false)
+  const [lost, setLost] = createSignal('')
   const joining = useWork()
   onSettled(() => {
     get<{ name: string; email: string; role: Role }>(`/offers/${props.secret}`).then(
       (one) => setOffer(one),
-      () => setEnded(true),
+      // Without a connection nobody knows whether it has ended.
+      (error) => (error instanceof Refused && [404, 422].includes(error.status) ? setEnded(true) : setLost(why(error))),
     )
   })
   const [known, setKnown] = createSignal(false)
-  const again = () => location.assign(`/join/${props.secret}`)
+  const again = () => leaveTo(`/join/${props.secret}`)
   return (
-    <Card title={offer() ? `Join ${offer()?.name}` : ended() ? 'This invitation has ended' : 'One moment'}>
+    <Card
+      title={
+        offer()
+          ? `Join ${offer()?.name}`
+          : ended()
+            ? 'This invitation has ended'
+            : lost()
+              ? 'This invitation does not open'
+              : 'One moment'
+      }
+    >
+      <Show when={!offer() && !ended() && !lost()}>
+        <Asking what="Looking at the invitation" />
+      </Show>
+      <Show when={lost()}>
+        <p class="wrong" role="alert">
+          {lost()}
+        </p>
+        <button type="button" class="btn" onClick={() => location.reload()}>
+          Try again
+        </button>
+      </Show>
       <Show when={ended()}>
         <p>It was used already, or it is older than 14 days. Ask for a new one.</p>
         <a class="btn" href="/">
@@ -330,7 +369,7 @@ export function Join(props: { me: Me; secret: string }) {
                         fresh={!known()}
                         send={async (body) => {
                           await post(known() ? '/login' : '/signup', { ...body, invitation: props.secret })
-                          again()
+                          await again()
                         }}
                       />
                       <button type="button" class="btn plain" onClick={() => setKnown(!known())}>
@@ -358,7 +397,7 @@ export function Join(props: { me: Me; secret: string }) {
                     now="Logging out"
                     do={async () => {
                       await post('/logout')
-                      again()
+                      await again()
                     }}
                   />
                 </>
@@ -371,7 +410,7 @@ export function Join(props: { me: Me; secret: string }) {
                 now="Joining"
                 do={async () => {
                   pick((await post<{ id: string }>(`/offers/${props.secret}`)).id)
-                  location.assign('/')
+                  await leaveTo('/')
                 }}
               />
             </Show>

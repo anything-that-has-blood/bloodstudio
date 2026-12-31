@@ -1,12 +1,12 @@
 import type { IconNode } from 'bloodicons/nodes'
 import { Settings as Cog } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
-import { createEffect, createMemo, For, Show } from 'solid-js'
+import { createEffect, createMemo, For, onSettled, Show } from 'solid-js'
 import type { State } from './api'
 import { NAME } from './brand'
 import { load } from './load'
-import { path } from './route'
-import { Icon } from './ui'
+import { hasMoved, path } from './route'
+import { Icon, useWork } from './ui'
 
 export type Place = { text: string; icon: IconNode; to: string; count?: number } | 'line'
 
@@ -31,12 +31,17 @@ export function Shell(props: {
       document.title = title === NAME ? NAME : `${title} – ${NAME}`
     },
   )
+  let title!: HTMLHeadingElement
+  // The link that somebody pressed is gone with the page before. Without this the Tab key begins at the top again.
+  onSettled(() => {
+    if (hasMoved() && (document.activeElement ?? document.body) === document.body) title.focus({ preventScroll: true })
+  })
   return (
     <div class="studio">
       <header class="top">
         <a class="logo" href="/">
           <img src="/icon.svg" width="18" height="18" alt="" />
-          {NAME}
+          <span class="cut">{NAME}</span>
         </a>
         {props.bar}
         <a
@@ -74,9 +79,11 @@ export function Shell(props: {
       </nav>
       <main class="centre">
         <header>
-          <h1>{props.title}</h1>
+          <h1 ref={title} tabindex={-1}>
+            {props.title}
+          </h1>
           <Show when={props.about}>
-            <span class="quiet">{props.about}</span>
+            <span class="quiet cut">{props.about}</span>
           </Show>
           <div class="row push">{props.actions}</div>
         </header>
@@ -110,11 +117,12 @@ function Room() {
 }
 
 /** While something loads, or why it did not and a way to try again. */
-export function Wait(props: { what: string; lost?: string; again?: () => void }) {
+export function Wait(props: { what: string; lost?: string; again?: () => unknown }) {
+  const trying = useWork()
   return (
     <div class="wait">
       <Show
-        when={props.lost}
+        when={!trying.busy() && props.lost}
         fallback={
           <p class="row" role="status">
             <i class="spin" />
@@ -123,7 +131,7 @@ export function Wait(props: { what: string; lost?: string; again?: () => void })
         }
       >
         <p role="alert">{props.lost}</p>
-        <button type="button" class="btn" onClick={() => props.again?.()}>
+        <button type="button" class="btn" onClick={() => trying.run(() => props.again?.())}>
           Try again
         </button>
       </Show>

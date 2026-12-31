@@ -4,9 +4,9 @@ import { ago, type Games, type Me, type Project, post } from '../api'
 import { load } from '../load'
 import { lookAgain, me, pick, workspace } from '../me'
 import { kindOf, pictureAt } from '../project'
-import { go, path } from '../route'
+import { go, onward, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
-import { Act, Icon, menuUnder, Sheet, Trouble, useWork } from '../ui'
+import { Act, Doing, Icon, menuUnder, Sheet, Trouble, useWork } from '../ui'
 import { OnGitHub } from './github'
 
 export const HOME = (): Place[] => [
@@ -111,7 +111,8 @@ export function Home(props: { me: Me }) {
 }
 
 function Projects(props: { me: Me; id: string }) {
-  const projects = load<Project[]>(`/workspaces/${props.id}/projects`)
+  // An empty list is the page that opens a game, where somebody may write just now.
+  const projects = load<Project[]>(`/workspaces/${props.id}/projects`, 5000, (now) => now?.length === 0)
   const may = () => workspace()?.role !== 'viewer'
   return (
     <Show
@@ -212,8 +213,12 @@ export function Open(props: { me: Me }) {
   const opening = useWork()
   const [from, setFrom] = createSignal('')
   const games = props.me.local ? load<Games>('/games', 2000, (now) => now?.looked === true) : { now: () => undefined }
-  const open = (from: string) => async () =>
-    go(`/p/${(await post<{ id: string }>(`/workspaces/${workspace()?.id}/projects`, { from })).id}`)
+  const open = (from: string) => async () => {
+    const on = onward()
+    on(`/p/${(await post<{ id: string }>(`/workspaces/${workspace()?.id}/projects`, { from })).id}`)
+  }
+  /** Where one pressed: a game of the list, the list of GitHub, or the field for an address. */
+  const isList = (what: string) => what !== 'it' && what !== 'github'
   return (
     <Shell title="Open a game" menu={HOME()} bar={<Here />}>
       <div class="begin">
@@ -255,7 +260,7 @@ export function Open(props: { me: Me }) {
                             <span class="quiet small mono cut">{g().folder}</span>
                           </span>
                           <span class="push" aria-hidden="true">
-                            {opening.busy() === g().folder ? <i class="spin" /> : 'Open'}
+                            <Doing busy={opening.busy() === g().folder} text="Open" now="Opening" />
                           </span>
                         </button>
                       </li>
@@ -264,10 +269,11 @@ export function Open(props: { me: Me }) {
                 </ul>
               </Show>
             </Show>
+            <Trouble of={opening} at={isList} />
           </section>
         </Show>
         <Show when={props.me.runs && !props.me.local && workspace()?.role === 'owner'}>
-          <OnGitHub open={open} />
+          <OnGitHub open={open} opening={opening} />
         </Show>
         <section class="stack">
           <h3>{props.me.local ? 'Somewhere else' : 'At an address'}</h3>
@@ -290,13 +296,13 @@ export function Open(props: { me: Me }) {
               />
               <Act of={opening} class="btn main" text="Open it" now="Opening it" disabled={from().trim() === ''} />
             </div>
+            <Trouble of={opening} at={(what) => what === 'it'} />
             <p class="quiet small">
               Copy the address from GitHub. When the game is one folder of a larger project, open that folder there and
               copy its address.
             </p>
           </form>
         </section>
-        <Trouble of={opening} />
         <ol class="way">
           <For each={WAY}>
             {([what, how], i) => (

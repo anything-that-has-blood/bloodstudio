@@ -3,7 +3,7 @@ import { type GitHubState, get, post, why } from '../api'
 import { NAME } from '../brand'
 import type { Project } from '../project'
 import { go } from '../route'
-import { Act, Trouble, tell, useWork } from '../ui'
+import { Act, Trouble, tell, useWork, type Work } from '../ui'
 
 /** Asks for something that the studio has to get from GitHub first. */
 async function errand<T extends object>(what: string, body = {}): Promise<T> {
@@ -80,7 +80,17 @@ export function GitHub() {
           />
         </div>
       </Show>
+      <Show when={working.busy() === 'look' && !state()}>
+        <p class="row quiet" role="status">
+          <i class="spin" /> Looking whether it is connected
+        </p>
+      </Show>
       <Trouble of={working} />
+      <Show when={working.trouble() && !state()}>
+        <button type="button" class="btn" onClick={() => working.run(look, 'look')}>
+          Try again
+        </button>
+      </Show>
     </section>
   )
 }
@@ -124,9 +134,8 @@ export function FromGitHub() {
 type There = { folder: string; address: string }
 
 /** The games on GitHub, to choose one. A repository can hold several. */
-export function OnGitHub(props: { open: (address: string) => () => Promise<void> }) {
+export function OnGitHub(props: { open: (address: string) => () => Promise<void>; opening: Work }) {
   const looking = useWork()
-  const opening = useWork()
   const [state, setState] = createSignal<GitHubState>()
   const [repos, setRepos] = createSignal<string[]>()
   const [repo, setRepo] = createSignal('')
@@ -210,8 +219,8 @@ export function OnGitHub(props: { open: (address: string) => () => Promise<void>
                 </Show>
                 <Show when={at()}>
                   <Act
-                    of={opening}
-                    class="btn main"
+                    of={props.opening}
+                    what="github"
                     text={`Open ${called()}`}
                     now="Opening it"
                     do={() => props.open(at())()}
@@ -239,7 +248,7 @@ export function OnGitHub(props: { open: (address: string) => () => Promise<void>
         </p>
       </Show>
       <Trouble of={looking} />
-      <Trouble of={opening} />
+      <Trouble of={props.opening} at={(what) => what === 'github'} />
     </section>
   )
 }
@@ -268,7 +277,7 @@ export function Sending(props: { of: Project }) {
               now="Beginning"
               disabled={going()}
               do={async () => {
-                await post(`/projects/${props.of.id}/send`)
+                await props.of.tell(`/projects/${props.of.id}/send`)
                 tell('What is new there comes in first.')
               }}
             />

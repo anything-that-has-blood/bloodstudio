@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { type Me, patch, post, remove, type State } from '../api'
 import { NAME, PROGRAM, SOURCE } from '../brand'
+import { forgetDrafts } from '../draft'
 import { load } from '../load'
 import { lookAgain } from '../me'
 import { helperOf } from '../project'
+import { leaveTo } from '../route'
 import { Shell } from '../Shell'
 import { Act, copyText, type Look, look, setLook, Trouble, tell, useWork } from '../ui'
 import { GitHub } from './github'
@@ -49,7 +51,14 @@ export function Settings(props: { me: Me }) {
               : 'It builds games, takes pictures and starts helpers.'}
           </p>
           <p class="row" role="status">
-            <Show when={state.now() || state.lost()} fallback={<span class="quiet">Looking</span>}>
+            <Show
+              when={state.now() || state.lost()}
+              fallback={
+                <span class="row quiet">
+                  <i class="spin" /> Looking
+                </span>
+              }
+            >
               <i class={works() ? 'dot good' : 'dot warn'} />
               {works() ? 'It is there and waits for work' : 'It is not there. Start the studio again.'}
             </Show>
@@ -134,7 +143,8 @@ function Account(props: { me: Me }) {
           now="Logging out"
           do={async () => {
             await post('/logout')
-            location.assign('/')
+            forgetDrafts()
+            await leaveTo('/')
           }}
         />
       </form>
@@ -254,6 +264,7 @@ function Helper(props: { runs: boolean }) {
   const save = async (helper: string, name: string) => {
     await post('/choices', { helper, model: name })
     await state.again()
+    setModel(undefined)
     tell('It counts from the next change on.')
   }
   return (
@@ -267,6 +278,11 @@ function Helper(props: { runs: boolean }) {
             ? 'On this server it sees only a copy of the game, and never the key of its model.'
             : 'It works on this computer, with the account that is signed in there.'}
       </p>
+      <Show when={!state.now()?.known && !state.lost()}>
+        <p class="row quiet" role="status">
+          <i class="spin" /> Looking for helpers
+        </p>
+      </Show>
       <Show when={state.now()?.known && state.now()}>
         {(now) => (
           <Show
@@ -300,14 +316,16 @@ function Helper(props: { runs: boolean }) {
             <fieldset class="pick" aria-label="Which helper">
               <For each={now().helpers}>
                 {(h) => (
-                  <button
-                    type="button"
-                    aria-pressed={now().helper === h ? 'true' : 'false'}
-                    disabled={saving.busy() !== ''}
-                    onClick={() => saving.run(() => save(h, ''))}
-                  >
-                    {helperOf(h, now().computers)}
-                  </button>
+                  <Act
+                    of={saving}
+                    what={h}
+                    class=""
+                    pressed={now().helper === h}
+                    text={helperOf(h, now().computers)}
+                    now="Choosing"
+                    // Another helper has other models. Its own one stays when somebody presses it again.
+                    do={() => now().helper !== h && save(h, '')}
+                  />
                 )}
               </For>
             </fieldset>

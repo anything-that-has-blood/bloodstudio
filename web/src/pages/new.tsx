@@ -1,27 +1,35 @@
 import { createSignal, For, untrack } from 'solid-js'
-import { post, type State } from '../api'
-import { load } from '../load'
-import { helperOf, type Project, partAt } from '../project'
-import { go } from '../route'
-import { Act, Sheet, Trouble, useWork } from '../ui'
+import { post } from '../api'
+import { draft } from '../draft'
+import { type Project, partAt } from '../project'
+import { onward } from '../route'
+import { Act, Sheet, Trouble, tellWhy, useWork } from '../ui'
+import { HelperNote, useHelper } from './helper'
 
 /** Something that the game does not have yet: its name, and what it should be. */
 export function NewPart(props: { of: Project; words?: string; idea?: string; close: () => void }) {
   const asking = useWork()
-  const state = load<State>('/state', 2000, (s) => !!s?.helper && !s.helper.includes('@'))
-  const [name, setName] = createSignal('')
-  const [words, setWords] = createSignal(untrack(() => props.words ?? ''))
+  const helper = useHelper()
+  // Whoever closes it by mistake finds what they wrote.
+  const kept = untrack(() => `${props.of.id} new ${props.idea ?? ''}`)
+  const [typed, setName] = draft(`${kept} name`)
+  const [written, setWords] = draft(kept)
+  const name = () => typed() ?? ''
+  const words = () => written() ?? props.words ?? ''
   const [minutes, setMinutes] = createSignal(40)
   const send = async () => {
+    const on = onward()
     const { part } = await post<{ id: string; part: string }>(`/projects/${props.of.id}/new`, {
       name: name(),
       words: words(),
       minutes: minutes(),
     })
-    if (props.idea) await post(`/ideas/${props.idea}`, { state: 'done' })
+    setName(undefined)
+    setWords(undefined)
+    if (props.idea) post(`/ideas/${props.idea}`, { state: 'done' }).catch(tellWhy)
     await props.of.again()
     props.close()
-    go(partAt(props.of.id, part))
+    on(partAt(props.of.id, part))
   }
   return (
     <Sheet title="A new part" close={props.close}>
@@ -53,17 +61,15 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
           />
         </label>
         <p class="quiet">
-          A helper builds it. To bring it in, it may change any code of the game, so play the whole game after you put
-          it in. The history takes you back.
+          <HelperNote of={helper}>
+            A helper builds it. To bring it in, it may change any code of the game, so play the whole game after you put
+            it in. The history takes you back.
+          </HelperNote>
         </p>
         <Trouble of={asking} />
         <div class="row">
           <a class="quiet small" href="/settings">
-            {state.now()?.helper
-              ? helperOf(state.now()?.helper ?? '', state.now()?.computers)
-              : state.now()?.known
-                ? 'No helper yet: the settings say how to get one'
-                : 'Looking for a helper'}
+            {helper.name()}
           </a>
           <select
             class="plain push"
@@ -83,7 +89,7 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
             class="btn main"
             text="Make it"
             now="Beginning"
-            disabled={name().trim() === '' || words().trim() === '' || !state.now()?.helper}
+            disabled={name().trim() === '' || words().trim() === '' || !helper.ready()}
           />
         </div>
       </form>

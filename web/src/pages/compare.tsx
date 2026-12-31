@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { type Part, post } from '../api'
+import type { Part } from '../api'
+import { lack } from '../graphics'
 import { type Project, partAt } from '../project'
-import { go } from '../route'
+import { go, onward } from '../route'
 import { Shell } from '../Shell'
-import { type Game, type Knob, Stage, useGame } from '../Stage'
-import { Act, Trouble, useWork } from '../ui'
+import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
+import { Act, Trouble, useWork, type Work } from '../ui'
 import { Clock, type Shown, shownOf } from './part'
 import { Bar, menuOf, PartList } from './project'
 
@@ -23,50 +24,8 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
   const ready = () => left.there() && right.there()
   const rows = createMemo(() => (ready() ? differences(left.told()?.knobs ?? [], right.told()?.knobs ?? []) : []))
   const place = (l: string, r: string) => partAt(props.of.id, props.part.id, `${r}/with/${l}`)
-  const side = (shown: Shown, game: Game, label: string, to: (id: string) => string) => (
-    <section class="theatre" aria-label={label}>
-      <div class="stage">
-        <Stage
-          of={game}
-          page={shown.page}
-          address={shown.address}
-          title={`${props.part.name}, ${shown.name.toLowerCase()}`}
-        />
-        <Show when={shown.address && !game.there()}>
-          <p class="over" role="status">
-            <i class="spin" /> It begins in a moment
-          </p>
-        </Show>
-      </div>
-      <div class="row">
-        <select class="input fit" aria-label={label} onChange={(e) => go(to(e.currentTarget.value))}>
-          <For each={all()}>
-            {(s) => (
-              <option value={s.id} selected={s.id === shown.id}>
-                {s.name}
-              </option>
-            )}
-          </For>
-        </select>
-        <span class="quiet cut">{shown.state}</span>
-        <Show when={props.of.may() && shown.version?.state === 'new' && shown.version.ready && shown.version}>
-          {(v) => (
-            <Act
-              of={deciding}
-              what={v().id}
-              class="btn main push"
-              text={`Put ${v().number} in the game`}
-              now="Putting it in"
-              do={async () => {
-                await post(`/versions/${v().id}/put`)
-                go(partAt(props.of.id, props.part.id, v().id))
-              }}
-            />
-          )}
-        </Show>
-      </div>
-    </section>
-  )
+  /** One filled button is enough. With two new versions neither is the main one. */
+  const isAlone = () => [props.left, props.right].filter(waits).length === 1
   return (
     <Shell
       title={props.part.name}
@@ -84,31 +43,57 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
         <Trouble of={deciding} />
         <div class="two">
           <Show when={props.left.id} keyed>
-            {side(props.left, left, 'On the left', (id) => place(id, props.right.id))}
+            {(_) => (
+              <Side
+                of={props.of}
+                part={props.part}
+                shown={props.left}
+                all={all()}
+                game={left}
+                label="On the left"
+                to={(id) => place(id, props.right.id)}
+                work={deciding}
+                main={isAlone()}
+              />
+            )}
           </Show>
           <Show when={props.right.id} keyed>
-            {side(props.right, right, 'On the right', (id) => place(props.left.id, id))}
+            {(_) => (
+              <Side
+                of={props.of}
+                part={props.part}
+                shown={props.right}
+                all={all()}
+                game={right}
+                label="On the right"
+                to={(id) => place(props.left.id, id)}
+                work={deciding}
+                main={isAlone()}
+              />
+            )}
           </Show>
         </div>
-        <Clock games={[left, right]}>
-          <span class="quiet small">Both after</span>
-          <fieldset class="pick" aria-label="Both after so many seconds">
-            <For each={MOMENTS}>
-              {(s) => (
-                <button
-                  type="button"
-                  disabled={!ready()}
-                  aria-pressed={moment() === String(s) ? 'true' : 'false'}
-                  onClick={() => {
-                    setMoment(String(s))
-                    both(`to ${s}`)
-                  }}
-                >
-                  {s} s
-                </button>
-              )}
-            </For>
-          </fieldset>
+        <Clock games={[left, right]} moved={() => setMoment('')}>
+          <span class="row">
+            <span class="quiet small">Both after</span>
+            <fieldset class="pick" aria-label="Both after so many seconds">
+              <For each={MOMENTS}>
+                {(s) => (
+                  <button
+                    type="button"
+                    disabled={!ready()}
+                    aria-pressed={moment() === String(s) ? 'true' : 'false'}
+                    onClick={() => {
+                      setMoment(String(s))
+                      both(`to ${s}`)
+                    }}
+                  >
+                    {s} s
+                  </button>
+                )}
+              </For>
+            </fieldset>
+          </span>
         </Clock>
         <section class="stack">
           <h2>What is different</h2>
@@ -120,7 +105,9 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
                   ? 'This game shows no part alone, so it has no settings to compare.'
                   : ready()
                     ? 'The settings of both are the same. The difference is in how it is made.'
-                    : 'It comes with the games.'}
+                    : lack()
+                      ? 'It needs the games, which this browser cannot show.'
+                      : 'It comes with the games.'}
               </p>
             }
           >
@@ -148,6 +135,69 @@ export function Compare(props: { of: Project; part: Part; left: Shown; right: Sh
         </section>
       </div>
     </Shell>
+  )
+}
+
+/** Whether one can put it in the game from here. */
+const waits = (shown: Shown) => shown.version?.state === 'new' && shown.version.ready
+
+/** One of the two: the game, which one it is, and the way into the game. */
+function Side(props: {
+  of: Project
+  part: Part
+  shown: Shown
+  all: Shown[]
+  game: Game
+  label: string
+  to: (id: string) => string
+  work: Work
+  main: boolean
+}) {
+  return (
+    <section class="theatre" aria-label={props.label}>
+      <div class="stage">
+        <Show when={!lack()}>
+          <Stage
+            of={props.game}
+            page={props.shown.page}
+            address={props.shown.address}
+            title={`${props.part.name}, ${props.shown.name.toLowerCase()}`}
+          />
+        </Show>
+        <Show when={lack() || (props.shown.address && !props.game.there())}>
+          <Begins of={props.game} />
+        </Show>
+      </div>
+      <div class="row">
+        <select class="input fit" aria-label={props.label} onChange={(e) => go(props.to(e.currentTarget.value))}>
+          <For each={props.all} keyed={(s) => s.id}>
+            {(s) => (
+              <option value={s().id} selected={s().id === props.shown.id}>
+                {s().name}
+              </option>
+            )}
+          </For>
+        </select>
+        <span class="quiet cut">{props.shown.state}</span>
+        <Show when={props.of.may() && waits(props.shown) && props.shown.version}>
+          {(v) => (
+            <Act
+              of={props.work}
+              what={v().id}
+              class={props.main ? 'btn main push' : 'btn push'}
+              text={`Put ${v().number} in the game`}
+              now="Putting it in"
+              do={async () => {
+                const on = onward()
+                const { id } = v()
+                await props.of.tell(`/versions/${id}/put`)
+                on(partAt(props.of.id, props.part.id, id))
+              }}
+            />
+          )}
+        </Show>
+      </div>
+    </section>
   )
 }
 

@@ -122,6 +122,11 @@ function Inside(props: { id: string }) {
                         <span class="quiet small">{p().email}</span>
                       </span>
                       <Show when={mayChange()} fallback={<span class="quiet push">{roleOf(p().role)}</span>}>
+                        <Show when={working.busy() === `role ${p().id}`}>
+                          <span class="row quiet small push" role="status">
+                            <i class="spin" /> Changing
+                          </span>
+                        </Show>
                         <select
                           class="input fit push"
                           aria-label={`What ${p().name} may do`}
@@ -137,7 +142,7 @@ function Inside(props: { id: string }) {
                                 box.value = was
                                 throw error
                               }
-                            }, 'role')
+                            }, `role ${p().id}`)
                           }}
                         >
                           <For each={mayGive()}>

@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { lack } from './graphics'
 
 export type Knob = {
   name: string
@@ -26,12 +27,15 @@ export type Told = {
 const OURS = 'sandbox '
 /** So often a game that starts is asked whether it listens already. */
 const KNOCK = 200
+/** After so many milliseconds without a word one may begin it again. */
+const LATE = 60_000
 
 /** A way to talk with a game in a frame. */
 export function useGame() {
   const [last, setLast] = createSignal<Told>()
   const [wanted, setWanted] = createSignal('')
   const [trouble, setTrouble] = createSignal('')
+  const [late, setLate] = createSignal(false)
   let frame: HTMLIFrameElement | undefined
   const say = (words: string) => frame?.contentWindow?.postMessage({ bloodbit: OURS + words }, '*')
   /** How many times this frame was sent somewhere. */
@@ -46,6 +50,8 @@ export function useGame() {
   return {
     told,
     trouble,
+    late,
+    setLate,
     there,
     /** Whether it says anything at all. */
     awake,
@@ -53,6 +59,7 @@ export function useGame() {
     go: (at: string) => {
       setWanted(decodeURIComponent(at.split('?')[0] ?? ''))
       setSent((n) => n + 1)
+      setTrouble('')
       say(`go ${at}`)
     },
     /** Takes a frame that begins to load a game. */
@@ -61,6 +68,11 @@ export function useGame() {
       setLast(undefined)
       setSent(0)
       setTrouble('')
+      setLate(false)
+    },
+    /** Loads it anew. */
+    again: () => {
+      if (frame) frame.src = frame.getAttribute('src') ?? ''
     },
     hear: (e: MessageEvent) => {
       if (!frame || e.source !== frame.contentWindow) return
@@ -91,6 +103,7 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
   addEventListener('message', hear)
   onCleanup(() => {
     clearInterval(knock)
+    clearTimeout(wait)
     removeEventListener('message', hear)
     game.hold(undefined)
   })
@@ -98,9 +111,12 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
     const [, at] = props.address.split('#')
     if (at) game.go(at)
   }
+  let wait: ReturnType<typeof setTimeout> | undefined
   const begin = () => {
     clearInterval(knock)
+    clearTimeout(wait)
     game.hold(frame)
+    wait = setTimeout(() => game.setLate(true), LATE)
     if (untrack(address))
       knock = setInterval(() => (untrack(game.awake) ? clearInterval(knock) : game.say('outside')), KNOCK)
   }
@@ -118,12 +134,54 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
     },
   )
   return (
-    <iframe
-      ref={frame}
-      src={`/look/${page()}/index.html?${AS_WIDE}`}
-      title={props.title}
-      sandbox="allow-scripts allow-pointer-lock"
-      allow="autoplay; gamepad; fullscreen"
-    />
+    <>
+      <Enter />
+      <iframe
+        ref={frame}
+        src={`/look/${page()}/index.html?${AS_WIDE}`}
+        title={props.title}
+        sandbox="allow-scripts allow-pointer-lock"
+        allow="autoplay; gamepad; fullscreen"
+      />
+    </>
+  )
+}
+
+/** The Tab key goes past a game, because nothing in it takes the keys by itself. So this lies before each, and shows itself to those who come by keyboard. */
+export function Enter() {
+  return (
+    <button
+      type="button"
+      class="btn enter"
+      onClick={(e) => e.currentTarget.parentElement?.querySelector('iframe')?.focus()}
+    >
+      Play with the keys
+    </button>
+  )
+}
+
+/** What lies over a game that does not show itself yet: that it comes, or why not. */
+export function Begins(props: { of: Game }) {
+  const stuck = () => props.of.trouble() || (props.of.late() ? 'It takes longer than usual.' : '')
+  return (
+    <Show
+      when={lack() || stuck()}
+      fallback={
+        <p class="over" role="status" data-over-picture="">
+          <i class="spin" /> It begins in a moment
+        </p>
+      }
+    >
+      {(why) => (
+        <div class="over" role="alert" data-over-picture="">
+          {why()}
+          <Show when={!lack()}>
+            <button type="button" class="btn" onClick={() => props.of.again()}>
+              Begin again
+            </button>
+          </Show>
+        </div>
+      )}
+    </Show>
   )
 }

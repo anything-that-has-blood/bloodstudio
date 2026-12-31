@@ -1,20 +1,46 @@
-import { Maximize2, RotateCcw } from 'bloodicons/nodes'
-import { createEffect, createSignal, For, Show } from 'solid-js'
-import { type Idea, post } from '../api'
+import { RotateCcw } from 'bloodicons/nodes'
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
+import type { Idea } from '../api'
+import { draft } from '../draft'
+import { lack } from '../graphics'
 import type { Project } from '../project'
+import { Enter } from '../Stage'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
 import { Later } from './idea'
-import { Frame, NoComputer, Wrong } from './project'
+import { Fill } from './part'
+import { Doing, Frame, NoComputer, Wrong } from './project'
 
 /** The whole game, as players get it. What one notices goes on the list for later. */
 export function Play(props: { of: Project }) {
   const building = useWork()
   const p = () => props.of.now()
+  /** The game that one plays. It stays when the project changes, and the next one begins when somebody wants it. */
+  const [played, setPlayed] = createSignal('')
   const [round, setRound] = createSignal(0)
   const [there, setThere] = createSignal(false)
+  /** Whether the keys shall go to the game as soon as it is there. Not while somebody writes. */
+  let wantsKeys = false
   let stage!: HTMLDivElement
   let frame: HTMLIFrameElement | undefined
-  const build = () => post(`/projects/${props.of.id}/play`)
+  const build = () => props.of.tell(`/projects/${props.of.id}/play`)
+  const begin = (page: string) => {
+    setThere(false)
+    setPlayed(page)
+    setRound((n) => n + 1)
+  }
+  const again = () => {
+    wantsKeys = true
+    begin(p()?.play || played())
+  }
+  createEffect(
+    () => p()?.play,
+    (page) => {
+      if (page && !played()) begin(page)
+    },
+  )
+  /** Whether the game is not any more what one plays here. */
+  const isOld = () => played() !== '' && played() !== p()?.play
+  const why = () => p()?.play_trouble || building.trouble()
   // Only this page needs the whole game, so it is built when somebody comes here.
   createEffect(
     () => !!p()?.program && !p()?.play && !p()?.play_trouble && !p()?.work.some((w) => w.kind === 'play'),
@@ -25,12 +51,13 @@ export function Play(props: { of: Project }) {
   return (
     <Frame of={props.of} title="Play" about="The whole game, as it is now" right={<Notice of={props.of} />}>
       <div class="look">
-        <Trouble of={building} />
         <Wrong of={props.of} />
-        <NoComputer of={props.of} />
-        <Show when={p()?.play_trouble}>
+        <Show when={p()?.program} fallback={<Doing of={props.of} />}>
+          <NoComputer of={props.of} />
+        </Show>
+        <Show when={why()}>
           <div class="note stack" role="alert">
-            <p>{p()?.play_trouble}</p>
+            <p>{why()}</p>
             <div class="row">
               <Act of={building} text="Try again" now="Beginning" do={build} />
             </div>
@@ -38,54 +65,64 @@ export function Play(props: { of: Project }) {
         </Show>
         <section class="theatre" aria-label="The whole game">
           <div class="stage" ref={stage}>
-            <Show when={p()?.play && `${p()?.play} ${round()}`} keyed>
+            <Show when={!lack() && played() && `${played()} ${round()}`} keyed>
               {(at) => (
-                <iframe
-                  ref={frame}
-                  src={`/look/${at.split(' ')[0]}/index.html`}
-                  title="The game"
-                  sandbox="allow-scripts allow-pointer-lock"
-                  allow="autoplay; gamepad; fullscreen"
-                  onLoad={() => {
-                    setThere(true)
-                    // The keys belong to the game at once.
-                    frame?.focus()
-                  }}
-                />
+                <>
+                  <Enter />
+                  <iframe
+                    ref={frame}
+                    src={`/look/${at.split(' ')[0]}/index.html`}
+                    title="The game"
+                    sandbox="allow-scripts allow-pointer-lock"
+                    allow="autoplay; gamepad; fullscreen"
+                    onLoad={() => {
+                      setThere(true)
+                      // The keys belong to the game at once, unless somebody is at another control meanwhile.
+                      if (wantsKeys || !document.activeElement?.matches('a, button, input, textarea, select'))
+                        frame?.focus()
+                      wantsKeys = false
+                    }}
+                  />
+                </>
               )}
             </Show>
-            <Show when={!p()?.play_trouble && !p()?.waits && !(p()?.play && there())}>
+            <Show when={lack()}>
+              <p class="over" role="alert">
+                {lack()}
+              </p>
+            </Show>
+            <Show when={!lack() && !(played() && there()) && (played() || (p()?.program && !why() && !p()?.waits))}>
               <p class="over" role="status">
                 <i class="spin" />{' '}
-                {p()?.play
+                {played()
                   ? 'It begins in a moment'
                   : 'The whole game is being built. The first time takes a minute or two'}
               </p>
             </Show>
           </div>
           <div class="row clock">
-            <span class="quiet">Click into the game to play it with keys and mouse.</span>
-            <button
-              type="button"
-              class="btn plain push"
-              disabled={!p()?.play}
-              onClick={() => {
-                setThere(false)
-                setRound(round() + 1)
-              }}
+            <Switch
+              fallback={
+                <span class="quiet">
+                  <span class="keys">Click into the game to play it with keys and mouse.</span>
+                  <span class="touch">Touch it to play.</span>
+                </span>
+              }
             >
+              <Match when={isOld() && p()?.play}>
+                <span role="status">The game has changed. Begin again to play the new one.</span>
+              </Match>
+              <Match when={isOld() && !why() && !p()?.waits}>
+                <span class="row quiet" role="status">
+                  <i class="spin" /> The game has changed, and the new one is being built
+                </span>
+              </Match>
+            </Switch>
+            <button type="button" class="btn plain push" disabled={!played() || !!lack()} onClick={again}>
               <Icon of={RotateCcw} />
               From the beginning
             </button>
-            <button
-              type="button"
-              class="btn plain icon"
-              aria-label="Fill the screen"
-              title="Fill the screen"
-              onClick={() => stage.requestFullscreen()}
-            >
-              <Icon of={Maximize2} />
-            </button>
+            <Fill stage={() => stage} />
           </div>
         </section>
       </div>
@@ -96,12 +133,13 @@ export function Play(props: { of: Project }) {
 /** Words about what one just saw, and which part they are about. */
 function Notice(props: { of: Project }) {
   const keeping = useWork()
-  const [words, setWords] = createSignal('')
+  const [written, setWords] = draft(`${props.of.id} play`)
+  const words = () => written() ?? ''
   const [part, setPart] = createSignal('')
   const open = (): Idea[] => props.of.now()?.ideas.filter((i) => i.state === 'new') ?? []
   const keep = async () => {
-    await post(`/projects/${props.of.id}/ideas`, { words: words(), part: part() })
-    setWords('')
+    await props.of.tell(`/projects/${props.of.id}/ideas`, { words: words(), part: part() })
+    setWords(undefined)
     tell('It is on the list for later.')
   }
   return (

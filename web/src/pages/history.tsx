@@ -1,5 +1,5 @@
 import { createEffect, For, Show } from 'solid-js'
-import { ago, post, type Whole } from '../api'
+import { ago, type Whole } from '../api'
 import { type Project, partAt, pictureAt } from '../project'
 import { Act, Trouble, tell, useWork } from '../ui'
 import { Sending } from './github'
@@ -14,7 +14,7 @@ export function History(props: { of: Project }) {
   createEffect(
     () => !!p().program && p().past.length === 0 && p().work.length === 0 && !p().trouble,
     (wanted) => {
-      if (wanted && props.of.may()) going.run(() => post(`/projects/${props.of.id}/again`), 'again')
+      if (wanted && props.of.may()) going.run(() => props.of.tell(`/projects/${props.of.id}/again`), 'again')
     },
   )
   return (
@@ -51,7 +51,7 @@ export function History(props: { of: Project }) {
                         disabled={under()}
                         sure={`Make the game what it was with “${one().words}”? The game's own checks run first. What came after stays in this list, so you can go forward again.`}
                         do={async () => {
-                          await post(`/projects/${props.of.id}/to`, { commit: one().commit })
+                          await props.of.tell(`/projects/${props.of.id}/to`, { commit: one().commit })
                           tell('The game is built and checked as it was then. That takes a moment.')
                         }}
                       />

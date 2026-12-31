@@ -10,27 +10,37 @@ import {
 } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
-import { type Part, post, remove, type Whole } from '../api'
+import { type Part, remove, type Whole } from '../api'
 import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureAt, wants } from '../project'
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, useWork } from '../ui'
 import { Sending } from './github'
 import { History } from './history'
+import { HOME } from './home'
 import { IdeaPage } from './idea'
 import { NewPart } from './new'
 import { PartPage } from './part'
 import { Play } from './play'
 
+/** Somebody may have typed an address that is none. */
+const plain = (piece: string) => {
+  try {
+    return decodeURIComponent(piece)
+  } catch {
+    return piece
+  }
+}
+
 export function ProjectPage(props: { id: string }) {
   const project = open(props.id)
-  const at = createMemo(() => path().split('/').slice(3).filter(Boolean).map(decodeURIComponent))
+  const at = createMemo(() => path().split('/').slice(3).filter(Boolean).map(plain))
   const part = createMemo(() => (at()[0] === 'part' ? nameOf(project.now(), at()[1] ?? '') : undefined))
   return (
     <Show
       when={project.now()?.id}
       fallback={
-        <Shell title="Project" menu={[]}>
+        <Shell title="Project" menu={HOME()}>
           <Wait what="Opening the project" lost={project.lost()} again={project.again} />
         </Shell>
       }
@@ -90,8 +100,8 @@ export function Bar(props: { of: Project }) {
       <span class="quiet" aria-hidden="true">
         /
       </span>
-      <a class="btn plain" href={`/p/${props.of.id}`}>
-        {p()?.name}
+      <a class="btn plain name" href={`/p/${props.of.id}`}>
+        <span class="cut">{p()?.name}</span>
       </a>
       <Show when={props.of.lost()}>
         <span class="wrong" role="alert">
@@ -102,14 +112,16 @@ export function Bar(props: { of: Project }) {
         {(first) => (
           <a class="btn plain push busy" href={partAt(props.of.id, first().part, first().id)}>
             <Icon of={Hammer} />
-            {made().length > 1
-              ? `${made().length} parts are being made`
-              : `${nameOf(p(), first().part)?.name}, being made`}
+            <span class="cut">
+              {made().length > 1
+                ? `${made().length} parts are being made`
+                : `${nameOf(p(), first().part)?.name}, being made`}
+            </span>
           </a>
         )}
       </Show>
       <Show when={p() && !props.of.may()}>
-        <span class="quiet small push">You can look and play here</span>
+        <span class="quiet small push cut">You can look and play here</span>
       </Show>
       <a class="btn play" href={`/p/${props.of.id}/play`}>
         <Icon of={Go} />
@@ -281,13 +293,18 @@ export function Wrong(props: { of: Project }) {
               text="Bring the engine up to date"
               now="Beginning"
               sure="The studio tries the game with a newer engine. When it builds and its own checks pass, the game keeps it. Otherwise nothing changes. Begin?"
-              do={() => post(`/projects/${props.of.id}/engine`)}
+              do={() => props.of.tell(`/projects/${props.of.id}/engine`)}
             />
           </div>
         </Show>
         <Show when={!props.of.now()?.program && !props.of.now()?.old_engine && props.of.may()}>
           <div class="row">
-            <Act of={mending} text="Try again" now="Trying" do={() => post(`/projects/${props.of.id}/again`)} />
+            <Act
+              of={mending}
+              text="Try again"
+              now="Trying"
+              do={() => props.of.tell(`/projects/${props.of.id}/again`)}
+            />
           </div>
         </Show>
         <Trouble of={mending} />
@@ -328,9 +345,9 @@ function Overview(props: { of: Project }) {
               icon={RotateCw}
               only
               class="btn icon"
-              do={() => post(`/projects/${props.of.id}/again`)}
+              do={() => props.of.tell(`/projects/${props.of.id}/again`)}
             />
-            <button type="button" class="btn main" onClick={() => setMaking(true)}>
+            <button type="button" class={p().old_engine ? 'btn' : 'btn main'} onClick={() => setMaking(true)}>
               <Icon of={Plus} />
               New part
             </button>
@@ -339,7 +356,7 @@ function Overview(props: { of: Project }) {
       }
     >
       <div class="stack wide">
-        <Trouble of={looking} />
+        <Trouble of={looking} at={(what) => what !== 'forget'} />
         <Wrong of={props.of} />
         <Doing of={props.of} />
         <Sending of={props.of} />
@@ -354,7 +371,10 @@ function Overview(props: { of: Project }) {
         <Show when={word() && found().length === 0}>
           <p class="quiet">No part is called “{word()}”.</p>
         </Show>
-        <div class="row quiet small">
+        <Show when={p().parts.length === 0 && p().work.length === 0 && !p().trouble}>
+          <p class="quiet">The studio found no parts in this game.</p>
+        </Show>
+        <div class="row quiet small folder">
           <Icon of={Folder} />
           <span class="mono">{p().folder}</span>
           <Show when={props.of.leads()}>
@@ -371,6 +391,7 @@ function Overview(props: { of: Project }) {
               }}
             />
           </Show>
+          <Trouble of={looking} at={(what) => what === 'forget'} />
         </div>
       </div>
       <Show when={making()}>
@@ -401,7 +422,7 @@ function Made(props: { of: Project }) {
               <li>
                 <a class="row" href={partAt(props.of.id, v().part, v().id)}>
                   <Portrait of={props.of} part={v().part} picture={v().picture} />
-                  <strong>{nameOf(props.of.now(), v().part)?.name}</strong>
+                  <strong class="cut">{nameOf(props.of.now(), v().part)?.name}</strong>
                   <span class="quiet cut">{v().words}</span>
                   <span class="quiet small push">
                     {helperName(v().helper, v().place)}
