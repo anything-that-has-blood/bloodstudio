@@ -36,6 +36,8 @@ export function useGame() {
   const [wanted, setWanted] = createSignal('')
   const [trouble, setTrouble] = createSignal('')
   const [late, setLate] = createSignal(false)
+  /** How many times somebody began it again. */
+  const [round, setRound] = createSignal(0)
   let frame: HTMLIFrameElement | undefined
   const say = (words: string) => frame?.contentWindow?.postMessage({ bloodbit: OURS + words }, '*')
   /** How many times this frame was sent somewhere. */
@@ -62,18 +64,24 @@ export function useGame() {
       setTrouble('')
       say(`go ${at}`)
     },
+    round,
     /** Takes a frame that begins to load a game. */
-    hold: (el: HTMLIFrameElement | undefined) => {
+    hold: (el: HTMLIFrameElement) => {
       frame = el
       setLast(undefined)
       setSent(0)
       setTrouble('')
       setLate(false)
     },
-    /** Loads it anew. */
-    again: () => {
-      if (frame) frame.src = frame.getAttribute('src') ?? ''
+    /** A frame is gone. The next one may be there already. */
+    leave: (el: HTMLIFrameElement) => {
+      if (frame !== el) return
+      frame = undefined
+      setLast(undefined)
+      setSent(0)
     },
+    /** Loads it anew. */
+    again: () => setRound((n) => n + 1),
     hear: (e: MessageEvent) => {
       if (!frame || e.source !== frame.contentWindow) return
       const words = (e.data as { bloodbit?: unknown } | null)?.bloodbit
@@ -94,8 +102,20 @@ export type Game = ReturnType<typeof useGame>
 /** The menus of the game look as in a window of this width, only smaller. Otherwise they would lie over each other. */
 const AS_WIDE = 'BLOODBIT_LAID=1280'
 
-/** A game in a closed frame, at one address of its sandbox. The frame stays when only the address changes. */
-export function Stage(props: { of: Game; page: string; address: string; title: string }) {
+type Place = { of: Game; page: string; address: string; title: string }
+
+/** A game in a closed frame, at one address of its sandbox. The frame stays when only the address changes. Another program gets another frame: in the same one the game
+ * from before still answers while the next one loads, and nobody would ask that one any more. */
+export function Stage(props: Place) {
+  const which = createMemo(() => props.page && `${props.page} ${props.of.round()}`)
+  return (
+    <Show when={which()} keyed>
+      {(_) => <Framed of={props.of} page={untrack(() => props.page)} address={props.address} title={props.title} />}
+    </Show>
+  )
+}
+
+function Framed(props: Place) {
   let frame!: HTMLIFrameElement
   let knock: ReturnType<typeof setInterval> | undefined
   const game = untrack(() => props.of)
@@ -105,28 +125,21 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
     clearInterval(knock)
     clearTimeout(wait)
     removeEventListener('message', hear)
-    game.hold(undefined)
+    game.leave(frame)
   })
   const go = () => {
     const [, at] = props.address.split('#')
     if (at) game.go(at)
   }
   let wait: ReturnType<typeof setTimeout> | undefined
-  const begin = () => {
-    clearInterval(knock)
-    clearTimeout(wait)
+  onSettled(() => {
     game.hold(frame)
     wait = setTimeout(() => game.setLate(true), LATE)
     if (untrack(address))
       knock = setInterval(() => (untrack(game.awake) ? clearInterval(knock) : game.say('outside')), KNOCK)
-  }
-  onSettled(() => begin())
-  // The project is loaded anew at each change in it. Only another place or a game that wakes up is a reason to go there.
-  const page = createMemo(() => props.page)
-  const address = createMemo(() => props.address)
-  createEffect(page, (_, before) => {
-    if (before !== undefined) begin()
   })
+  // The project is loaded anew at each change in it. Only another place or a game that wakes up is a reason to go there.
+  const address = createMemo(() => props.address)
   createEffect(
     () => (game.awake() ? address() : ''),
     (to) => {
@@ -138,7 +151,7 @@ export function Stage(props: { of: Game; page: string; address: string; title: s
       <Enter />
       <iframe
         ref={frame}
-        src={`/look/${page()}/index.html?${AS_WIDE}`}
+        src={`/look/${props.page}/index.html?${AS_WIDE}`}
         title={props.title}
         sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad; fullscreen"

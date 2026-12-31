@@ -45,6 +45,29 @@ await walk({
     const row = page.getByRole('row', { name: /pace/ })
     assert.match(await row.textContent(), /2\.4.*4\.5/)
   },
+  'when the program of a version comes while one looks, it begins as well': async () => {
+    // A slow line: the game from before still answers for a while.
+    await page.route('**/look/*/index.html*', async (route) => {
+      await sleep(2000)
+      await route.continue()
+    })
+    const kept = await ask(studio, 'POST', `/projects/${studio.id}/parts/stairs/keep`, { from: '', values: [{ name: 'pace', value: '3.5' }], words: 'pace 3.5' })
+    const its = async () => (await studio.whole()).versions.find((v) => v.id === kept.id).page
+    const first = await its()
+    await page.goto(`${studio.at}/part/stairs/${kept.id}/with/game`)
+    await page.getByRole('cell', { name: 'pace', exact: true }).waitFor({ timeout: 60_000 })
+    const own = await until(async () => {
+      const now = await its()
+      return now !== first && now
+    }, 'it has a program of its own', 120_000)
+    await until(() => page.frames().some((frame) => frame.url().includes(`/look/${own}/`)), 'the new one is in its frame', 30_000)
+    await page.getByRole('region', { name: 'On the right' }).getByText('It begins in a moment').waitFor({ state: 'detached', timeout: 45_000 })
+    assert.match(await page.getByRole('row', { name: /pace/ }).textContent(), /2\.4.*3\.5/)
+    await page.unroute('**/look/*/index.html*')
+    await ask(studio, 'POST', `/versions/${kept.id}/out`)
+    await page.goto(`${studio.at}/part/stairs/${id}/with/game`)
+    await page.getByRole('cell', { name: 'pace', exact: true }).waitFor({ timeout: 60_000 })
+  },
   'at the same moment the faster one is further': async () => {
     const [left, right] = await at(1)
     assert(apart(left, right) > 5, `they look the same: ${apart(left, right)}`)
@@ -78,7 +101,7 @@ await walk({
     const now = async () => (await studio.whole()).versions.find((v) => v.id === good.id)
     await until(async () => (await now()).state === 'new', 'the second version is there', 120_000)
     await page.goto(`${studio.at}/part/stairs/${good.id}/with/${id}`)
-    await page.getByRole('button', { name: 'Put 2 in the game' }).click()
+    await page.getByRole('button', { name: 'Put 3 in the game' }).click()
     await until(async () => (await now()).state === 'in', 'it is in the game', 120_000)
   },
 })
