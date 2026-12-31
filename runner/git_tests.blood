@@ -157,7 +157,7 @@ test "files and histories stay whole, whatever a helper or a person does" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         provide { std.sys.Env.Overlay(test_env()) } {
             provide { http.DnsLookup } {
-                provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+                provide { tls.Unaudited, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
                     provide { Home.At("http://127.0.0.1:1", "", 1) } {
                         let wrong = "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}"
                         if wrong != "" { std.sys.Stdio.eprintln(wrong) }
