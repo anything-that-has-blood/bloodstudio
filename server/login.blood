@@ -183,7 +183,7 @@ priv fn may_enter(address: str) -> bool needs { sql.Db, bl.Log, Settings, std.sy
     count("SELECT (SELECT count(*) FROM users WHERE email = ?1) + (SELECT count(*) FROM invites WHERE email = ?1 AND expires > ?2)", [sql.text(address), sql.int(now_ms())])? > 0
 }
 
-priv fn end_enter(secret: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+priv fn end_enter(secret: str) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     let l = row<LinkRow>("SELECT email, name, first, expires FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
     let _ = run("DELETE FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
     if l.expires < now_ms() { fail .NotFound }
@@ -193,7 +193,7 @@ priv fn end_enter(secret: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl
 }
 
 /// The owner of the address is here. Whoever made the account with a password only said that it was theirs, so their logins end, and so do their computers: these would get the games of the owner.
-priv fn prove(id: str) needs { Shop } fails { bl.Fail } {
+priv fn prove(id: str) needs { Shop, Presence } fails { bl.Fail } {
     if run("UPDATE users SET proven = 1, password = '' WHERE id = ? AND proven = 0", [sql.text(id)])? == 0 { return }
     let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(id)])?
     for c in rows<Id>("SELECT id FROM computers WHERE user = ?", [sql.text(id)])? { forget_computer(c.id, id)? }

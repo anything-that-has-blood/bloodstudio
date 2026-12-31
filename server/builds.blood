@@ -74,6 +74,14 @@ priv fn end_untaken(user: str) needs { Shop, Presence } fails { bl.Fail } {
     for j in rows<JobRow>("$JOB state = 'waiting' AND kind IN ('check', 'fit') AND ${theirs(1)} AND NOT ${theirs(users.len())}", values)? { let_go(j, "")? }
 }
 
+/// The same for the checks that somebody began in a workspace before they left it.
+priv fn end_left(user: str, workspace: str) needs { Shop, Presence } fails { bl.Fail } {
+    let users = builders()?
+    let values = [sql.text(user), sql.text(workspace)].to_vec()
+    for v in thrice(users) { values.push(v.clone()) }
+    for j in rows<JobRow>("$JOB state = 'waiting' AND kind IN ('check', 'fit') AND author = ? AND project IN (SELECT id FROM projects WHERE workspace = ?) AND NOT ${theirs(users.len())}", values)? { let_go(j, "")? }
+}
+
 test "a computer builds for whoever connected it, and in the workspaces that they own" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("builds")?
@@ -114,6 +122,13 @@ test "a computer builds for whoever connected it, and in the workspaces that the
             assert count("SELECT COUNT(*) FROM jobs WHERE place = 'bobs' AND state != 'done'", [])? == 0
             assert claim(take, "bobs")?.status == 204
             for _ in 0..2 { assert claim(Claim { kinds: ["look"], runner: "far-${new_id(4)?}" }, "adas")?.status == 200 }
+            // A check that only their computer could do ends with it.
+            let _ = run("DELETE FROM computers WHERE id = 'adas'", [])?
+            let _ = run("INSERT INTO members (workspace, user, role) VALUES ('w', 'bob', 'editor')", [])?
+            let left = give_job("p", "check", "", "{}", 0)?
+            sign(left, "bob")?
+            change_role(enter("ada", "w")?, "bob", "")?
+            assert row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ?", [sql.text(left)])?.state == "done"
         }
     }
 }

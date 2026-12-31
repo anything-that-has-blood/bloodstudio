@@ -85,7 +85,7 @@ priv fn workspace_answer(m: Member) -> WorkspaceAnswer needs { Shop } fails { bl
 }
 
 /// Changes what somebody may do. With an empty role they leave. The one owner stays until they make somebody else the owner.
-priv fn change_role(m: Member, user: str, role: str) needs { Shop } fails { bl.Fail } {
+priv fn change_role(m: Member, user: str, role: str) needs { Shop, Presence } fails { bl.Fail } {
     let them = enter(user, m.workspace)?
     if role == "" && user == m.user {
         if role_in(user, m.workspace)? == .Owner { fail bl.invalid("role", "The owner cannot leave. Make somebody else the owner first.") }
@@ -103,11 +103,12 @@ priv fn change_role(m: Member, user: str, role: str) needs { Shop } fails { bl.F
 }
 
 /// What a helper on their computer does in this workspace ends too, since it has the files of the game. What the computer built there waits for another one.
-priv fn take_out(m: Member) needs { Shop } fails { bl.Fail } {
+priv fn take_out(m: Member) needs { Shop, Presence } fails { bl.Fail } {
     let _ = run("DELETE FROM members WHERE workspace = ? AND user = ?", [sql.text(m.workspace), sql.text(m.user)])?
     for j in rows<JobRow>("$JOB state != 'done' AND place IN (SELECT id FROM computers WHERE user = ?) AND project IN (SELECT id FROM projects WHERE workspace = ?)", [sql.text(m.user), sql.text(m.workspace)])? {
         let_go(j, "Whoever asked for this is not in the workspace any more. What the helper had made until then is here.")?
     }
+    if Settings.site().builds_elsewhere { end_left(m.user, m.workspace)? }
 }
 
 /// Gives the secret of a link that lets the owner of this address in.
@@ -203,7 +204,7 @@ test "nobody gets into a workspace of others, and only the right ones change it"
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("people")?
         defer std.r#test.TempDir.close_quiet(move t)
-        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", signup_allow: "@yard.test" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory } {
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", signup_allow: "@yard.test" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
             let _ = sql.migrate(migrations())?
             for (id, email) in [("ada", "ada@yard.test"), ("bob", "bob@else.test"), ("eve", "eve@yard.test")] { let _ = run("INSERT INTO users (id, email, name, created) VALUES (?, ?, ?, 0)", [sql.text(id), sql.text(email), sql.text(id)])? }
             let ada = new_workspace(user_of("ada")?, "Boats")?
@@ -230,7 +231,7 @@ test "a workspace keeps its owner on a server without a fence" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("owner")?
         defer std.r#test.TempDir.close_quiet(move t)
-        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "off" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory } {
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "off" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
             let _ = sql.migrate(migrations())?
             let _ = run("INSERT INTO users (id, email, name, created) VALUES ('ada', 'ada@yard.test', 'Ada', 0)", [])?
             let _ = run("INSERT INTO workspaces (id, name, created) VALUES ('w', 'Boats', 0)", [])?
@@ -247,7 +248,7 @@ test "invitations that are over take no room" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("room")?
         defer std.r#test.TempDir.close_quiet(move t)
-        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory } {
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
             let _ = sql.migrate(migrations())?
             let me = enter(FIRST, HOME)?
             for i in 0..MOST_PEOPLE - 1 { let _ = invite(me, "a$i@yard.test", "viewer")? }
@@ -264,7 +265,7 @@ test "when GitHub says whose an address is, nothing of whoever took it before is
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("prove")?
         defer std.r#test.TempDir.close_quiet(move t)
-        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", github: "id" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, SqlSessions } {
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", github: "id" }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory, SqlSessions } {
             let _ = sql.migrate(migrations())?
             let _ = run("INSERT INTO users (id, email, name, password, created) VALUES ('ada', 'ada@yard.test', 'Ada', 'x.y', 0)", [])?
             let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES ('c', 'ada', 'c', 'k', '', 0, 0)", [])?
