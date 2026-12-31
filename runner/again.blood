@@ -1,0 +1,82 @@
+/// A part goes back: a version that was in the game before goes in again, and what came into other parts since stays.
+namespace runner
+
+/// How the names of all versions of a part begin that went in, and of one version. The part is whatever a file of the game calls it, so its name takes another form.
+priv fn went(part: str, version: str) -> str {
+    let one = std.text.to_hex(std.slice.to_vec(std.crypto.sha256(std.bytes.of_str(part))))[0..16].clone()
+    if version == "" { "went-$one-" } else { "went-$one-$version-" }
+}
+
+/// Both together as Git merges them. Two versions that changed the same place cannot.
+fn Repo.together(r: Repo, ours: str, theirs: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let merged = r.git(["merge-tree", "--write-tree", "--name-only", ours.clone(), theirs.clone()])?
+    let lines = merged.text().trim().split("\n")
+    if !merged.good { fail Trouble { why: "Another version changed the same place in the game${if lines.len() > 1 { " (${lines[1]})" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
+    lines[0].clone()
+}
+
+/// The files of the game when this version goes in again: without what later versions of the same part brought. Nothing when it is not in there now.
+fn Repo.again(r: Repo, head: str, part: str, version: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let (its, all): (Vec<str>, Vec<str>) = ([], [])
+    for line in r.git(["for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/studio/${went(part, "")}*"])?.text().trim().split("\n") {
+        let words = line.split(" ")
+        if words.len() != 2 { continue }
+        all.push(words[1].clone())
+        if words[0].starts_with(went(part, version)) { its.push(words[1].clone()) }
+    }
+    if its.is_empty() { return .None }
+    let states = r.git(["log", "--first-parent", "-n", "$MOST_STATES", "--format=%H", head.clone(), "--", ":(top)${r.inner}"])?.text().split("\n").filter({ c => c != "" })
+    states.reverse()
+    let words = ["rev-parse"].to_vec()
+    for c in states { words.push(r.at(c)) }
+    let trees = r.git(words)?.text().trim().split("\n").map({ t => t.trim().clone() })
+    if trees.len() != states.len() { return .None }
+    let .Some(later) = later_ones(states, trees, its, all) else { return .None }
+    let tree = r.word(["rev-parse", "$head^{tree}"])?
+    for one in later {
+        // Git takes a change back when it merges the state before it, as if both began at the state after it.
+        let after = r.commit_on("$one^{tree}", [], "After")?
+        let before = r.commit_on("$one^1^{tree}", [after.clone()], "Before")?
+        tree = r.together(r.commit_on(tree, [after], "Now")?, before)?
+    }
+    .Some(tree)
+}
+const MOST_STATES: u64 = 1000
+
+/// Which of the changes in `all` came after the last one in `its` and still count, the newest first. When the game went back to an earlier state, it goes on from
+/// there: what lies between counts no more. Nothing when none of `its` counts.
+priv fn later_ones(states: Vec<str>, trees: Vec<str>, its: Vec<str>, all: Vec<str>) -> Option<Vec<str>> {
+    if states.is_empty() { return .None }
+    let known: Map<str, u64> = Map.new()
+    let same: Vec<u64> = []
+    for i in 0..states.len() {
+        let first = known.get_cloned(trees[i]) ?? i
+        if first == i { known.insert(trees[i].clone(), i) }
+        same.push(first)
+    }
+    let out: Vec<str> = []
+    let now = same[states.len() - 1]
+    loop {
+        if is_among(states, same, its, now) { return .Some(out) }
+        if is_among(states, same, all, now) { out.push(states[now].clone()) }
+        if now == 0 { return .None }
+        now = same[now - 1]
+    }
+}
+
+/// Whether one of the commits in `some` made the state at `at`.
+priv fn is_among(states: Vec<str>, same: Vec<u64>, some: Vec<str>, at: u64) -> bool {
+    for i in at..states.len() { if same[i] == at && some.contains(states[i]) { return true } }
+    false
+}
+
+test "what came after a version, also when the game went back in between" {
+    // Each letter is a state, and the number of its files is behind it.
+    let of = "a0 b1 c2 d3 e4".split(" ")
+    let (states, trees) = (of.map({ s => s[0..1].clone() }), of.map({ s => s[1..].clone() }))
+    assert later_ones(states, trees, ["b"], ["b", "c", "e"]) == .Some(["e", "c"].to_vec())
+    assert later_ones(states, trees, ["e"], ["b", "e"]) == .Some([]) && later_ones(states, trees, ["x"], ["b"]) is .None
+    // `d` went back to `a`, so neither `b` nor `c` is in the game. With `c` as the state to which it went back, only `e` came later.
+    assert later_ones(states, ["0", "1", "2", "0", "4"], ["b"], ["b", "c", "e"]) is .None
+    assert later_ones(states, ["0", "1", "2", "1", "4"], ["b"], ["b", "c", "e"]) == .Some(["e"].to_vec())
+}

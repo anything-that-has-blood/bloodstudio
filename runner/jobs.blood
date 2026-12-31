@@ -8,7 +8,7 @@ namespace runner
 @derive(std.Json) priv struct Value { name: str, value: str }
 @derive(std.Json) priv struct NumbersIn { version: str, commit: str, program: str, values: Vec<Value>, words: str }
 @derive(std.Json) priv struct NumbersOut { commit: str, kept: Vec<Kept> }
-@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str = "", alone: bool = false }
+@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str = "", alone: bool = false, part: str = "" }
 @derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
 @derive(std.Json) priv struct AllowOut { commit: str }
 @derive(std.Json) priv struct PartsIn { parts: Vec<Part> }
@@ -223,22 +223,19 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
 /// Puts a version in the game: together with what came in since, and only when the tests of the game pass.
 priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
-    if repo.did(job)? {
-        repo.forget(p.version)?
-        return std.json.encode(find_parts(repo, repo.head()?)?)
-    }
+    if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
     // What others sent to its address in the meantime comes first. When nobody answers there, that is no reason to wait.
     if p.from_ != "" { let _ = try renew(job, repo, p.from_, p.alone) }
     let head = repo.head()?
-    let merged = repo.git(["merge-tree", "--write-tree", "--name-only", head.clone(), p.commit.clone()])?
-    let lines = merged.text().trim().split("\n")
-    if !merged.good { fail Trouble { why: "Another version changed the same place in the game${if lines.len() > 1 { " (${lines[1]})" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
-    if repo.word(["rev-parse", "$head^{tree}"])? == lines[0] { fail Trouble { why: "The game has all of this already." } }
-    let commit = repo.commit(lines[0], head, p.words)?
+    let tree = if repo.again(head, p.part, p.version)? is .Some(t) { t } else { repo.together(head, p.commit)? }
+    if repo.word(["rev-parse", "$head^{tree}"])? == tree { fail Trouble { why: "The game has all of this already." } }
+    let commit = repo.commit(tree, head, p.words)?
     check_game(job, repo, commit, p.tests)?
+    // It says when this version went in, so that it can go in again. The version itself stays as well: others can begin at it.
+    let mark = "${went(p.part, p.version)}${job.id}"
+    repo.keep(mark, commit)?
     // Somebody may have committed in the meantime. Then nothing changes, and the person tries again.
-    repo.advance(job, commit)?
-    repo.forget(p.version)?
+    if (try repo.advance(job, commit)) is .Err(e) { let _ = try repo.forget(mark); fail e }
     std.json.encode(find_parts(repo, commit)?)
 }
 
@@ -311,7 +308,7 @@ test "a check that took too long did not fail" {
 /// Writes down what a person said about the parts, in the project itself.
 priv fn keep_parts(job: Job, p: PartsIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
-    let all = (std.json.decode<Listed>(repo.file(repo.head()?, LIST)? ?? "") ?? Listed { parts: [] }).parts.filter({ l => !p.parts.any({ one => one.id == l.id }) })
+    let all = listed_in(repo.file(repo.head()?, LIST)? ?? "")?.filter({ l => !p.parts.any({ one => one.id == l.id }) })
     all.append_cloned(p.parts)
     write_down(job, repo, [(LIST.clone(), "{\"parts\":[\n${std.text.join(all.map({ one => "  ${std.json.encode(one)}" }), ",\n")}\n]}\n")], "Say what the parts of the game are")?
 }

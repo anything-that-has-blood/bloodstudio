@@ -84,6 +84,54 @@ priv fn check_own_work() needs { Tools } fails { Trouble } {
     if got != "two\nthree" { fail Trouble { why: "The folder has: $got" } }
 }
 
+/// Puts in what a script changes, as a version of a part that began at `from`, and gives the commit of the version.
+priv fn version_of(top: str, from: str, script: str) -> str needs { Tools } fails { Trouble } {
+    sh(top, "rm -rf made; git -C game worktree prune; git -C game worktree add -q --detach ../made $from; cd made; $script; git commit -qam made; git rev-parse HEAD; cd ..; git -C game worktree remove --force made")?
+}
+
+priv fn put_there(repo: Repo, id: str, part: str, version: str, commit: str) needs { Tools } fails { Trouble } {
+    let head = repo.head()?
+    let tree = if repo.again(head, part, version)? is .Some(t) { t } else { repo.together(head, commit)? }
+    let new = repo.commit(tree, head, version)?
+    repo.keep("${went(part, version)}$id", new)?
+    repo.advance(job_of(id, repo.folder), new)?
+}
+
+priv fn set(name: str, to: str) -> str { "sed 's/^const $name: f32 = .*/const $name: f32 = $to/' game/game.blood > x; mv x game/game.blood" }
+
+/// The numbers of the game in the folder. Says what is wrong when they are others than these.
+priv fn look_at(top: str, what: str, wanted: str) -> str needs { Tools } fails { Trouble } {
+    let got = sh(top, "sed -n 's/^const \\([A-Z]*\\): f32 = /\\1 /p; s/^    me.pace = //p' game/game/game.blood | tr '\\n' ' '; cat game/docs/a.md")?
+    if got == wanted { "" } else { "$what: $got\n" }
+}
+
+/// An old version of a part goes in again, and what came into another part stays.
+priv fn check_again() needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let repo = repo_of("$top/game")?
+    let first = repo.head()?
+    let one = version_of(top, first, set("WALK", "3.0"))?
+    put_there(repo, "j1", "walk", "one", one)?
+    // The second one begins at the first one and changes more than it.
+    let two = version_of(top, repo.head()?, "${set("WALK", "5.0")}; sed 's/me.pace = WALK/me.pace = WALK * 2.0/' game/game.blood > x; mv x game/game.blood")?
+    put_there(repo, "j2", "walk", "two", two)?
+    put_there(repo, "j3", "jump", "other", version_of(top, first, "echo jump > docs/a.md")?)?
+    let wrong = ""
+    wrong.push(look_at(top, "both", "WALK 5.0 JUMP 1.25 WALK * 2.0 jump")?)
+    put_there(repo, "j4", "walk", "one", one)?
+    wrong.push(look_at(top, "the first one again", "WALK 3.0 JUMP 1.25 WALK jump")?)
+    put_there(repo, "j5", "walk", "two", two)?
+    wrong.push(look_at(top, "the second one again", "WALK 5.0 JUMP 1.25 WALK * 2.0 jump")?)
+    // The whole game goes back to where neither was, and then comes the first one.
+    let head = repo.head()?
+    repo.advance(job_of("j6", repo.folder), repo.commit("$first^{tree}", head, "Back")?)?
+    wrong.push(look_at(top, "back", "WALK 2.4 JUMP 1.25 WALK a")?)
+    put_there(repo, "j7", "walk", "one", one)?
+    wrong.push(look_at(top, "the first one after going back", "WALK 3.0 JUMP 1.25 WALK a")?)
+    std.sys.Fs.remove_tree(top) ?? ()
+    if wrong != "" { fail Trouble { why: wrong } }
+}
+
 /// A backup brings each history back: also one that is not whole, and one of which an older state is open.
 priv fn check_backup() needs { Tools } fails { Trouble } {
     let top = new_place()?
@@ -111,7 +159,7 @@ test "files and histories stay whole, whatever a helper or a person does" {
             provide { http.DnsLookup } {
                 provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
                     provide { Home.At("http://127.0.0.1:1", "", 1) } {
-                        let wrong = "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}"
+                        let wrong = "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}"
                         if wrong != "" { std.sys.Stdio.eprintln(wrong) }
                         assert wrong == ""
                     }
