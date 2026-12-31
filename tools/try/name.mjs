@@ -124,6 +124,9 @@ await walk({
     await page.goto(`${studio.home}/open`)
     await page.getByRole('heading', { name: 'Which game do you want to work on?' }).waitFor()
     await nowhere('Open a game')
+    await page.getByRole('link', { name: 'Start a new game' }).click()
+    await page.getByRole('heading', { name: 'What do you want to begin with?' }).waitFor()
+    await nowhere('Start a new game')
   },
   'the settings name whoever runs it': async () => {
     await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click()

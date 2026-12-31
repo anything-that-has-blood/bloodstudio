@@ -137,6 +137,7 @@ jobs:
           - github
           - everybody
           - history
+          - start
           - builds
           - runner
           - runner --image

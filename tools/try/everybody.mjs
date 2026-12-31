@@ -138,6 +138,7 @@ await walk({
     screens = {
       Projects: { at: '/', is: (page) => page.getByText('Open another game') },
       'Open a game': { at: '/open', is: heading('Which game do you want to work on?') },
+      'Start a new game': { at: '/new', is: heading('What do you want to begin with?') },
       Overview: { at: p, is: heading('Mechanics') },
       'All mechanics': { at: `${p}/mechanic`, is: heading('Mechanics') },
       'A part': { at: `${p}/part/stairs/game`, is: (page) => page.getByRole('slider', { name: 'Pace' }) },
