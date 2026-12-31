@@ -147,6 +147,8 @@ await walk({
       Idea: { at: `${p}/idea`, is: heading('For later') },
       'Being made': { at: `${p}/made`, is: heading('Now') },
       History: { at: `${p}/history`, is: (page) => page.getByText('A new game') },
+      Source: { at: `${p}/source`, is: (page) => page.getByRole('heading', { name: 'All files' }) },
+      'A file': { at: `${p}/source/files/game/game.blood`, is: (page) => page.getByRole('region', { name: 'game/game.blood' }) },
       Play: { at: `${p}/play`, is: heading('Written down') },
       Settings: { at: '/settings', is: (page) => page.getByRole('button', { name: 'Connect GitHub' }) },
       People: { at: '/people', is: heading('Name of the workspace') },

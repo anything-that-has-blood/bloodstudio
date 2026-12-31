@@ -1,0 +1,211 @@
+/// The folder of a game, where people also work with programs of their own: what is changed there, what came into the history without the studio, and what is in the files.
+///
+/// Files are read out of the history, where no link leads anywhere. From the folder comes only what Git itself names as changed.
+namespace runner
+
+/// `head` is the state that the studio knows.
+@derive(std.Json) priv struct PeekIn { head: str }
+/// `found` is there when the game is in another state now, and `trouble` when the studio cannot use that one. `busy` says why nobody can bring anything in just now.
+@derive(std.Json) priv struct PeekOut { found: Option<Found>, trouble: str, branch: str, busy: str, loose: Vec<Loose>, many: u64, came: Vec<Came>, gone: Vec<Came>, files: Vec<str> }
+/// A file of the folder that is not in the history as it is there. `how` is new, changed or gone. What cannot be kept is large, a history of its own, or the engine.
+@derive(std.Json) priv struct Loose { file: str, how: str }
+@derive(std.Json) priv struct Came { commit: str, words: str, by: str, at: i64 }
+@derive(std.Json) priv struct GatherIn { words: str, files: Vec<str> }
+/// `loose`: the file as it is in the folder, compared with the history. Without a path it is the list of all files.
+@derive(std.Json) priv struct ReadIn { commit: str, path: str, loose: bool }
+@derive(std.Json) priv struct Filed { file: str, size: i64 }
+@derive(std.Json) priv struct ListOut { files: Vec<Filed> }
+/// `how` is text, change, binary or large.
+@derive(std.Json) priv struct TextOut { how: str, size: i64, text: str }
+
+/// How it begins when something was changed outside at the same time. The server knows it by this too.
+const OUTSIDE: str = "The game was changed outside the studio"
+const MOST_LOOSE: u64 = 500
+const MOST_CAME: u64 = 100
+const LONGEST_TEXT: u64 = 400_000
+/// GitHub takes none that is larger.
+const LARGEST_FILE: u64 = 100_000_000
+
+/// The name of a file in the game, and nothing for one beside the game.
+fn Repo.in_game(r: Repo, file: str) -> Option<str> { if r.inner == "" { .Some(file.clone()) } else if file.starts_with("${r.inner}/") { .Some(file[r.inner.len() + 1..].clone()) } else { .None } }
+/// A file of the game as Git takes it: this one, whatever signs are in its name.
+fn Repo.exactly(r: Repo, file: str) -> str { ":(top,literal)${r.whole(file)}" }
+fn Repo.whole(r: Repo, file: str) -> str { if r.inner == "" { file.clone() } else { "${r.inner}/$file" } }
+
+/// Why the folder is not at rest, or nothing. Then its files belong to no state yet, and what comes in now would go away with it.
+fn Repo.unrest(r: Repo) -> str needs { std.sys.Fs } {
+    for (name, what) in [("rebase-merge", "moves changes to another place"), ("rebase-apply", "moves changes to another place"), ("MERGE_HEAD", "brings two branches together"), ("CHERRY_PICK_HEAD", "takes over a change"), ("REVERT_HEAD", "takes a change back"), ("BISECT_LOG", "looks for a fault in older states")] {
+        if std.sys.Fs.exists("${r.git}/$name") ?? false { return "Git $what in the folder of the game just now. Finish that there, or stop it. Until then nothing can go into the game." }
+    }
+    ""
+}
+
+/// The same, and nobody writes a commit there at this moment either.
+fn Repo.need_rest(r: Repo) needs { std.sys.Fs } fails { Trouble } {
+    let why = r.unrest()
+    if why != "" { fail Trouble { why } }
+    if std.sys.Fs.exists("${r.git}/index.lock") ?? false { fail Trouble { why: "Git is at work in the folder of the game: somebody may be writing a commit there. Finish that, then try again. When nobody is, take away the file ${r.git}/index.lock." } }
+}
+
+/// What is changed in the folder and not in the history, by name.
+fn Repo.loose(r: Repo) -> Vec<Loose> needs { Tools } fails { Trouble } {
+    let got = git_in(r.top, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty", "--", ":(top)${r.inner}", ":(top,exclude)${r.whole(".studio")}"])?
+    if !got.good { fail Trouble { why: "Git cannot say what is changed in ${r.folder}: ${last_line(got.err)}" } }
+    let out: Vec<Loose> = []
+    for line in got.text().split("\0") {
+        if line.len() < 4 { continue }
+        let (sign, path) = (line[0..2].clone(), line[3..].clone())
+        let .Some(file) = r.in_game(path) else { continue }
+        // One that was taken out of the next commit and is still there comes twice.
+        if out.any({ l => l.file == file }) { continue }
+        let there = try std.sys.Fs.stat("${r.top}/${without_end(path)}")
+        let is_new = sign == "??" || sign.starts_with("A") || sign == " A"
+        let how = match there {
+            // Added for the next commit and taken away again: the folder is like the history.
+            .Err(_) => if is_new { continue } else { "gone" }
+            .Ok(s) => if file == "bloodbit" { "engine" } else if s.kind == .Dir { "history" } else if s.kind == .File && s.len > LARGEST_FILE { "large" } else if is_new { "new" } else { "changed" }
+        }
+        out.push(Loose { file: without_end(file), how })
+    }
+    out
+}
+
+priv fn can_keep(l: Loose) -> bool { ["new", "changed", "gone"].to_vec().contains(l.how) }
+
+/// The commits that `range` names and that changed the game, the newest first.
+fn Repo.came(r: Repo, range: Vec<str>) -> Vec<Came> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["log", "-n", "$MOST_CAME", "--format=%H%x09%ct%x09%an%x09%s"].to_vec()
+    words.append_cloned(range)
+    words.append_cloned(["--", ":(top)${r.inner}"])
+    let out: Vec<Came> = []
+    for line in r.git(words)?.text().split("\n") {
+        let all = line.split("\t")
+        if all.len() < 4 { continue }
+        out.push(Came { commit: all[0].clone(), at: std.num.parse_i64(all[1]) ?? 0, by: all[2].clone(), words: std.text.join(all[3..].to_vec(), " ") })
+    }
+    out
+}
+
+/// What the studio knew and what is not in the game any more, because somebody went to another state. A commit that was only written anew keeps the time of its author.
+fn Repo.lost(r: Repo, known: str, head: str) -> Vec<Came> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    if r.is_before(known, head)? { return [] }
+    let still = r.git(["log", "--format=%at %ae", head.clone(), "^$known"])?.text().split("\n")
+    let old: Map<str, bool> = Map.new()
+    for line in r.git(["log", "--format=%H %at %ae", known.clone(), "^$head"])?.text().split("\n") {
+        let end = line.find(" ") ?? continue
+        if still.contains(line[end + 1..]) { old.insert(line[0..end].clone(), true) }
+    }
+    r.came([known.clone(), "^$head"])?.filter({ c => old.get_cloned(c.commit) is .None })
+}
+
+/// Looks at the folder, and at what came into its history since `head`.
+priv fn peek(job: Job, p: PeekIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_for(job)?
+    let busy = repo.unrest()
+    let branch = repo.git(["symbolic-ref", "--quiet", "--short", "HEAD"])?.text().trim().clone()
+    let head = if busy == "" { repo.head()? } else { p.head.clone() }
+    let all = if busy == "" { repo.loose()? } else { [] }
+    let out = PeekOut { found: .None, trouble: "", branch, busy, loose: all[0..std.num.min(all.len(), MOST_LOOSE)].to_vec(), many: all.len(), came: [], gone: [], files: [] }
+    if head == p.head { return std.json.encode(out) }
+    match (try find_parts(repo, head)) { .Ok(f) => out.found = .Some(f), .Err(e) => { out.trouble = e.why.clone(); return std.json.encode(out) } }
+    // Somebody may have put another repository there.
+    if !repo.git(["cat-file", "-e", "${p.head}^{commit}"])?.good { out.files = repo.files(repo.at(head))?; return std.json.encode(out) }
+    out.came = repo.came([head.clone(), "^${p.head}"])?
+    out.gone = repo.lost(p.head, head)?
+    for f in repo.git(["diff", "--name-only", "--no-renames", "-z", p.head.clone(), head.clone(), "--", ":(top)${repo.inner}"])?.text().split("\0") { if repo.in_game(f) is .Some(own) { if own != "" { out.files.push(own) } } }
+    std.json.encode(out)
+}
+
+/// Makes a state of the game from what the person changed in the folder. Only the files that they saw go in, and no file is written.
+priv fn gather(job: Job, g: GatherIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_for(job)?
+    let lock = repo.by_itself()?
+    defer std.sys.Fs.Lock.release(move lock)
+    // Also when it ended in the middle the last time.
+    repo.mend()?
+    if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
+    repo.need_rest()?
+    let head = repo.head()?
+    let files = repo.loose()?.filter({ l => can_keep(l) && g.files.contains(l.file) }).map({ l => repo.exactly(l.file) })
+    if files.is_empty() { fail Trouble { why: "These files are not changed any more, so there is nothing to keep." } }
+    let add = ["add", "--all", "--force", "--"].to_vec()
+    add.append_cloned(files)
+    let tree = repo.tree_with(head, [add])?
+    if tree == repo.word(["rev-parse", "$head^{tree}"])? { fail Trouble { why: "These files are as they were, so there is nothing to keep." } }
+    let commit = repo.commit(tree, head, g.words)?
+    let found = find_parts(repo, commit)?
+    let name = "in-${job.id}"
+    repo.keep(name, commit)?
+    // Only when nobody made a commit in the meantime.
+    if !repo.git(["update-ref", "-m", "commit: ${g.words}", "HEAD", commit.clone(), head.clone()])?.good { repo.forget(name)?; fail Trouble { why: "$OUTSIDE at the same moment, so nothing was kept yet. Your files are as they were. Try again." } }
+    repo.settle(commit)?
+    repo.is_in(name, commit)?
+    std.json.encode(found)
+}
+
+/// What Git remembers of the files in a commit is what the commit has. Without this it would call them changed. The files themselves stay as they are.
+fn Repo.settle(r: Repo, commit: str) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words = ["reset", "--quiet", "HEAD", "--"].to_vec()
+    for f in r.git(["diff", "--name-only", "--no-renames", "-z", "$commit^", commit.clone()])?.text().split("\0") { if f != "" { words.push(":(top,literal)$f") } }
+    if words.len() > 4 { let _ = git_in(r.top, words)? }
+}
+
+// ── What is in the files ──
+
+/// Whether a name can be one of a file in the game. All else is not even looked for.
+priv fn is_inside(path: str) -> bool { path != "" && path.len() < 1000 && !path.contains("\0") && !path.split("/").any({ one => one == "" || one == "." || one == ".." || one.lower() == ".git" }) }
+
+test "no name leads out of the game" {
+    assert is_inside("game/game.blood") && is_inside(".gitignore") && is_inside("a b/ä.txt") && is_inside("..a/b")
+    for bad in ["", "/etc/passwd", "../x", "game/../../x", ".git/config", "a/.GIT/config", "./x", "a//b", "a/"] { assert !is_inside(bad) }
+}
+
+priv fn read_file(job: Job, i: ReadIn) -> str needs { Tools } fails { Trouble } {
+    let repo = repo_for(job)?
+    if i.path == "" {
+        let got = repo.git(["ls-tree", "-r", "-l", "-z", repo.at(i.commit)])?
+        if !got.good { fail Trouble { why: "The files of the game cannot be read: ${last_line(got.err)}" } }
+        return std.json.encode(ListOut { files: got.text().split("\0").filter({ line => line != "" && !line.starts_with("160000 ") }).map({ line => filed(line) }) })
+    }
+    if !is_inside(i.path) { fail Trouble { why: "There is no such file in the game." } }
+    if i.loose { return std.json.encode(repo.change_of(i.path)?) }
+    // After the commit a name is only a name. As a word of its own Git would look for signs in it.
+    let name = "${i.commit}:${repo.whole(i.path)}"
+    if repo.git(["cat-file", "-t", name.clone()])?.text().trim() != "blob" { fail Trouble { why: "There is no such file in the game." } }
+    let size = std.num.parse_i64(repo.word(["cat-file", "-s", name.clone()])?) ?? 0
+    if size > LONGEST_TEXT.to_i64() { return std.json.encode(TextOut { how: "large", size, text: "" }) }
+    std.json.encode(as_text(repo.git(["cat-file", "blob", name])?.out, size, "text"))
+}
+
+/// A line of `git ls-tree -l`: the mode, the kind, the name of what is in it, and the size, with a tab before the path.
+priv fn filed(line: str) -> Filed {
+    let tab = line.find("\t") ?? return Filed { file: line.clone(), size: 0 }
+    Filed { file: line[tab + 1..].clone(), size: std.num.parse_i64(last_of(line[0..tab].clone(), " ")) ?? 0 }
+}
+
+test "a line of Git is a file with its size" {
+    let f = filed("100644 blob 8baef1b4abc478178b004d62031cf7fe6db6f903      12\ta b/c.txt")
+    assert f.file == "a b/c.txt" && f.size == 12
+}
+
+priv fn as_text(bytes: Vec<u8>, size: i64, how: str) -> TextOut {
+    if bytes.contains(0u8) { return TextOut { how: "binary", size, text: "" } }
+    TextOut { how: how.clone(), size, text: std.text.from_utf8(bytes) catch { _ => return TextOut { how: "binary", size, text: "" } } }
+}
+
+/// What is different in one changed file, line by line. Nothing of it goes into the history.
+fn Repo.change_of(r: Repo, path: str) -> TextOut needs { Tools } fails { Trouble } {
+    let one = r.loose()?.find({ l => l.file == path }) ?? fail Trouble { why: "This file is not changed any more." }
+    let size = match (try std.sys.Fs.stat("${r.top}/${r.whole(path)}")) { .Ok(s) => s.len.to_i64(), .Err(_) => 0 }
+    if one.how == "history" || one.how == "engine" { fail Trouble { why: "This is a folder with a history of its own. The studio does not look into it." } }
+    if size > LONGEST_TEXT.to_i64() { return TextOut { how: "large", size, text: "" } }
+    let plain = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"].to_vec()
+    let is_known = r.git(["cat-file", "-e", "HEAD:${r.whole(path)}"])?.good
+    plain.append_cloned(if is_known { ["HEAD", "--", r.exactly(path)].to_vec() } else { ["--no-index", "--", "/dev/null", r.whole(path)].to_vec() })
+    let got = git_in(r.top, plain)?.out
+    if got.len() > LONGEST_TEXT { return TextOut { how: "large", size, text: "" } }
+    let all = as_text(got, size, "change")
+    // The lines before the first place name the file, which the page does already.
+    let first = all.text.find("\n@@ ") ?? return TextOut { how: if all.text.contains("\nBinary files ") { "binary" } else { all.how.clone() }, size, text: "" }
+    TextOut { text: all.text[first + 1..].clone(), ..all }
+}

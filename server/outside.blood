@@ -1,0 +1,134 @@
+/// The folder of a game, where people also work with programs of their own. While somebody has the game open the studio looks there every few seconds, takes in what
+/// they committed, and says what they have not kept yet. What is in the files comes from the runner as well: nothing here touches them.
+namespace server
+
+@derive(std.Json) priv struct Loose { file: str, how: str }
+@derive(std.Json) priv struct Came { commit: str, words: str, by: str, at: i64 }
+/// What the studio knows of the folder of a game. `looked` and `at` are times, of the last look and of the last changes that came in, and 0 for never. `why`: something that
+/// somebody wanted did not happen because of a change outside.
+@derive(std.Json) priv struct Outside { looked: i64 = 0, branch: str = "", busy: str = "", loose: Vec<Loose> = [], many: i64 = 0, why: str = "", at: i64 = 0, new: i64 = 0, came: Vec<Came> = [], gone: Vec<Came> = [] }
+
+@derive(std.Json) priv struct PeekIn { head: str }
+@derive(std.Json) priv struct PeekOut { found: Option<Found>, trouble: str, branch: str, busy: str, loose: Vec<Loose>, many: i64, came: Vec<Came>, gone: Vec<Came>, files: Vec<str> }
+@derive(std.Json) priv struct LookBody { seen: bool = false }
+@derive(std.Json) priv struct GatherIn { words: str, files: Vec<str> }
+@derive(std.Json) priv struct ReadIn { commit: str, path: str, loose: bool }
+@derive(std.Json) priv struct NoFile { error: str }
+@derive(sql.Row) priv struct OutsideRow { outside: str }
+
+/// So long the studio goes without a look at a folder.
+const PEEK_MS: i64 = 4000
+const MOST_CAME: u64 = 100
+/// How the runner begins when something was changed outside at the same time.
+const MEANWHILE: str = "The game was changed outside the studio"
+/// Nobody has to hear of these jobs: they come every few seconds, or one page waits for the answer.
+const QUIET: Vec<str> = ["peek", "read"]
+
+/// Where nobody but whoever runs the studio may see the folder, others hear only how many files are changed there.
+priv fn sees_folder(p: ProjectRow, user: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { is_away(p.source) || is_lent(user, p.workspace)? }
+
+priv fn outside_of(project: str) -> Outside needs { sql.Db, bl.Log } fails { bl.Fail } { std.json.decode<Outside>(row<OutsideRow>("SELECT outside FROM projects WHERE id = ?", [sql.text(project)])?.outside) ?? Outside {} }
+
+/// Says whether something is different now, apart from the time.
+priv fn keep_outside(project: str, was: Outside, now: Outside) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let _ = run("UPDATE projects SET outside = ? WHERE id = ?", [sql.text(std.json.encode(now)), sql.text(project)])?
+    was.looked == 0 || std.json.encode(Outside { looked: 0, ..was.clone() }) != std.json.encode(Outside { looked: 0, ..now.clone() })
+}
+
+/// Somebody has the game open. `now`: also when the last look was a moment ago.
+priv fn look_at_folder(p: ProjectRow, now: bool) needs { Shop } fails { bl.Fail } {
+    if p.head == "" || is_going(p.id, "peek")? { return }
+    if run("UPDATE projects SET peeked = ? WHERE id = ? AND peeked < ?", [sql.int(now_ms()), sql.text(p.id), sql.int(if now { now_ms() + 1 } else { now_ms() - PEEK_MS })])? > 0 { let _ = give_job(p.id, "peek", "", "{}", 0)? }
+}
+
+/// Somebody read why something did not happen.
+priv fn forget_why(project: str) needs { Shop } fails { bl.Fail } {
+    let was = outside_of(project)?
+    if was.why != "" { let _ = keep_outside(project, was, Outside { why: "", ..was.clone() })?; tell(project) }
+}
+
+/// The runner looked at the folder.
+priv fn peeked(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let (p, was) = (project_of(j.project)?, outside_of(j.project)?)
+    // Each look is a job, and none of them is worth a line of the past.
+    let _ = run("DELETE FROM jobs WHERE project = ? AND kind = 'peek' AND state = 'done'", [sql.text(p.id)])?
+    if trouble != "" { if keep_outside(p.id, was, Outside { looked: now_ms(), busy: trouble.clone(), ..was.clone() })? { tell(p.id) }; return }
+    let a = std.json.decode<PeekOut>(answer) catch { _ => fail .Internal }
+    let now = Outside { looked: now_ms(), branch: a.branch.clone(), busy: a.busy.clone(), loose: a.loose.clone(), many: a.many, ..was.clone() }
+    let wrong = a.trouble.clone()
+    if a.found is .Some(f) {
+        let went = went_outside(p, f.head, a)?
+        match (try found(p.id, f, "")) {
+            .Ok(_) => {
+                now.at = now_ms()
+                now.new = a.came.len().to_i64()
+                now.gone = a.gone.clone()
+                now.came = a.came.clone()
+                for c in was.came { if now.came.len() < MOST_CAME && !now.came.any({ one => one.commit == c.commit }) { now.came.push(c.clone()) } }
+                if went { inside_again(p.id, f.head)? }
+                warm_up(p.id)?
+            }
+            .Err(.Validation(f)) => wrong = f[0].message.clone()
+            .Err(e) => fail e
+        }
+    }
+    if wrong != "" && wrong != p.trouble { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(wrong), sql.text(p.id)])?; tell(p.id) }
+    if keep_outside(p.id, was, now)? { tell(p.id) }
+}
+
+/// What a new state means for the versions and the pictures. Yes: the studio knows this state, and which versions are in it.
+priv fn went_outside(p: ProjectRow, head: str, a: PeekOut) -> bool needs { Shop } fails { bl.Fail } {
+    if maybe<MomentRow>("SELECT head, version, inside FROM moments WHERE project = ? AND head = ?", [sql.text(p.id), sql.text(head)])? is .Some(_) { return true }
+    for one in a.gone { let _ = run("UPDATE versions SET state = 'was in' WHERE project = ?1 AND state = 'in' AND id = (SELECT version FROM moments WHERE project = ?1 AND head = ?2)", [sql.text(p.id), sql.text(one.commit)])? }
+    // A picture of a part that was changed is of the part as it was.
+    for part in list_of<Part>(p.parts) { if part.owns.any({ o => a.files.contains((o.split("#"))[0]) }) { let _ = run("DELETE FROM portraits WHERE project = ? AND part = ?", [sql.text(p.id), sql.text(part.id)])? } }
+    false
+}
+
+/// Something did not happen, and it may be because of a change outside. Then the studio looks there at once, and the words stay until somebody read them.
+priv fn is_outside(project: str, trouble: str) -> bool needs { Shop } fails { bl.Fail } {
+    if ![MEANWHILE, "Git ", "There is work in "].to_vec().any({ one => trouble.starts_with(one) }) { return false }
+    let was = outside_of(project)?
+    let _ = keep_outside(project, was, Outside { why: trouble.clone(), ..was.clone() })?
+    look_at_folder(project_of(project)?, true)?
+    true
+}
+
+priv fn gather(p: ProjectRow, b: GatherIn, user: str) needs { Shop } fails { bl.Fail } {
+    if !sees_folder(p, user)? { fail .Forbidden }
+    if p.head == "" || is_going(p.id, "gather")? { fail .Conflict }
+    let words = need_words("words", b.words)?
+    let known = outside_of(p.id)?.loose
+    let files = b.files.filter({ f => known.any({ l => l.file == f }) }).map({ f => f.clone() })
+    if files.is_empty() { fail bl.invalid("files", "There is nothing in the folder that is not kept yet.") }
+    forget_why(p.id)?
+    // The first line is what the history shows.
+    sign(give_job(p.id, "gather", "", std.json.encode(GatherIn { words: words.replace("\r", " ").replace("\n", " "), files }), 1)?, user)?
+}
+
+/// Those files are in the history now, or it says why not.
+priv fn gathered(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let was = outside_of(j.project)?
+    if trouble != "" { let _ = keep_outside(j.project, was, Outside { why: trouble.clone(), ..was.clone() })?; return look_at_folder(project_of(j.project)?, true)? }
+    let kept = (std.json.decode<GatherIn>(j.input) catch { _ => fail .Internal }).files.clone()
+    for part in list_of<Part>(project_of(j.project)?.parts) { if part.owns.any({ o => kept.contains((o.split("#"))[0]) }) { let _ = run("DELETE FROM portraits WHERE project = ? AND part = ?", [sql.text(j.project), sql.text(part.id)])? } }
+    found(j.project, std.json.decode<Found>(answer) catch { _ => fail .Internal }, "")?
+    warm_up(j.project)?
+    let loose = was.loose.filter({ l => !kept.contains(l.file) })
+    let _ = keep_outside(j.project, was, Outside { many: was.many - (was.loose.len() - loose.len()).to_i64(), loose, ..was.clone() })?
+}
+
+/// The list of all files of the game, one of them as text, or what is changed in one. The page waits until the runner has it.
+priv fn read_files(p: ProjectRow, path: str, loose: bool, user: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if p.head == "" { fail .Conflict }
+    if loose { let _ = may(user, p.id, .Editor)?; if !sees_folder(p, user)? { fail .Forbidden } }
+    if path.len() > 1000 { fail .NotFound }
+    let id = bl.Later.promise(std.json.encode(NoFile { error: "The studio is busy and did not open it in time. Try again." }), PATIENCE_MS)?
+    let _ = give_job(p.id, "read", id, std.json.encode(ReadIn { commit: p.head.clone(), path: path.clone(), loose }), 0)?
+    bl.Resp.later(id, "application/json").with_header("cache-control", "no-store")
+}
+
+priv fn was_read(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])?
+    let _ = bl.Later.keep(j.about, if trouble == "" { answer.clone() } else { std.json.encode(NoFile { error: trouble.clone() }) })
+}

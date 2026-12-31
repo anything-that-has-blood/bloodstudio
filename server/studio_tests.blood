@@ -208,3 +208,45 @@ test "a part owns only what is in the game" {
         }
     }
 }
+
+test "what somebody did outside comes in, and a version whose commit they took back is not in the game any more" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("peek")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            a_version("v", 1, "in")?
+            let _ = run("INSERT INTO moments (project, head, version, inside) VALUES ('p', 'c0', 'v', '[]')", [])?
+            look_at_folder(project_of("p")?, false)?
+            // The open page of somebody else asks as well.
+            look_at_folder(project_of("p")?, false)?
+            let job = next_job(["peek"])? ?? fail bl.Fail.NotFound
+            assert (std.json.decode<PeekIn>(job.input)?).head == "c0" && next_job(["peek"])? is .None
+            let c = Came { commit: "c9", words: "Mine", by: "ada", at: 1 }
+            let f = Found { folder: "/boat", name: "Boat", head: "c9", program: "game.cases", tests: [], parts: list_of<Part>(project_of("p")?.parts), code: [] }
+            finish(running(job.id)?, std.json.encode(PeekOut { found: .Some(f), trouble: "", branch: "main", busy: "", loose: [Loose { file: "a.md", how: "new" }], many: 1, came: [c.clone()], gone: [Came { commit: "c0", ..c.clone() }], files: [] }), "")?
+            assert project_of("p")?.head == "c9" && version_of("v")?.state == "was in"
+            let o = outside_of("p")?
+            assert o.many == 1 && o.new == 1 && o.came[0].words == "Mine" && o.gone.len() == 1
+        }
+    }
+}
+
+test "only who runs the studio keeps what is in the folder, and only what the studio saw there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gather")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let _ = run("INSERT INTO members (workspace, user, role) VALUES ('w', ?, 'owner')", [sql.text(FIRST)])?
+            let _ = keep_outside("p", Outside {}, Outside { looked: 1, many: 1, loose: [Loose { file: "a.md", how: "new" }] })?
+            let b = GatherIn { words: "One\nTwo", files: ["a.md", "../b.md"] }
+            assert (try gather(project_of("p")?, b, "bob")) is .Err(.Forbidden)
+            assert (try gather(project_of("p")?, GatherIn { files: ["../b.md"], ..b.clone() }, FIRST)) is .Err(.Validation(_))
+            gather(project_of("p")?, b, FIRST)?
+            let job = next_job(["gather"])? ?? fail bl.Fail.NotFound
+            let given = std.json.decode<GatherIn>(job.input)?
+            assert given.words == "One Two" && given.files.len() == 1 && given.files[0] == "a.md"
+        }
+    }
+}

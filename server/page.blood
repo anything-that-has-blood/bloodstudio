@@ -8,8 +8,8 @@ const ABOUT: str = "Make games and videos together with AI helpers, and see what
 
 priv fn site(req: bl.Req) -> bl.Resp needs { Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
     let Site { page, brand, local, .. } = Settings.site()
-    // The first page as a file would still have our name in it.
-    let is_file = req.path.contains(".") && req.path != "/index.html"
+    // The first page as a file would still have our name in it. In a project the names of its files are in the address.
+    let is_file = req.path.contains(".") && req.path != "/index.html" && !req.path.starts_with("/p/")
     let resp = if papers().contains(req.path[1..]) { bl.serve_file(brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page, brand), req.path[1..], req)? } else { view(page)? }
     // Built files have the hash of what is in them in their names.
     let out = resp.with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" }).with_header("content-security-policy", POLICY)

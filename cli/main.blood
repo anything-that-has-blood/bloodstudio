@@ -179,8 +179,8 @@ priv fn run_studio(flags: Map<str, str>, local: bool) needs { std.sys.Host } fai
     let helpers: Vec<Helper> = Vec.new_linear()
     let (starts, words) = without_rights(program, "server", is_fenced)
     helpers.push_linear(helper("", starts, words, env))
-    // Two pairs of hands for the short work, of which one also builds ahead, and room for two helpers at a time.
-    let lanes = [("hands", "hands-1", "eyes1"), ("hands and warm", "hands-2", "eyes2"), ("helper", "helper-1", "eyes3"), ("helper", "helper-2", "eyes4")].to_vec()
+    // Two pairs of hands for the short work, of which one also builds ahead, room for two helpers at a time, and one that only looks at files.
+    let lanes = [("hands", "hands-1", "eyes1"), ("hands and warm", "hands-2", "eyes2"), ("helper", "helper-1", "eyes3"), ("helper", "helper-2", "eyes4"), ("files", "files-1", "")].to_vec()
     if elsewhere { lanes.push(("parcels", "parcels-1", "")) }
     for (lane, name, eyes) in lanes {
         let more = env.clone()

@@ -96,7 +96,7 @@ test "a place has the name that people know" {
 }
 
 /// Whether something already changes the game, or goes to its address.
-priv fn is_written(project: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state != 'done' AND kind IN ($WRITERS, 'bring')", [sql.text(project)])? > 0 }
+priv fn is_written(project: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state != 'done' AND kind IN ($WRITERS) AND kind != 'peek'", [sql.text(project)])? > 0 }
 
 /// Somebody has the game open, so what others sent to its address comes in, now and then.
 priv fn look_outside(id: str, user: str) needs { Shop } fails { bl.Fail } {

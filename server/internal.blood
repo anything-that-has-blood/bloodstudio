@@ -78,8 +78,8 @@ const AN_ADDRESS: str = "an address"
 const MOST_PLACES: i64 = 30
 const MOST_IDEAS: i64 = 30
 const LONGEST_PLACE: u64 = 300
-/// What changes the game itself.
-const WRITERS: str = "'put', 'back', 'engine', 'idea', 'parts', 'fetch', 'send'"
+/// What changes the game itself, or what the studio knows of it.
+const WRITERS: str = "'put', 'back', 'engine', 'idea', 'parts', 'fetch', 'send', 'bring', 'peek', 'gather'"
 /// Changes that somebody allowed come into a version one after the other, and all of them before it goes into the game. Otherwise one would be lost.
 const WAITS_FOR_ALLOWED: str = "kind = 'allow' AND about IN (SELECT about FROM jobs WHERE state = 'running' AND kind = 'allow') OR kind = 'put' AND about IN (SELECT about FROM jobs WHERE state IN ('waiting', 'running') AND kind = 'allow')"
 const JOB: str = "SELECT id, project, kind, input, about, tries, place, author FROM jobs WHERE"
@@ -271,8 +271,8 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
     // Two of these at the same moment would each begin from a game that the other one changes.
     let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND $whose AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) AND NOT ($WAITS_FOR_ALLOWED) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, place = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(place), sql.text(j.id)])?
-    let input = match j.kind { "ask" => begin_now(j, now)?, "allow" | "put" => as_it_is_now(j)?, _ => j.input.clone() }
-    tell(j.project)
+    let input = match j.kind { "ask" => begin_now(j, now)?, "allow" | "put" => as_it_is_now(j)?, "peek" => std.json.encode(PeekIn { head: project_of(j.project)?.head.clone() }), _ => j.input.clone() }
+    if !QUIET.contains(j.kind) { tell(j.project) }
     let p = project_of(j.project)?
     let (name, mail) = if place == "" { signature(j)? } else { ("", "") }
     bl.Resp.json(200, JobOut { id: j.id.clone(), project: j.project.clone(), kind: j.kind.clone(), folder: if place == "" { p.folder.clone() } else { "" }, input, workspace: p.workspace.clone(), name, mail })
@@ -315,7 +315,7 @@ priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.F
     finished(j, answer, trouble)?
     // What follows from it is for the same person.
     if j.author != "" { let _ = run("UPDATE jobs SET author = ? WHERE project = ? AND author = '' AND state = 'waiting' AND kind IN ('look', 'warm')", [sql.text(j.author), sql.text(j.project)])? }
-    tell(j.project)
+    if !QUIET.contains(j.kind) { tell(j.project) }
 }
 
 /// Once the numbers are in the files, only those that the game does not have stay in the address.

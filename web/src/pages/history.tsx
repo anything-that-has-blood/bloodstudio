@@ -4,6 +4,7 @@ import { type Project, partAt, pictureAt } from '../project'
 import { Act, Trouble, tell, useWork } from '../ui'
 import { Sending } from './github'
 import { Doing, Frame, Wrong } from './project'
+import { Refused } from './source'
 
 /** All states of the game, the newest first. Going back makes a new one, so nothing is ever lost. */
 export function History(props: { of: Project }) {
@@ -22,6 +23,7 @@ export function History(props: { of: Project }) {
       <div class="stack wide">
         <Trouble of={going} />
         <Wrong of={props.of} />
+        <Refused of={props.of} />
         <Sending of={props.of} />
         <Show when={under()}>
           <Doing of={props.of} />
@@ -29,6 +31,7 @@ export function History(props: { of: Project }) {
         <ol class="lines past">
           <For each={p().past} keyed={(one) => one.commit}>
             {(one, i) => {
+              const came = () => p().outside.came.some((c) => c.commit === one().commit)
               const v = () => p().versions.find((x) => x.id === one().version)
               return (
                 <li class="row">
@@ -40,6 +43,9 @@ export function History(props: { of: Project }) {
                       {(made) => <a href={partAt(props.of.id, made().part, made().id)}>{one().words}</a>}
                     </Show>
                   </span>
+                  <Show when={came()}>
+                    <span class="quiet small">made outside</span>
+                  </Show>
                   <span class="quiet small push">{ago(one().at * 1000)}</span>
                   <Show when={i() > 0} fallback={<strong class="now">Now</strong>}>
                     <Show when={props.of.may()}>
