@@ -103,12 +103,13 @@ priv fn make_home(user: str) needs { Tools } fails { Trouble } {
     share_folder("$home/tmp", user)?
 }
 
-/// Whoever works there stands still, and what could lead somebody astray who reads the files is gone: links and pipes. Then the runner may
+/// Whoever works there stands still, and what could lead somebody astray who reads the files is gone: links, pipes and other histories. Then the runner may
 /// read and write there as itself. Files that a helper closed are open to the runner again.
 const HOLD: str = r#"[ -z "$2" ] || kill -STOP -1
 cd "$1" || exit 1
 find . -path ./bloodbit -prune -o ! -type f ! -type d -exec rm -f {} +
-[ -z "$2" ] || find . -path ./bloodbit -prune -o -user "$2" \( -type d ! -perm -2070 -exec chmod g+rwxs {} + -o -type f ! -perm -0060 -exec chmod g+rw {} + \)"#
+[ -z "$2" ] || find . -path ./bloodbit -prune -o -user "$2" \( -type d ! -perm -2070 -exec chmod g+rwxs {} + -o -type f ! -perm -0060 -exec chmod g+rw {} + \)
+find . -path ./bloodbit -prune -o -path './*/.git' -prune -exec rm -rf {} +"#
 
 fn Slot.hold(s: Slot) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
     if !shell_as(s.user, HOLD, [s.path.clone(), s.user.clone()])?.good { fail Trouble { why: "The files of this version cannot be read." } }

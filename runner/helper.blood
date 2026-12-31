@@ -162,12 +162,18 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) -> bool n
 
 /// Reads what the helper says. True when it says that it is done.
 fn Making.hear(mut m: Making) -> bool {
-    let text = std.text.from_utf8_lossy(m.heard.view_of())
-    let end = text.rfind("\n") ?? return false
-    m.heard = std.bytes.Bytes.new()
-    m.heard.push_str(text[end + 1..])
+    let end = m.heard.len()
+    while end > 0 && m.heard.byte(end - 1) != '\n' { end -= 1 }
+    if end == 0 {
+        // Nobody says so much in one line.
+        if m.heard.len() > MOST_SAID { m.heard.clear() }
+        return false
+    }
+    // The rest can end in the middle of a letter, so it stays as it came.
+    let text = std.text.from_utf8_lossy(m.heard.view_range(0, end - 1))
+    m.heard.consume(end)
     let done = false
-    for line in text[0..end].clone().split("\n") {
+    for line in text.split("\n") {
         if !line.starts_with("{") { if line.trim() != "" { m.aside = line.trim()[0..std.text.floor_char_boundary(line.trim(), std.num.min(line.trim().len(), 300))].clone() }; continue }
         let words = match m.a.helper.kind {
             "claude" => {
@@ -266,17 +272,41 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
     s
 }
 
+/// Puts back what the part does not own, until nothing of it is left. One time can show more: with a list of files that Git leaves out, a helper hides others.
 fn Making.fence(m: Making, slot: Slot) -> Vec<Held> needs { Tools } fails { Trouble } {
+    let all: Vec<Held> = []
+    for _ in 0..4 {
+        let some = m.put_back(slot)?
+        if some.is_empty() { return all }
+        all.append_cloned(some)
+    }
+    fail Trouble { why: "The helper changed more than it may, in a way that cannot be put back. So this step does not count." }
+}
+
+/// Makes files again what they were at the beginning, whatever is in their place now.
+fn Making.restore(m: Making, slot: Slot, files: Vec<str>) needs { Tools } fails { Trouble } {
+    let at: u64 = 0
+    while at < files.len() {
+        let some = files[at..std.num.min(at + 200, files.len())].to_vec()
+        at += 200
+        let words = ["checkout", "--quiet", m.base.clone(), "--"].to_vec()
+        for file in some { words.push(":(literal)$file") }
+        let got = slot.git(words)?
+        if !got.good { fail Trouble { why: "What the helper changed beside its part cannot be put back: ${last_line(got.err)}" } }
+    }
+}
+
+fn Making.put_back(m: Making, slot: Slot) -> Vec<Held> needs { Tools } fails { Trouble } {
     let now = slot.tree()?
     if now == m.base { return [] }
     let changed = m.repo.git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", m.base.clone(), now.clone()])?.text().split("\0").filter({ f => f != "" })
     let out: Vec<(str, str, Vec<str>)> = []
+    let others: Vec<str> = []
     let own = packages_in(m.repo.files(m.base)?)
     for file in changed {
         if m.owns.contains(file) { continue }
         let place = "${slot.path}/$file"
-        let old = m.repo.git(["cat-file", "blob", "${m.base}:$file"])?
-        if !old.good {
+        if !m.repo.git(["cat-file", "-e", "${m.base}:$file"])?.good {
             // Something new. Beside the code or the art of the game it does no harm.
             if (own.contains(folder_of(file)) || file.starts_with("assets/")) && !file.ends_with("package.blood") && !is_test(file) { continue }
             std.sys.Fs.remove_tree(place) ?? ()
@@ -284,17 +314,21 @@ fn Making.fence(m: Making, slot: Slot) -> Vec<Held> needs { Tools } fails { Trou
             continue
         }
         let may = m.owns.filter({ o => o.starts_with("$file#") }).map({ o => o[file.len() + 1..].clone() })
-        let new = std.sys.Fs.read_text(place) ?? ""
-        if may.is_empty() || new == "" {
-            slot.write(place, old.out)
-            out.push((file.clone(), if new == "" { "the file was taken away" } else { "the file" }, [file.clone()]))
+        let new = if may.is_empty() { "" } else { std.sys.Fs.read_text(place) ?? "" }
+        if new == "" {
+            others.push(file.clone())
+            let is_there = (std.sys.Fs.stat(place) catch { _ => { out.push((file.clone(), "the file was taken away", [file.clone()])); continue } }).len > 0
+            out.push((file.clone(), if is_there { "the file" } else { "the file was taken away" }, [file.clone()]))
         } else {
-            let fenced = fence_file(old.text(), new, may)
-            if fenced.held.is_empty() { continue }
+            // The text is for the fence, and all else about the file is as it was.
+            m.restore(slot, [file.clone()])?
+            let fenced = fence_file(std.sys.Fs.read_text(place) ?? "", new, may)
             slot.write(place, std.bytes.of_str(fenced.text))
-            out.push((file.clone(), std.text.join(fenced.held, ", "), fenced.held.map({ h => "$file#$h" })))
+            if fenced.held.is_empty() { continue }
+            out.push((file.clone(), std.text.join(fenced.held.map({ h => if h == "" { "the first lines" } else { h.clone() } }), ", "), fenced.held.map({ h => "$file#$h" })))
         }
     }
+    m.restore(slot, others)?
     if out.is_empty() { return [] }
     let after = slot.tree()?
     out.map({ h => Held { file: h.0.clone(), what: h.1.clone(), owns: h.2.clone(), patch: (m.repo.git(["diff-tree", "-p", "--binary", "--no-renames", after.clone(), now.clone(), "--", h.0.clone()]) catch { _ => Ran { good: false, out: [], err: "" } }).text() } })
