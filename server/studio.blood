@@ -352,7 +352,9 @@ priv fn order(version: VersionRow, more: Orders) -> bool needs { Shop } fails { 
 
 priv fn more_time(v: VersionRow, minutes: i64) needs { Shop } fails { bl.Fail } {
     if minutes < 1 || minutes > MOST_MINUTES { fail bl.invalid("minutes", "Give between 1 and $MOST_MINUTES minutes.") }
-    let until = std.num.max(v.until, now_ms()) + minutes * 60_000
+    // The time of one that waits has not begun, see `begin_now`.
+    let waits = count("SELECT COUNT(*) FROM jobs WHERE about = ? AND kind = 'ask' AND state = 'waiting'", [sql.text(v.id)])? > 0
+    let until = (if waits { v.until } else { std.num.max(v.until, now_ms()) }) + minutes * 60_000
     if !order(v, Orders { until })? { fail .Conflict }
     let _ = run("UPDATE versions SET until = ? WHERE id = ?", [sql.int(until), sql.text(v.id)])?
 }

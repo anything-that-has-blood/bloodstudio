@@ -66,3 +66,27 @@ test "a change that could not come in is still held back" {
         }
     }
 }
+
+test "a helper that waited gets the minutes that people gave it, and not those that it waited" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("time")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            a_version("v", 1, "making")?
+            // Ten minutes, asked for an hour ago.
+            let asked = now_ms() - 3_600_000
+            let _ = run("UPDATE versions SET begun = ?, until = ? WHERE id = 'v'", [sql.int(asked), sql.int(asked + 600_000)])?
+            let part = Part { id: "jump", kind: "mechanic", name: "Jump" }
+            let _ = give_job("p", "ask", "v", std.json.encode(AskIn { version: "v", commit: "c0", program: "game.cases", part, words: "Higher", until: asked + 600_000, helper: Tool { kind: "claude" } }), 3)?
+            more_time(version_of("v")?, 5)?
+            let job = next_job(["ask"])? ?? fail bl.Fail.NotFound
+            let given = (std.json.decode<AskIn>(job.input)?).until - now_ms()
+            assert given > 14 * 60_000 && given <= 15 * 60_000
+            // One that works gets them from now on when its time is over.
+            let _ = run("UPDATE versions SET until = 0 WHERE id = 'v'", [])?
+            more_time(version_of("v")?, 5)?
+            assert version_of("v")?.until > now_ms() + 4 * 60_000
+        }
+    }
+}
