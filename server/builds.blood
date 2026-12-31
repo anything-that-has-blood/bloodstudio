@@ -66,6 +66,14 @@ priv fn let_go(j: JobRow, why: str) needs { Shop } fails { bl.Fail } {
     if j.kind == "ask" { finish(j, "", why)? } else { lose(j, MOST_TRIES)? }
 }
 
+/// Ends the checks that were for the computers of somebody, when none has taken them and none is there now. Whoever began them would wait for hours.
+priv fn end_untaken(user: str) needs { Shop, Presence } fails { bl.Fail } {
+    let users = builders()?
+    let values = twice([user.clone()].to_vec())
+    for v in twice(users) { values.push(v.clone()) }
+    for j in rows<JobRow>("$JOB state = 'waiting' AND kind IN ('check', 'fit') AND ${theirs(1)} AND NOT ${theirs(users.len())}", values)? { let_go(j, "")? }
+}
+
 test "a computer builds for whoever connected it, and in the workspaces that they own" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("builds")?
@@ -88,6 +96,14 @@ test "a computer builds for whoever connected it, and in the workspaces that the
             let _ = run("DELETE FROM jobs", [])?
             sign(give_job("p", "look", "", "{}", 1)?, "bob")?
             assert claim(take, "bobs")?.status == 200
+            // Nobody took these before the computer went away. The one that another computer can still take stays.
+            let (alone, shared) = (give_job("p", "check", "", "{}", 0)?, give_job("p", "check", "", "{}", 0)?)
+            sign(alone, "ada")?
+            sign(shared, "bob")?
+            forget_computer("adas", "ada")?
+            let ended = row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ?", [sql.text(alone)])?
+            assert ended.state == "done" && ended.trouble.starts_with(NO_COMPUTER)
+            assert row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ?", [sql.text(shared)])?.state == "waiting"
         }
     }
 }

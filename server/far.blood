@@ -54,10 +54,11 @@ priv fn join(b: JoinBody) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } 
 }
 
 /// Its key opens nothing from here on. What a helper there had made stays.
-priv fn forget_computer(id: str, user: str) needs { Shop } fails { bl.Fail } {
+priv fn forget_computer(id: str, user: str) needs { Shop, Presence } fails { bl.Fail } {
     if count("SELECT COUNT(*) FROM computers WHERE id = ? AND user = ?", [sql.text(id), sql.text(user)])? == 0 { fail .NotFound }
     for j in rows<JobRow>("$JOB state != 'done' AND place = ?", [sql.text(id)])? { let_go(j, "The computer on which the helper worked was taken away.")? }
     let _ = run("DELETE FROM computers WHERE id = ?", [sql.text(id)])?
+    end_untaken(user)?
 }
 
 /// Ends what a computer does that was not heard of for too long.
