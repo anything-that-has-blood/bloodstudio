@@ -127,6 +127,7 @@ jobs:
           - limits --image
           - claude --pretend
           - github
+          - everybody
           - builds
           - runner
           - runner --image
