@@ -116,6 +116,8 @@ await walk({
     await ada.getByRole('link', { name: /Jump/ }).filter({ hasText: 'Higher.' }).click()
     await ada.getByText('What Bob asked').waitFor()
     version = (await studio.whole()).versions[0].id
+    // Before it began there would be nothing to show.
+    await until(async () => (await studio.whole()).versions[0].steps.length > 0, 'the first step', 120_000)
     await ada.getByRole('button', { name: 'Stop and show me' }).click()
     await bob.page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 120_000 })
     await shoot(bob.page, 'people-editor')
