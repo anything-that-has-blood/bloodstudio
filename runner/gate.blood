@@ -212,6 +212,8 @@ const NOT_PASSED: Vec<str> = ["host", "x-api-key", "authorization", "connection"
 
 /// The request as the service of a model gets it: with the real key, and without what the helper sent as one. It ends after one answer.
 priv fn with_key(m: Model, host: str, base: str, head: str) -> Option<str> {
+    // Somebody else could take such a letter for the end of a line, and read another request than this one.
+    if std.bytes.of_str(head.replace("\r\n", "")).any({ b => b < ' ' || b > '~' }) { return .None }
     let lines = head.split("\r\n")
     let words = lines[0].split(" ")
     if words.len() != 3 { return .None }
@@ -229,7 +231,7 @@ priv fn with_key(m: Model, host: str, base: str, head: str) -> Option<str> {
 priv fn ticket_in(head: str) -> str {
     for l in head.split("\r\n") {
         let name = std.text.lower((l.split(":"))[0].trim())
-        if name == "x-api-key" || name == "authorization" { return l[name.len() + 1..].trim().replace("Bearer ", "") }
+        if name == "x-api-key" || name == "authorization" { return l[(l.find(":") ?? return "") + 1..].trim().replace("Bearer ", "") }
     }
     ""
 }
@@ -240,6 +242,9 @@ test "the key takes the place of the ticket" {
     assert ticket_in(head) == "ticket"
     assert with_key(m, "api.example", "", head) == .Some("POST /v1/messages?beta=true HTTP/1.1\r\nhost: api.example\r\nx-api-key: real\r\nconnection: close\r\nContent-Length: 2\r\n\r\n")
     for bad in ["/anthropic/v1/organizations", "/anthropic/v1/messages/../keys", "/anthropic/v1/messages/%2e%2e/keys", "/anthropic/v1/messagesx"] { assert with_key(m, "a", "", "GET $bad HTTP/1.1") is .None }
+    // A line that is no header, and one that would be two for somebody else.
+    assert ticket_in("GET /anthropic/v1/models HTTP/1.1\r\nAuthorization") == "" && ticket_in("GET /x HTTP/1.1\r\n  authorization : Bearer t") == "t"
+    for bad in ["GET\t/v1/organizations\tHTTP/1.1\nx: /anthropic/v1/messages HTTP/1.1", "GET /anthropic/v1/messages HTTP/1.1\r\nx: y\nhost: b", "GET /anthropic/v1/messages HTTP/1.1\r\nx: é"] { assert with_key(m, "a", "", bad) is .None }
 }
 
 /// The folders between the gate and the runner: tickets that count, and what was refused to whom.
