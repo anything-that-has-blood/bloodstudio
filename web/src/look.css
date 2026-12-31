@@ -745,7 +745,7 @@ fieldset {
 }
 
 .lines a.row > strong {
-  flex: 0 1 auto;
+  flex: none;
   max-width: 50%;
 }
 
@@ -883,8 +883,10 @@ fieldset {
   gap: 12px;
 }
 
+/* Without the least width of 0 the words below a game would make it wider than the other one. */
 .two .theatre {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-content: start;
 }
