@@ -44,8 +44,8 @@ export type Project = {
 }
 /** Whether the studio is connected with GitHub, as whom, and where one says there what it may see. */
 export type GitHubState = { connected: boolean; login: string; at: string }
-/** The games on this computer that are no project yet. `looked`: whether the studio has searched. */
-export type Games = { looked: boolean; places: string[]; games: { folder: string; name: string }[] }
+/** The games on this computer that are no project yet, and where new ones go. `looked`: whether the studio has searched. */
+export type Games = { looked: boolean; places: string[]; start: string; games: { folder: string; name: string }[] }
 /** `runner`: how long ago it asked for work, in milliseconds, or -1. `helpers`: which ones that computer has, `known` once it said so. `fence`: on a server, whether helpers can be kept in. */
 export type State = {
   runner: number

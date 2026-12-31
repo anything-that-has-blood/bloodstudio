@@ -74,7 +74,7 @@ priv fn tidy_up(projects: Vec<str>, others: str) needs { Tools } fails { Trouble
         clear_copies(f.name, if projects.contains(f.name) { OLD_COPY } else { others })?
     }
     // What a build or a picture left behind when it ended in the middle.
-    let _ = run("", ["sh", "-c", r#"find "$1" -maxdepth 1 \( -name 'parcel-*' -o -name 'chrome-*' -o -name 'whole-*' \) -mtime +0 -exec rm -rf {} +"#, "sh", work.clone()], [], 120)?
+    let _ = run("", ["sh", "-c", r#"find "$1" -maxdepth 1 \( -name 'parcel-*' -o -name 'chrome-*' -o -name 'whole-*' -o -name 'seeds-*' \) -mtime +0 -exec rm -rf {} +"#, "sh", work.clone()], [], 120)?
     // Each game that comes into a copy marks its engine as used.
     let _ = run("", ["sh", "-c", r#"cd "$1" 2>/dev/null || exit 0; find . -maxdepth 1 -name '*.ready' -mtime +"$2" | while read -r one; do name=${one%.ready}; rm -f "$one"; rm -rf "$name" "$name.lock"; done"#, "sh", engines(), OLD_ENGINE], [], 300)?
     forget_builds()?

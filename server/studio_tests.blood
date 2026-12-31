@@ -105,6 +105,41 @@ test "somebody who looks for a game twice does not load it twice at the same tim
     }
 }
 
+test "a new game is made from its name, what it begins with and an idea, and tried again with the same" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("start")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let p = project_of("p")?
+            let m = enter("ada", p.workspace)?
+            let body = StartBody { name: " Night walk ", recipe: "adventure", idea: "Owls lead the way." }
+            for wrong in [StartBody { name: " ", ..body.clone() }, StartBody { name: "a".repeat(61), ..body.clone() }, StartBody { name: "a\u{1}", ..body.clone() }, StartBody { recipe: "puzzle", ..body.clone() }, StartBody { recipe: "../adventure", ..body.clone() }] {
+                assert (try start_game(m, wrong)) is .Err(.Validation(_))
+            }
+            assert start_game(m, body)?.status == 201
+            assert (try start_game(m, StartBody { name: "night WALK", ..body.clone() })) is .Err(.Validation(_))
+            let id = row<Id>("SELECT id FROM projects WHERE name = 'Night walk'", [])?.id
+            let job = next_job(["start"])? ?? fail bl.Fail.NotFound
+            assert std.json.decode<StartBody>(job.input)? == StartBody { name: "Night walk", ..body.clone() }
+            again(project_of(id)?, "ada")?
+            assert count("SELECT COUNT(*) FROM jobs WHERE kind = 'start'", [])? == 1
+            finish(running(job.id)?, "", "The folder cannot be made.")?
+            assert project_of(id)?.trouble == "The folder cannot be made."
+            again(project_of(id)?, "ada")?
+            let second = next_job(["start"])? ?? fail bl.Fail.NotFound
+            assert project_of(id)?.trouble == "" && second.input == job.input
+            // Before there is a game, a word of Git is why it did not begin, and nothing that happened outside.
+            finish(running(second.id)?, "", "Git could not keep the new game: no room.")?
+            assert project_of(id)?.trouble == "Git could not keep the new game: no room."
+            // The studio made the folder, so whoever may change the game sees what is in it.
+            assert sees_folder(project_of(id)?, "somebody")? && !sees_folder(p, "somebody")?
+            // It came from nowhere, so nothing is sent or fetched.
+            assert !is_away(project_of(id)?.source)
+        }
+    }
+}
+
 test "the name of a new part is free again when all its versions are thrown away" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("draft")?

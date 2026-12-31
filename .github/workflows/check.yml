@@ -140,6 +140,7 @@ jobs:
           - everybody
           - history
           - source
+          - start
           - builds
           - runner
           - runner --image

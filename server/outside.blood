@@ -25,7 +25,7 @@ const MEANWHILE: str = "The game was changed outside the studio"
 const QUIET: Vec<str> = ["peek", "read"]
 
 /// Where nobody but whoever runs the studio may see the folder, others hear only how many files are changed there.
-priv fn sees_folder(p: ProjectRow, user: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { is_away(p.source) || is_lent(user, p.workspace)? }
+priv fn sees_folder(p: ProjectRow, user: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { is_away(p.source) || is_new(p.source) || is_lent(user, p.workspace)? }
 
 priv fn outside_of(project: str) -> Outside needs { sql.Db, bl.Log } fails { bl.Fail } { std.json.decode<Outside>(row<OutsideRow>("SELECT outside FROM projects WHERE id = ?", [sql.text(project)])?.outside) ?? Outside {} }
 
@@ -87,6 +87,7 @@ priv fn went_outside(p: ProjectRow, head: str, a: PeekOut) -> bool needs { Shop 
 
 /// Something did not happen, and it may be because of a change outside. Then the studio looks there at once, and the words stay until somebody read them.
 priv fn is_outside(project: str, trouble: str) -> bool needs { Shop } fails { bl.Fail } {
+    if project_of(project)?.head == "" { return false }
     if ![MEANWHILE, "Git ", "There is work in "].to_vec().any({ one => trouble.starts_with(one) }) { return false }
     let was = outside_of(project)?
     let _ = keep_outside(project, was, Outside { why: trouble.clone(), ..was.clone() })?

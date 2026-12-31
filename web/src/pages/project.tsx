@@ -263,6 +263,7 @@ function Cards(props: { of: Project; parts: Part[] }) {
 }
 
 const HOW: Record<string, string> = {
+  start: 'Making your new game',
   bring: 'Looking at the files of the game',
   look: 'Building the game and taking pictures of its parts',
   parts: 'Writing down what the parts are',

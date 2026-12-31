@@ -11,6 +11,7 @@ import { PeoplePage } from './pages/people'
 import { ProjectPage } from './pages/project'
 import { Settings } from './pages/settings'
 import { ComeBack, Join, Sign, Welcome } from './pages/sign'
+import { Start } from './pages/start'
 import { path } from './route'
 import { Wait } from './Shell'
 import { Menus, Toasts } from './ui'
@@ -59,6 +60,9 @@ function App() {
             </Match>
             <Match when={first() === 'open'}>
               <Open me={who()} />
+            </Match>
+            <Match when={first() === 'new'}>
+              <Start me={who()} />
             </Match>
             <Match when={first() === 'p' && at()[1]} keyed>
               {(id) => <ProjectPage id={id} />}

@@ -81,7 +81,7 @@ priv fn brought(e: Errand) needs { Shop } fails { bl.Fail } {
 @derive(std.Json) priv struct SendIn { from_: str, head: str, tests: Vec<str> }
 @derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str, aside: str }
 
-priv fn is_away(source: str) -> bool { source != "" && !source.starts_with("/") }
+priv fn is_away(source: str) -> bool { source != "" && !source.starts_with("/") && !is_new(source) }
 
 /// What people call the place behind an address.
 priv fn place_of(source: str) -> str {

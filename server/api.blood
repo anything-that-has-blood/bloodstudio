@@ -1,14 +1,14 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
     .get("/api/welcome/{secret}", .Pass).post("/api/welcome/{secret}", .Welcome).get("/api/offers/{secret}", .Offer).post("/api/offers/{secret}", .Accept).patch("/api/me", .Rename)
     .post("/api/workspaces", .NewWorkspace).get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .NameWorkspace).delete("/api/workspaces/{w}", .DropWorkspace)
     .post("/api/workspaces/{w}/members", .Role).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{i}", .Uninvite)
-    .get("/api/workspaces/{w}/projects", .Projects).post("/api/workspaces/{w}/projects", .NewProject).get("/api/state", .State).get("/api/games", .Games)
+    .get("/api/workspaces/{w}/projects", .Projects).post("/api/workspaces/{w}/projects", .NewProject).post("/api/workspaces/{w}/new", .Start).get("/api/state", .State).get("/api/games", .Games)
     .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
     .post("/api/projects/{p}/play", .Play).post("/api/projects/{p}/idea", .Idea).post("/api/projects/{p}/to", .To).post("/api/projects/{p}/new", .NewPart).post("/api/projects/{p}/ideas", .Later).post("/api/ideas/{i}", .Settle)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
@@ -26,8 +26,8 @@ const MOST_ASKED: u64 = 1_000_000
 /// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
 @derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer>, room: i64, tight: bool, builds_elsewhere: bool }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
-/// The games on this computer that are no project yet. `looked`: whether the runner has said it.
-@derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, games: Vec<Lying> }
+/// The games on this computer that are no project yet, and where new ones go. `looked`: whether the runner has said it.
+@derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, start: str, games: Vec<Lying> }
 
 priv fn api(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
@@ -112,6 +112,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .Files => read_files(reach(user, req.param("p") ?? "", .Viewer)?, req.query("path") ?? "", req.query("loose") == .Some("yes"), user)?
         .ForgetComputer => { forget_computer(req.param("c") ?? "", user)?; bl.Resp.empty(204) }
         .NewProject => new_project(enter(user, req.param("w") ?? "")?, req.json<NewProject>()?)?
+        .Start => start_game(enter(user, req.param("w") ?? "")?, req.json<StartBody>()?)?
         .Project => {
             let id = req.param("p") ?? ""
             let _ = may(user, id, .Viewer)?
@@ -150,7 +151,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
             let looked = Presence.around() is .Some(_)
             let taken = rows<Folder>("SELECT folder FROM projects UNION SELECT source FROM projects", [])?
             let found = Presence.around() ?? Around { places: [], games: [] }
-            bl.Resp.json(200, GamesAnswer { looked, places: found.places.clone(), games: found.games.filter({ g => !taken.any({ t => t.folder == g.folder }) }).map({ g => g.clone() }) })
+            bl.Resp.json(200, GamesAnswer { looked, places: found.places.clone(), start: found.start.clone(), games: found.games.filter({ g => !taken.any({ t => t.folder == g.folder }) }).map({ g => g.clone() }) })
         }
     }
 }

@@ -92,7 +92,7 @@ priv fn ask_for_work() needs { Tools } {
     while true {
         if name == "hands-1" && (looked == 0 || !places.is_empty() && std.sys.Clock.now() - looked > LOOK_AGAIN) {
             // The server may just start: then it hears it a moment later.
-            if Home.post("/internal/around", std.json.encode(Around { places: places.clone(), games: games_in(places) })).0 == 204 { looked = std.sys.Clock.now() }
+            if Home.post("/internal/around", std.json.encode(Around { places: places.clone(), games: games_in(places), start: new_games() })).0 == 204 { looked = std.sys.Clock.now() }
         }
         if name == "hands-1" && (measured == 0 || std.sys.Clock.now() - measured > MEASURE_AGAIN) {
             measured = std.sys.Clock.now()
@@ -128,7 +128,7 @@ priv fn kinds_of(lane: str, elsewhere: bool) -> Vec<str> {
     // Whoever opens a file does not wait for a build.
     if lane == "files" { return ["peek", "read"] }
     if lane == "parcels" { return ["pack", "take", "drop"] }
-    let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send", "peek", "read", "gather"] }
+    let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "start", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send", "peek", "read", "gather"] }
     if !lane.starts_with("far") && !elsewhere { out.append_cloned(["play", "look"]) }
     if lane.ends_with(" and warm") && !(elsewhere && !lane.starts_with("far")) { out.push("warm") }
     out
@@ -144,7 +144,7 @@ test "nothing is built here when others build" {
 }
 
 @derive(std.Json) priv struct Lying { folder: str, name: str }
-@derive(std.Json) priv struct Around { places: Vec<str>, games: Vec<Lying> }
+@derive(std.Json) priv struct Around { places: Vec<str>, games: Vec<Lying>, start: str }
 /// In nanoseconds.
 const LOOK_AGAIN: u64 = 120_000_000_000
 const MEASURE_AGAIN: u64 = 15_000_000_000
