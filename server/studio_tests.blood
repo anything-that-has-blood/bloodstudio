@@ -139,3 +139,18 @@ test "work that takes long is not begun a second time" {
         }
     }
 }
+
+test "a page that is about to be shown again is not cleared away" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("page")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { data: t.path().clone(), ..A_SITE.clone() }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            for id in ["old", "older"] { let _ = run("INSERT INTO pages (id, project, tree, program, ready, at) VALUES (?1, 'p', ?1, 'game.cases', 1, 1)", [sql.text(id)])? }
+            let got = hear_runner(bl.Req.post("/internal/known", std.json.encode(PageOf { project: "p", tree: "old", program: "game.cases" })), "")?
+            assert got.body.contains("\"old\"")
+            clear_old()?
+            assert rows<Id>("SELECT id FROM pages", [])?.map({ p => p.id.clone() }) == ["old"]
+        }
+    }
+}

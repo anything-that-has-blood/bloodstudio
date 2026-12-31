@@ -141,6 +141,8 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/known" => {
             let b = req.json<PageOf>()?
             let page = maybe<Id>("SELECT id FROM pages WHERE project = ? AND tree = ? AND program = ? AND ready = 1", [sql.text(b.project), sql.text(b.tree), sql.text(b.program)])?
+            // Somebody is about to show it, so it is not old any more.
+            if page is .Some(p) { let _ = run("UPDATE pages SET at = ? WHERE id = ?", [sql.int(now_ms()), sql.text(p.id)])? }
             bl.Resp.json(200, PageBody { page: if page is .Some(p) { p.id.clone() } else { "" } })
         }
         "/internal/page" => {
