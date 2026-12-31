@@ -56,6 +56,7 @@ jobs:
           - compare
           - engine sliders
           - new
+          - kinds
           - ask plain
           - play
           - name idea

@@ -52,12 +52,34 @@ You may add new functions and files beside them. Everything else is put back aft
 HOW TO WORK
 - `sh .studio/studio look` builds the game, takes the picture that the person sees, and tells you what was held back. The picture is then in .studio/look.webp: open it. Do this after each small step, and always at the end.
 - `sh .studio/studio later \"WORDS\"` keeps an idea that is not the task. Do not build it.
-- ${if a.part.address == "" { "This game has no file cases.blood, so the person sees the beginning of the whole game." } else { "The part can be seen at ${a.part.address}. Its file cases.blood has the sliders: give one to each number that the person may want to change, with `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`." }}
+- ${if !a.part.art().is_empty() { about_art(a.part) } else if a.part.address == "" { "This game has no file cases.blood, so the person sees the beginning of the whole game." } else { "The part can be seen at ${a.part.address}. Its file cases.blood has the sliders: give one to each number that the person may want to change, with `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`." }}
 - AGENTS.md and bloodbit/docs explain the game and the engine. There is no Git here.
 - Do only what they asked, in small steps, and stop when it is done. Your last words go to the person: one or two plain sentences without code about what is different now."
 }
 
+/// How a file is made anew, in place of the sliders of a mechanic.
+priv fn about_art(p: Part) -> str {
+    let file = p.art()[0]
+    "The part is a file. Keep its name and its kind, so that the game finds it as before. The person sees it alone at ${p.address}, and hears it when it is a sound.
+- bloodbit/docs/assets.md says how files come into a game (`bloodbit/tools/bit add`), and bloodbit/docs/art.md how art is made. A program that you write can draw or change one, too.
+- Write into $file.txt what is true now: title, author, licence, address, about, and made, which says how it came to life. Never invent an origin, and take nothing whose licence does not allow it. You may bring $CREDITS up to date with `bloodbit/tools/bit credits`."
+}
+
 fn AskIn.owns_lines(a: AskIn) -> Vec<str> { a.part.owns.map({ o => { let h = o.split("#"); if h.len() > 1 { "- ${h[1]} in ${h[0]}" } else { "- the file $o" } } }) }
+
+/// All that a part may change. Who makes a file anew also says where it comes from.
+priv fn with_origins(p: Part) -> Vec<str> {
+    let all = p.owns.clone()
+    for file in p.art() { for more in ["$file.txt", CREDITS.clone()] { if !all.contains(more) { all.push(more.clone()) } } }
+    all
+}
+
+test "who makes a file anew may say where it comes from, and code gets nothing more" {
+    let art = Part { id: "bell", kind: "sound", name: "Bell", owns: ["assets/bell.ogg"] }
+    assert with_origins(art) == ["assets/bell.ogg", "assets/bell.ogg.txt", CREDITS.clone()]
+    let code = Part { id: "jump", kind: "mechanic", name: "Jump", owns: ["game/game.blood#JUMP", "game/cases.blood"] }
+    assert with_origins(code) == code.owns
+}
 
 /// The program of the helper, with its words. Its task comes over the input.
 priv fn helper_command(t: Tool) -> Vec<str> needs { std.sys.Env } fails { Trouble } {
@@ -94,7 +116,7 @@ priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } 
         share_folder("${slot.path}/.studio", slot.user)?
         slot.write("${slot.path}/.studio/studio", std.bytes.of_str(COMMAND))
         let base = slot.tree()?
-        let m = Making { job: job.clone(), a: a.clone(), repo: repo.clone(), base: base.clone(), seen: base, owns: a.part.owns.clone() }
+        let m = Making { job: job.clone(), a: a.clone(), repo: repo.clone(), base: base.clone(), seen: base, owns: with_origins(a.part) }
         m.go(slot, words)?
         m
     }

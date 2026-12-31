@@ -20,8 +20,13 @@ const LOOK: str = "docs/look.md"
 const LIST: str = "studio.json"
 @derive(std.Json) priv struct Listed { parts: Vec<Part> }
 
-/// What the endings of files are. All else is no part of its own.
-const KINDS_OF_FILE: Vec<(str, str)> = [("model", "model"), ("material", "material"), ("png", "texture"), ("jpg", "texture"), ("webp", "texture"), ("ogg", "sound"), ("wav", "sound"), ("mp3", "sound"), ("sky", "look")]
+/// What the endings of files are: those that the sandbox of the engine shows alone. All else is no part of its own.
+const KINDS_OF_FILE: Vec<(str, str)> = [("model", "model"), ("material", "material"), ("picture", "texture"), ("png", "texture"), ("jpg", "texture"), ("webp", "texture"), ("ogg", "sound"), ("wav", "sound"), ("hdr", "look")]
+
+/// The files of a part that is art and no code: a model, a picture, a sound.
+fn Part.art(p: Part) -> Vec<str> { p.owns.filter({ o => KINDS_OF_FILE.any({ k => o.ends_with(".${k.0}") }) }) }
+/// Who made the art of the game, for all who play it.
+const CREDITS: str = "assets/CREDITS.txt"
 
 /// The engine and its sandbox leave these folders out too, see `left_out` in `packages/bit` of bloodbit.
 const NO_PART: Vec<str> = ["bloodbit", "docs", "dist", "node_modules", "shared", "vendor", "tools"]

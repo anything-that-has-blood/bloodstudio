@@ -16,7 +16,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import { type Held, type Part, patch, post, type Step, type Version, type Whole } from '../api'
 import { draft } from '../draft'
 import { lack } from '../graphics'
-import { askedBy, helperName, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
+import { askedBy, helperName, isFile, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
 import { go, onward } from '../route'
 import { Shell } from '../Shell'
 import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
@@ -677,8 +677,11 @@ function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
           .map((one) => one.split('=').map(decodeURIComponent) as [string, string]),
       ),
   )
+  // The place in a clip moves by itself, and nothing of it is a number of the game.
   const changed = createMemo(() =>
-    knobs().filter((k) => k.kind !== 'press' && short(k.value) !== short(given().get(k.name) ?? k.first)),
+    isFile(props.part)
+      ? []
+      : knobs().filter((k) => k.kind !== 'press' && short(k.value) !== short(given().get(k.name) ?? k.first)),
   )
   const back = () => {
     for (const k of changed()) props.game.say(`set ${k.name} ${given().get(k.name) ?? k.first}`)
@@ -699,7 +702,7 @@ function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
   return (
     <section>
       <div class="row">
-        <h2>Settings</h2>
+        <h2>{isFile(props.part) ? 'Look closer' : 'Settings'}</h2>
         <Show when={changed().length > 0}>
           <button type="button" class="btn plain push" onClick={back}>
             Back to {props.now.id === 'game' ? 'the game' : props.now.name.toLowerCase()}
@@ -713,7 +716,9 @@ function Settings(props: { of: Project; part: Part; now: Shown; game: Game }) {
             {!props.now.address
               ? 'This game shows no part alone, so there are no sliders. Here one sees the whole game.'
               : props.game.there()
-                ? 'This part has no sliders. Ask a helper to give it some.'
+                ? isFile(props.part)
+                  ? 'There is nothing to set here. Say below what should be different.'
+                  : 'This part has no sliders. Ask a helper to give it some.'
                 : lack()
                   ? 'They need the game, which this browser cannot show.'
                   : 'They come with the game.'}

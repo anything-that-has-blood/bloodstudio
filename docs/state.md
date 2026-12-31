@@ -27,7 +27,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
 | 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
 | 1.13 | See a game without a file `cases.blood`, whose parts cannot be seen alone, at once and without waiting for pictures | `node tools/try/plain.mjs` | **proven** 2026-12-30 |
-| 2.1 | Models, materials, textures and sounds go the same way | `node tools/try/kinds.mjs` | open |
+| 2.1 | Models, materials, textures, sounds and skies go the same way | `node tools/try/kinds.mjs` | **built** 2026-12-31. No real helper has made a file yet, and `.picture` has no walk |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | **built** 2026-12-30 for words. A picture and shapes are open |
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |
 | 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
@@ -65,8 +65,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 
 ## Questions for the owner
 
-**The work waits for the first one.** On 2026-12-30 the owner asked for a small round with a whole game before the verdict: rows 2.2, 2.4, 2.5, 2.6 and 4.1. Nothing more
-is built before it is answered, see [the plan](../PLAN.md#milestone-1-one-mechanic-on-your-own-computer).
+**On 2026-12-31 the owner said to go on**, so the rest of milestone 2 is being built. What they think of the first question in words is still wanted.
 
 1. Is it good: does changing one mechanic, and one round with the whole game, feel right, look right, and help? What has to be different?
 2. How large is the server: processor, memory, disk? Until then the numbers of the goal are for 4 threads and 8 GB.
@@ -116,3 +115,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - On a Mac the walks draw with the graphics card. Drawing on the processor took 6.5 of its 12 cores. (all)
 - A helper that is stopped right after the wish has not begun, and then there is no version to see. A walk waits for its first step. (1.5, 3.9)
 - In CSS a frame has neither `:focus` nor `:focus-visible` when something in it has the keys. `document.activeElement` is the frame all the same. (7.2)
+- A page has only the shaders that a game names in `start`. The sandbox of bloodbit made that of a picture later, so textures were an empty room in the page and in their portrait, and only the console said so: look at the picture of each kind. (2.1)
+- `tools/new.sh` of newer engines clones with `--filter=blob:none`. From a shallow repository on the same disk Git then starts itself again without end, thousands of times: `make` in `tools/try/game.mjs` must not do that when `ENGINE` moves on. (2.8)

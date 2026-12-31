@@ -14,6 +14,8 @@ export const KINDS: { kind: string; one: string; many: string; icon: IconNode }[
   { kind: 'sound', one: 'Sound', many: 'Sounds', icon: AudioLines },
   { kind: 'look', one: 'Light and sky', many: 'Light and sky', icon: Sun },
 ]
+/** Whether a part is a file of the game, such as a sound. What moves on its page then is only for looking. */
+export const isFile = (part: Part) => part.owns.includes((part.address.split('#')[1] ?? '').split('?')[0] ?? '')
 export const kindOf = (kind: string) => KINDS.find((k) => k.kind === kind)
 
 /** So many milliseconds until it listens again. */

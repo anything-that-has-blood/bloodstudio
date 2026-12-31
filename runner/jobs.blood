@@ -240,7 +240,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
 }
 
 /// The bloodbit that this studio was tried with.
-const ENGINE: str = "632fb97ee9b3680d0fa82ab3181dcce8e18ffb8d"
+const ENGINE: str = "cae690089027d8a46f6d4c3d7d057b002f45047d"
 @derive(std.Json) priv struct EngineIn { program: str, tests: Vec<str> }
 
 /// Gives the game the engine of the studio, but only when it builds with that and its own checks pass.
