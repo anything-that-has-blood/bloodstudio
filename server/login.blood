@@ -189,9 +189,11 @@ priv fn end_enter(secret: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl
     let_in(if maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(l.email)])? is .Some(u) { prove(u.id)?; u.id.clone() } else { new_account(l.email, l.name, "", 1)?.id })?
 }
 
-/// The owner of the address is here. Whoever made the account with a password only said that it was theirs, so their logins end.
-priv fn prove(id: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
-    if run("UPDATE users SET proven = 1, password = '' WHERE id = ? AND proven = 0", [sql.text(id)])? > 0 { let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(id)])? }
+/// The owner of the address is here. Whoever made the account with a password only said that it was theirs, so their logins end, and so do their computers: these would get the games of the owner.
+priv fn prove(id: str) needs { Shop } fails { bl.Fail } {
+    if run("UPDATE users SET proven = 1, password = '' WHERE id = ? AND proven = 0", [sql.text(id)])? == 0 { return }
+    let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(id)])?
+    for c in rows<Id>("SELECT id FROM computers WHERE user = ?", [sql.text(id)])? { forget_computer(c.id, id)? }
 }
 
 // ── Links from the program itself ──
