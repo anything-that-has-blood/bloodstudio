@@ -117,8 +117,8 @@ export const forgive = (part) => {
   for (let i = troubles.length - 1; i >= 0; i--) if (troubles[i].includes(part)) troubles.splice(i, 1)
 }
 
-/** A picture to look at. */
-export const shoot = (page, name) => page.screenshot({ path: join(pictures, `${name}.png`) })
+/** A picture to look at, and no check. Without a graphics card, and with builds beside it, a page with a game in it may need more than 15 seconds for one. */
+export const shoot = (page, name) => page.screenshot({ path: join(pictures, `${name}.png`), timeout: 60_000 })
 
 /** Each control has a name for those who do not see it, each picture says what it shows, and nothing sticks out of the window. */
 export const soundFor = async (page, name) => {
