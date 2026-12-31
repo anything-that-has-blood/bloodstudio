@@ -59,6 +59,7 @@ jobs:
           - kinds
           - ask plain
           - play
+          - amiss
           - name idea
           - fence
           - put shell login helper

@@ -71,7 +71,7 @@ await walk({
       // The clip of a model runs, and with it its place on the slider. Nobody changed anything.
       await page.waitForTimeout(400)
       assert.equal(await page.getByRole('button', { name: 'Keep as a version' }).count(), 0, `${one.name}: there is nothing to keep`)
-      assert.equal(await page.getByText('Ask a helper to give it some').count(), 0, `${one.name}: no helper can give it sliders`)
+      assert.equal(await page.getByRole('button', { name: 'Ask for sliders' }).count(), 0, `${one.name}: no helper can give it sliders`)
       await soundFor(page, one.name)
       await shoot(page, `kinds-${one.kind}`)
     }

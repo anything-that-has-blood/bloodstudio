@@ -2,9 +2,10 @@ import type { IconNode } from 'bloodicons/nodes'
 import { Settings as Cog } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, For, onSettled, Show } from 'solid-js'
-import type { State } from './api'
+import { gone, type State } from './api'
 import { NAME } from './brand'
 import { load } from './load'
+import { me } from './me'
 import { hasMoved, path } from './route'
 import { Icon, useWork } from './ui'
 
@@ -87,6 +88,7 @@ export function Shell(props: {
           </Show>
           <div class="row push">{props.actions}</div>
         </header>
+        <Lost />
         <Room />
         <div class="body">{props.children}</div>
       </main>
@@ -96,6 +98,23 @@ export function Shell(props: {
         </aside>
       </Show>
     </div>
+  )
+}
+
+/** The studio has ended, or the way to it. What is on the page stays, and it goes on by itself. */
+function Lost() {
+  return (
+    <Show when={gone()}>
+      <p class="tight" role="alert">
+        <i class="dot warn" />
+        <span>
+          There is no connection to the studio.{' '}
+          {me()?.local
+            ? 'Start it again where you started it. This page then goes on by itself.'
+            : 'This page goes on by itself as soon as it is back.'}
+        </span>
+      </p>
+    </Show>
   )
 }
 

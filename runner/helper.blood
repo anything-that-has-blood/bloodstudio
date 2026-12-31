@@ -3,7 +3,7 @@ namespace runner
 
 @derive(std.Json) priv struct Tool { kind: str, model: str = "" }
 /// `until` is when the time ends, in milliseconds since 1970. `more` has what the person says about the task beyond the words: the idea and the look of the game.
-@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false, seconds: f64 = 1.5 }
+@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false, seconds: f64 = 1.5, tests: Vec<str> = [] }
 @derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
 /// A change that nobody asked for. `patch` brings it back.
 @derive(std.Json) priv struct Held { file: str, what: str, patch: str, owns: Vec<str> }
@@ -18,6 +18,8 @@ struct Making {
     base: str
     /// The last state that got its own step, and the last one that built.
     seen: str, good: str = ""
+    /// The same state in the repository of this computer, the last one that the checks of the game tried, and how often they sent the helper back.
+    here: str = "", tried: str = "", sent_back: u64 = 0
     /// What the helper said since the last step, and all in the end.
     said: str = "", last: str = "", cost: f64 = 0.0
     /// The last line that is no message, such as why it could not begin.
@@ -175,11 +177,37 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) -> bool n
             if !orders.patches.is_empty() { let _ = try { slot.hold()?; for p in orders.patches { let _ = try slot.patch(p) } }; slot.let_go() }
             for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false }
         }
+        if ended && !closed && m.sent_back < MOST_SENT_BACK && until - std.sys.Clock.wall().ns / 1_000_000 > LEAST_LEFT {
+            if m.what_fails(slot) is .Some(why) {
+                m.sent_back += 1
+                std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, why))) ?? ()
+                ended = false
+                continue
+            }
+        }
         if ended && !closed { std.sys.IoChild.close_stdin(mut child); closed = true }
         if std.sys.Clock.wall().ns / 1_000_000 > until { return false }
         let tree = slot.tree_of_others() catch { _ => continue }
         if tree != state { state = tree; changed_at = now } else if state != m.seen && now - changed_at > 2 * A_SECOND { let _ = m.step(slot) }
     }
+}
+
+/// How often a helper hears that the game does not hold with what it made. After that the person decides.
+const MOST_SENT_BACK: u64 = 2
+/// With less time than this, in milliseconds, a helper could not mend anything.
+const LEAST_LEFT: i64 = 90_000
+
+/// Tries what the helper made with the own checks of the game, in another copy: what ends there must not end the helper. Words for the helper when one does not pass.
+fn Making.what_fails(mut m: Making, slot: Slot) -> Option<str> needs { Tools } {
+    let _ = m.step(slot)
+    if m.here == m.tried || m.a.tests.is_empty() { return .None }
+    m.tried = m.here.clone()
+    let _ = Home.post("/internal/say", "{\"job\":\"${m.job.id}\",\"words\":\"The game is tried with its own checks.\"}")
+    if (try check_game(m.job, m.repo, m.here, m.a.tests)) is .Err(e) {
+        // Anything else is no fault of the helper, such as no free copy.
+        if e.why.starts_with(CHECKS_FAIL) { return .Some("${e.why} The person cannot put it in the game like this. Repair what broke by mistake, and look again. But when a check only knows the old way that the person wants to be different, leave your change as it is and say so in your last words.") }
+    }
+    .None
 }
 
 /// Reads what the helper says. True when it says that it is done.
@@ -283,6 +311,7 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
             s.commit = m.repo.commit_game(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
             s.page = page_for(m.job, m.repo, s.commit, m.a.program)?
             m.repo.keep(m.a.version, s.commit)?
+            m.here = s.commit.clone()
             // From here on it is the commit that the game itself has.
             if is_far() { s.commit = send_back(m.job, m.repo, m.a.commit, s.commit)? }
             m.good = s.commit.clone()

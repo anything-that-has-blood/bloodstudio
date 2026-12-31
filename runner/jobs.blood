@@ -269,6 +269,8 @@ priv fn quoted_after(text: str, word: str) -> str {
 /// How long one check of a game may take, in seconds. Blood gives it 30, which is too little for a large game on a slow computer.
 const A_CHECK: u64 = 300
 
+/// How the words about checks that do not pass begin. The page knows them too.
+const CHECKS_FAIL: str = "The game has its own checks,"
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
     let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test --timeout $A_CHECK \"$@\"", "sh"].to_vec()
     for t in tests { words.push(t.clone()) }
@@ -277,7 +279,7 @@ priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble }
     let (failed, slow) = failed_in("${got.text()}\n${got.err}")
     if failed.is_empty() && slow.is_empty() { fail Trouble { why: "The game with this version does not build. ${mistakes(got)}" } }
     let out: Vec<str> = []
-    if !failed.is_empty() { out.push("The game has its own checks, and with this version ${if failed.len() == 1 { "one does" } else { "${failed.len()} do" }} not pass: ${std.text.join(failed, ", ")}.") }
+    if !failed.is_empty() { out.push("$CHECKS_FAIL and with this version ${if failed.len() == 1 { "one does" } else { "${failed.len()} do" }} not pass: ${std.text.join(failed, ", ")}.") }
     if !slow.is_empty() { out.push("${if slow.len() == 1 { "One check" } else { "${slow.len()} checks" }} of the game took longer than ${A_CHECK / 60} minutes, so nobody knows whether this version is good: ${std.text.join(slow, ", ")}.") }
     fail Trouble { why: std.text.join(out, " ") }
 }

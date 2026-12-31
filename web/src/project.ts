@@ -63,6 +63,8 @@ export function open(id: string) {
     line.addEventListener('changed', () => again())
     // The browser tries again by itself, but not after a wrong answer, such as that of a proxy while the studio starts.
     line.onerror = () => {
+      // It says whether the studio is gone, and the line above every page then tells.
+      again()
       if (line.readyState !== EventSource.CLOSED) return
       clearTimeout(later)
       later = setTimeout(listen, AGAIN)

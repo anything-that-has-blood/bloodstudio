@@ -16,8 +16,17 @@ const script = [
   { run: 'sh .studio/studio look' },
   { say: 'The ranger jumps 1.5 m high now.' },
 ]
+/** The ranger cannot climb the stairs any more, which the game checks. It hears of it and mends it. */
+const careless = [
+  { edit: 'game/game.blood', from: 'const JUMP: f32 = 1.5', to: 'const JUMP: f32 = 0.05' },
+  { say: 'It is lower.' },
+]
+const mends = [
+  { edit: 'game/game.blood', from: 'const JUMP: f32 = 0.05', to: 'const JUMP: f32 = 1.4' },
+  { say: 'It is a little lower, and the stairs still work.' },
+]
 const stranger = [{ crash: 1, error: 'Not logged in. Please run /login' }]
-const env = pretend ? { PATH: `${dirname(falseHelper({ 'jump 1.5 m': script, 'Work without a login': stranger }))}:${process.env.PATH}` } : {}
+const env = pretend ? { PATH: `${dirname(falseHelper({ 'jump 1.5 m': script, 'A little lower': careless, 'does not pass': mends, 'do not pass': mends, 'Work without a login': stranger }))}:${process.env.PATH}` } : {}
 const MOST = 12 * 60_000
 let studio
 let page
@@ -66,6 +75,15 @@ await walk({
     assert.equal(Number(git(folder, 'rev-list', '--count', 'HEAD')), before + 1)
   },
   ...onlyPretend({
+    'a helper hears that the game does not hold, and mends it before the person sees it': async () => {
+      await page.goto(`${studio.at}/part/jump`)
+      await page.getByLabel('What should be different?').fill('A little lower')
+      await page.getByRole('button', { name: 'Ask', exact: true }).click()
+      await until(async () => (await newest()).words === 'A little lower' && (await newest()).state !== 'making', 'it is done', 200_000)
+      const { id, state, trouble, told } = await newest()
+      assert.deepEqual([state, trouble, told], ['new', '', 'It is a little lower, and the stairs still work.'])
+      assert.match(git(folder, 'show', `refs/studio/${id}:game/game.blood`), /const JUMP: f32 = 1\.4\b/)
+    },
     'when it cannot work, the person reads why in its own words': async () => {
       await page.goto(`${studio.at}/part/stairs`)
       await page.getByLabel('What should be different?').fill('Work without a login')

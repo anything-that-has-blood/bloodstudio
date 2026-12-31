@@ -17,6 +17,13 @@ await walk({
     await soundFor(page, 'A mechanic')
     await shoot(page, 'mechanic')
   },
+  'one click writes the wish for sliders, and one can still change it': async () => {
+    await page.getByRole('button', { name: 'Ask for sliders' }).click()
+    const field = page.getByLabel('What should be different?')
+    assert.match(await field.inputValue(), /^Give this part sliders/)
+    assert(await field.evaluate((el) => el === document.activeElement), 'the field has the keys')
+    await field.fill('')
+  },
   'the game is closed off from the studio': async () => {
     const inside = await frameOf(page).evaluate(async () => {
       const get = (what) => { try { return String(what()) } catch (error) { return error.name } }

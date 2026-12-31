@@ -236,7 +236,7 @@ priv fn correct_part(p: ProjectRow, id: str, b: PartBody, user: str) needs { Sho
 @derive(std.Json) priv struct NumbersIn { version: str, commit: str, program: str, values: Vec<Value>, words: str }
 @derive(std.Json) priv struct NumbersOut { commit: str, kept: Vec<Kept> }
 @derive(std.Json) priv struct Tool { kind: str, model: str = "", place: str = "" }
-@derive(std.Json) priv struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false }
+@derive(std.Json) priv struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false, tests: Vec<str> = [] }
 @derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
 @derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str, alone: bool, part: str = "", again: bool = false }
 @derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
@@ -250,6 +250,8 @@ priv fn begin_at(p: ProjectRow, part: Part, from: str) -> Begin needs { sql.Db, 
     if from == "" { return Begin { commit: p.head.clone(), page: p.page.clone(), base: p.head.clone(), address: part.address.clone(), picture: "" } }
     let v = version_of(from)?
     if v.project != p.id || v.part != part.id { fail .NotFound }
+    // A helper that failed left nothing to begin at.
+    if v.made == "" && v.state == "broken" { return begin_at(p, part, "")? }
     if v.made == "" { fail bl.invalid("from", "This version is still being written down. Try again in a few seconds.") }
     Begin { commit: v.made.clone(), page: v.page.clone(), base: v.base.clone(), address: v.address.clone(), picture: v.picture.clone() }
 }
@@ -317,7 +319,7 @@ priv fn begin_helper(p: ProjectRow, part: Part, b: AskBody, user: str) -> str ne
     let begin = begin_at(p, part, b.from)?
     let until = now_ms() + b.minutes * 60_000
     let version = new_version(p, part, "ask", words, begin, "making", until, tool.kind, user)?
-    let job = give_job(p.id, "ask", version, std.json.encode(AskIn { version: version.clone(), commit: begin.commit.clone(), program: p.program.clone(), part: part.clone(), words, until, helper: tool.clone(), more: about_game(p), fresh: count("SELECT COUNT(*) FROM drafts WHERE project = ? AND id = ?", [sql.text(p.id), sql.text(part.id)])? > 0 }), 3)?
+    let job = give_job(p.id, "ask", version, std.json.encode(AskIn { version: version.clone(), commit: begin.commit.clone(), program: p.program.clone(), part: part.clone(), words, until, helper: tool.clone(), more: about_game(p), tests: list_of<str>(p.tests), fresh: count("SELECT COUNT(*) FROM drafts WHERE project = ? AND id = ?", [sql.text(p.id), sql.text(part.id)])? > 0 }), 3)?
     if tool.place != "" {
         let _ = run("UPDATE jobs SET place = ? WHERE id = ?", [sql.text(tool.place), sql.text(job)])?
         let _ = run("UPDATE versions SET place = ? WHERE id = ?", [sql.text(place), sql.text(version)])?
