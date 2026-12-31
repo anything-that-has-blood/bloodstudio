@@ -52,13 +52,13 @@ jobs:
       matrix:
         walks:
           # All of these run at the same time, each for about five minutes: the image waits for the longest one.
-          - engine new room
-          - ask stop sliders
-          - play mechanic entry
+          - engine new people
           - compare idea
-          - inside name bring
-          - put shell login helper people
-          - fence plain
+          - ask inside
+          - play mechanic room entry
+          - fence bring plain
+          - name stop
+          - put sliders shell login helper
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
