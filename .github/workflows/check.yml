@@ -55,8 +55,8 @@ jobs:
           # shortest is the last: it waits for the computer that makes the image.
           - engine new bring
           - fence name history
-          - ask stop sliders play room
-          - inside mechanic
+          - ask stop sliders play
+          - inside mechanic room
           - put shell login helper people plain entry
           - compare idea
     steps:
