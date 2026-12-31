@@ -56,14 +56,14 @@ jobs:
           - compare
           - engine sliders
           - new
-          - ask
+          - ask plain
           - play
-          - name
+          - name idea
           - fence
           - put shell login helper
           - inside people
           - stop bring
-          - mechanic room entry idea plain
+          - mechanic room entry
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/ready
