@@ -98,11 +98,11 @@ priv fn change_role(m: Member, user: str, role: str) needs { Shop } fails { bl.F
     if to == .Owner { let _ = run("UPDATE members SET role = 'admin' WHERE workspace = ? AND user = ?", [sql.text(m.workspace), sql.text(m.user)])? }
 }
 
-/// What a helper on their computer does in this workspace ends too, since it has the files of the game.
+/// What a helper on their computer does in this workspace ends too, since it has the files of the game. What the computer built there waits for another one.
 priv fn take_out(m: Member) needs { Shop } fails { bl.Fail } {
     let _ = run("DELETE FROM members WHERE workspace = ? AND user = ?", [sql.text(m.workspace), sql.text(m.user)])?
     for j in rows<JobRow>("$JOB state != 'done' AND place IN (SELECT id FROM computers WHERE user = ?) AND project IN (SELECT id FROM projects WHERE workspace = ?)", [sql.text(m.user), sql.text(m.workspace)])? {
-        finish(j, "", "Whoever asked for this is not in the workspace any more. What the helper had made until then is here.")?
+        let_go(j, "Whoever asked for this is not in the workspace any more. What the helper had made until then is here.")?
     }
 }
 

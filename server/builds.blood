@@ -13,15 +13,15 @@ const NO_COMPUTER: str = "No computer is there to check this"
 @derive(std.Json) priv struct PieceIn { job: str, kind: str, input: str }
 @derive(sql.Row) priv struct Owned { id: str, user: str }
 
-/// Which jobs are for the computers of `many` people. Their names come twice.
+/// Which jobs are for the computers of `many` people. Their names come three times. Whoever left a workspace gets nothing of it any more, also not what they asked for.
 priv fn theirs(many: u64) -> str {
     let marks = std.text.join(Vec.filled<str>(many, "?"), ",")
-    "(author IN ($marks) OR project IN (SELECT p.id FROM projects p JOIN members m ON m.workspace = p.workspace WHERE m.role = 'owner' AND m.user IN ($marks)))"
+    "(author IN ($marks) AND author || ' ' || project IN (SELECT a.user || ' ' || q.id FROM projects q JOIN members a ON a.workspace = q.workspace WHERE a.user IN ($marks)) OR project IN (SELECT p.id FROM projects p JOIN members m ON m.workspace = p.workspace WHERE m.role = 'owner' AND m.user IN ($marks)))"
 }
 
-priv fn twice(users: Vec<str>) -> Vec<sql.Val> {
+priv fn thrice(users: Vec<str>) -> Vec<sql.Val> {
     let out: Vec<sql.Val> = []
-    for _ in 0..2 { for u in users { out.push(sql.text(u)) } }
+    for _ in 0..3 { for u in users { out.push(sql.text(u)) } }
     out
 }
 
@@ -40,7 +40,7 @@ priv fn waits_for_computer(project: str) -> bool needs { Shop, Presence } fails 
     if !Settings.site().builds_elsewhere { return false }
     let users = builders()?
     let values = [sql.text(project)].to_vec()
-    for v in twice(users) { values.push(v.clone()) }
+    for v in thrice(users) { values.push(v.clone()) }
     count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'waiting' AND kind IN ('look', 'play', $CHECKED) AND NOT ${theirs(users.len())}", values)? > 0
 }
 
@@ -50,7 +50,7 @@ priv fn give_piece(b: PieceIn) -> bl.Resp needs { Shop, Presence } fails { bl.Fa
     if !Settings.site().builds_elsewhere || b.kind != "check" && b.kind != "fit" { fail .NotFound }
     let users = builders()?
     let values = [sql.text(j.id)].to_vec()
-    for v in twice(users) { values.push(v.clone()) }
+    for v in thrice(users) { values.push(v.clone()) }
     if count("SELECT COUNT(*) FROM jobs WHERE id = ? AND ${theirs(users.len())}", values)? == 0 { fail .Conflict }
     let id = give_job(j.project, b.kind, j.id, b.input, 0)?
     sign(id, j.author)?
@@ -69,8 +69,8 @@ priv fn let_go(j: JobRow, why: str) needs { Shop } fails { bl.Fail } {
 /// Ends the checks that were for the computers of somebody, when none has taken them and none is there now. Whoever began them would wait for hours.
 priv fn end_untaken(user: str) needs { Shop, Presence } fails { bl.Fail } {
     let users = builders()?
-    let values = twice([user.clone()].to_vec())
-    for v in twice(users) { values.push(v.clone()) }
+    let values = thrice([user.clone()].to_vec())
+    for v in thrice(users) { values.push(v.clone()) }
     for j in rows<JobRow>("$JOB state = 'waiting' AND kind IN ('check', 'fit') AND ${theirs(1)} AND NOT ${theirs(users.len())}", values)? { let_go(j, "")? }
 }
 
@@ -78,7 +78,7 @@ test "a computer builds for whoever connected it, and in the workspaces that the
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("builds")?
         defer std.r#test.TempDir.close_quiet(move t)
-        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", builds_elsewhere: true }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { origin: "http://x", runner_key: "", fence: "on", builds_elsewhere: true }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
             let _ = sql.migrate(migrations())?
             for id in ["ada", "bob"] { let _ = run("INSERT INTO users (id, email, name, created) VALUES (?1, ?1, ?1, 0)", [sql.text(id)])? }
             for (id, user) in [("adas", "ada"), ("bobs", "bob")] { let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES (?1, ?2, ?1, 'k', '', 0, 0)", [sql.text(id), sql.text(user)])? }
@@ -104,6 +104,16 @@ test "a computer builds for whoever connected it, and in the workspaces that the
             let ended = row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ?", [sql.text(alone)])?
             assert ended.state == "done" && ended.trouble.starts_with(NO_COMPUTER)
             assert row<ToldAnswer>("SELECT state, answer, trouble FROM jobs WHERE id = ?", [sql.text(shared)])?.state == "waiting"
+            let _ = run("DELETE FROM jobs", [])?
+            let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES ('adas', 'ada', 'adas', 'k', '', 0, 0)", [])?
+            sign(give_job("p", "look", "", "{}", 1)?, "bob")?
+            assert claim(take, "bobs")?.status == 200
+            // Whoever is not in the workspace any more gets nothing of it, also not what they asked for before.
+            sign(give_job("p", "look", "", "{}", 1)?, "bob")?
+            change_role(enter("ada", "w")?, "bob", "")?
+            assert count("SELECT COUNT(*) FROM jobs WHERE place = 'bobs' AND state != 'done'", [])? == 0
+            assert claim(take, "bobs")?.status == 204
+            for _ in 0..2 { assert claim(Claim { kinds: ["look"], runner: "far-${new_id(4)?}" }, "adas")?.status == 200 }
         }
     }
 }

@@ -251,7 +251,7 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
     let marks = std.text.join(asked.map({ _ => "?" }), ",")
     values.push(sql.text(place))
     let users = if !elsewhere { [] } else if place == "" { builders()? } else { [row<Owned>("SELECT id, user FROM computers WHERE id = ?", [sql.text(place)])?.user.clone()].to_vec() }
-    for v in twice(users) { values.push(v.clone()) }
+    for v in thrice(users) { values.push(v.clone()) }
     let whose = if place != "" { "(place = ? OR place = '' AND kind != 'ask' AND ${theirs(users.len())})" } else if elsewhere { "place = ? AND (kind NOT IN ($CHECKED) OR ${theirs(users.len())})" } else { "place = ?" }
     // Two of these at the same moment would each begin from a game that the other one changes.
     let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND $whose AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
