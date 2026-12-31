@@ -1,7 +1,7 @@
 import type { IconNode } from 'bloodicons/nodes'
 import { AudioLines, Box, Clapperboard, Gamepad2, Grid3x3, Palette, Sun } from 'bloodicons/nodes'
 import { createSignal, onCleanup } from 'solid-js'
-import { get, type Part, type State, type Version, type Whole, why } from './api'
+import { get, type Part, post, type State, type Version, type Whole, why } from './api'
 import { pick } from './me'
 
 /** The kinds of parts, in the order of the menu. */
@@ -16,6 +16,9 @@ export const KINDS: { kind: string; one: string; many: string; icon: IconNode }[
 ]
 export const kindOf = (kind: string) => KINDS.find((k) => k.kind === kind)
 
+/** So many milliseconds until it listens again. */
+const AGAIN = 3000
+
 /** A project that is open. The server says when something changed, and then all of it is loaded again. */
 export function open(id: string) {
   const [now, setNow] = createSignal<Whole>()
@@ -24,6 +27,7 @@ export function open(id: string) {
   const [ahead, setAhead] = createSignal(0)
   let asks: Promise<void> | undefined
   let more = false
+  let left = false
   /** Loads it, and ends when what is here is as new as this question. Several changes in a moment are one question. */
   const again = () => {
     if (asks) {
@@ -35,6 +39,8 @@ export function open(id: string) {
         more = false
         try {
           const next = await get<Whole>(`/projects/${id}`)
+          // Whoever left it meanwhile may be in another workspace by now.
+          if (left) return
           setLost('')
           setAhead(next.now - Date.now())
           setNow(() => next)
@@ -47,11 +53,32 @@ export function open(id: string) {
     })()
     return asks
   }
-  const line = new EventSource(`/api/projects/${id}/live`)
-  line.onopen = () => again()
-  line.addEventListener('changed', () => again())
-  onCleanup(() => line.close())
+  let line: EventSource
+  let later: ReturnType<typeof setTimeout> | undefined
+  const listen = () => {
+    line = new EventSource(`/api/projects/${id}/live`)
+    line.onopen = () => again()
+    line.addEventListener('changed', () => again())
+    // The browser tries again by itself, but not after a wrong answer, such as that of a proxy while the studio starts.
+    line.onerror = () => {
+      if (line.readyState !== EventSource.CLOSED) return
+      clearTimeout(later)
+      later = setTimeout(listen, AGAIN)
+    }
+  }
+  listen()
+  onCleanup(() => {
+    left = true
+    clearTimeout(later)
+    line.close()
+  })
   again()
+  /** Asks the server to do something, and ends when the page shows what came of it. So nobody can press the same button twice in between. */
+  const tell = async <T = unknown>(path: string, body?: unknown) => {
+    const got = await post<T>(path, body)
+    await again()
+    return got
+  }
 
   const portrait = (part: string) => now()?.portraits.find((p) => p.part === part)?.picture ?? ''
   const versions = (part: string) => now()?.versions.filter((v) => v.part === part && v.state !== 'out') ?? []
@@ -59,7 +86,7 @@ export function open(id: string) {
   const may = () => now()?.role !== 'viewer'
   /** Whether one may decide about the project itself. */
   const leads = () => now()?.role === 'owner' || now()?.role === 'admin'
-  return { id, now, lost, again, ahead, portrait, versions, may, leads }
+  return { id, now, lost, again, tell, ahead, portrait, versions, may, leads }
 }
 export type Project = ReturnType<typeof open>
 

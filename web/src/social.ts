@@ -1,4 +1,5 @@
 import { post } from './api'
+import { leaveTo } from './route'
 
 export type Kind = 'github' | 'google'
 export const SERVICES: Record<Kind, string> = { github: 'GitHub', google: 'Google' }
@@ -12,7 +13,7 @@ export async function leave(kind: Kind, next: string, first = '') {
   const { url, key } = await post<{ url: string; key: string }>('/leave', { kind })
   const begun: Begun = { key, next, first }
   sessionStorage.setItem(kind, JSON.stringify(begun))
-  location.href = `${url}&prompt=select_account`
+  return leaveTo(`${url}&prompt=select_account`)
 }
 
 /** Ends what `leave` began, and says where they wanted to go. */

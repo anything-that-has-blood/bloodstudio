@@ -2,7 +2,7 @@ import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
-import { why } from './api'
+import { whenOut, why } from './api'
 import './look.css'
 import { lookAgain, me } from './me'
 import { FromGitHub } from './pages/github'
@@ -24,6 +24,8 @@ function App() {
     )
   onSettled(() => {
     look()
+    // A login ends at some time. Then the page asks for a new one, and not only says that it cannot go on.
+    whenOut(() => me()?.inside && look())
   })
   const at = createMemo(() => path().split('/').filter(Boolean))
   const first = () => at()[0] ?? ''

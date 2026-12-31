@@ -154,13 +154,28 @@ const words: Record<number, string> = {
   429: 'That was too often. Wait a moment.',
 }
 
+/** A proxy in between may answer with a page of its own. */
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text || 'null')
+  } catch {
+    throw new Refused(502, 'Something between here and the studio gave a wrong answer. Try again.')
+  }
+}
+
 const said = (status: number, text: string): string => {
   if (status !== 422) return words[status] ?? 'Something went wrong in the studio. Try again.'
-  const first = (JSON.parse(text) as { fields?: { field: string; message: string }[] }).fields?.[0]
+  const first = (parsed(text) as { fields?: { field: string; message: string }[] } | null)?.fields?.[0]
   return first?.message ?? 'Something in there is not right.'
 }
 
 const PATIENCE = 30_000
+
+let out = () => {}
+/** What to do when the server does not know somebody any more. */
+export const whenOut = (look: () => void) => {
+  out = look
+}
 
 let csrf = ''
 export const trust = (token: string) => {
@@ -184,8 +199,9 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
     const status = stop.aborted ? 408 : 0
     throw new Refused(status, words[status] ?? '')
   }
+  if (res.status === 401) out()
   if (!res.ok) throw new Refused(res.status, said(res.status, text))
-  return JSON.parse(text || 'null')
+  return parsed(text) as T
 }
 
 export const get = <T>(path: string) => ask<T>('GET', path)
