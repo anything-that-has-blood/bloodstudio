@@ -457,10 +457,11 @@ priv fn new_part(p: ProjectRow, b: NewPartBody, user: str) -> bl.Resp needs { Sh
     let id = plain_name(b.name)
     if b.name.trim() == "" { fail bl.invalid("name", "Give it a name, such as Double jump.") }
     if id == "" || b.name.len() > 60 { fail bl.invalid("name", "Give it a short name with some letters from a to z.") }
-    if (try part_of(p, id)) is .Ok(_) { fail bl.invalid("name", "There is a part with this name already.") }
+    // One whose versions were all thrown away is nowhere to be seen, so its name is free.
+    if list_of<Part>(p.parts).any({ one => one.id == id }) || count("SELECT COUNT(*) FROM versions WHERE project = ? AND part = ? AND state != 'out'", [sql.text(p.id), sql.text(id)])? > 0 { fail bl.invalid("name", "There is a part with this name already.") }
     let owns = list_of<Code>(p.code).map({ c => c.file.clone() })
     let part = Part { id: id.clone(), kind: "mechanic", name: b.name.trim().clone(), about: "", address: "${p.program}#$id", owns }
-    let _ = run("INSERT INTO drafts (project, id, part) VALUES (?, ?, ?)", [sql.text(p.id), sql.text(id), sql.text(std.json.encode(part))])?
+    let _ = run("INSERT INTO drafts (project, id, part) VALUES (?, ?, ?) ON CONFLICT (project, id) DO UPDATE SET part = excluded.part", [sql.text(p.id), sql.text(id), sql.text(std.json.encode(part))])?
     let version = begin_helper(p, part, AskBody { from: "", words: b.words.clone(), minutes: b.minutes }, user)?
     bl.Resp.json(201, NewPartAnswer { id: version, part: id })
 }

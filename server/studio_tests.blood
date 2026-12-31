@@ -105,6 +105,24 @@ test "somebody who looks for a game twice does not load it twice at the same tim
     }
 }
 
+test "the name of a new part is free again when all its versions are thrown away" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("draft")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { signup_allow: "", ..A_SITE.clone() }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made, helpers) VALUES ('adas', 'ada', 'adas', 'k', '', 0, 0, '[\"claude\"]')", [])?
+            Presence.pulse("adas", now_ms())
+            let body = NewPartBody { name: "Double jump", words: "Jump again in the air", minutes: 5 }
+            assert new_part(project_of("p")?, body, "ada")?.status == 201
+            assert (try new_part(project_of("p")?, body, "ada")) is .Err(.Validation(_))
+            let _ = run("UPDATE versions SET state = 'out'", [])?
+            assert new_part(project_of("p")?, body, "ada")?.status == 201
+            assert count("SELECT MAX(number) FROM versions WHERE part = 'double-jump'", [])? == 2
+        }
+    }
+}
+
 test "work that takes long is not begun a second time" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("long")?
