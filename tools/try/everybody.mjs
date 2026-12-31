@@ -262,7 +262,7 @@ await walk({
     await open(page, screens['A helper at work'])
     await dialog(page, page.getByRole('button', { name: 'Say something' }), true)
     await open(page, screens.Idea)
-    await dialog(page, page.getByRole('button', { name: 'Do it now' }), true)
+    await dialog(page, page.getByRole('button', { name: 'Do it now' }).first(), true)
   },
   'so does a dialog whose work is done': async () => {
     await open(page, screens['A helper at work'])

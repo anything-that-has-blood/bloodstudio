@@ -106,7 +106,8 @@ await walk({
     await page.goto(`${studio.home}/open`)
     await page.getByLabel('Folder or address').fill(`http://${at}/you/game`)
     await page.getByRole('button', { name: 'Open it' }).click()
-    await page.getByText('It is private, or the address is wrong.').waitFor()
+    // The pictures of the game before may be in the making, and this waits for its turn.
+    await page.getByText('It is private, or the address is wrong.').waitFor({ timeout: 60_000 })
     await page.getByText('gh auth login').waitFor()
     assert.equal(await page.getByText(/fatal|terminal prompts/).count(), 0)
     await shoot(page, 'private')

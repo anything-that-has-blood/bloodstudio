@@ -1,13 +1,14 @@
 // Row 1.1: a game may lie in a folder of a repository that holds more. Only that folder counts, and nothing beside it changes.
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { engines, git } from './game.mjs'
 import { shoot, soundFor, start, until, visit, walk } from './kit.mjs'
 import { many } from './many.mjs'
 import { ask, work } from './part.mjs'
 
-const top = many()
+// On a Mac the folder for temporary files has two names, and the studio says the true one.
+const top = realpathSync(many())
 const inside = join(top, 'three-embers')
 let studio
 let page
