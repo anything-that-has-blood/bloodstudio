@@ -1,0 +1,135 @@
+/// Tries what the runner does with files and histories, in repositories that are made for it and cleared away again.
+namespace runner
+
+/// Runs a few words of the shell in a folder. They have to work.
+priv fn sh(folder: str, script: str) -> str needs { Tools } fails { Trouble } {
+    let got = run(folder, ["sh", "-c", "set -e; export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@a; $script"], NO_PROMPT, 60)?
+    if !got.good { fail Trouble { why: "$script: ${got.text()} ${got.err}" } }
+    got.text().trim().clone()
+}
+
+priv fn job_of(id: str, folder: str) -> Job { Job { id: id.clone(), project: "p", kind: "put", folder: folder.clone(), input: "" } }
+
+/// A folder of its own for one test, with a game in `game`.
+priv fn new_place() -> str needs { Tools } fails { Trouble } {
+    let top = sh("/", "mktemp -d")?
+    std.sys.Fs.make_dir_all("$top/game/game") ?? ()
+    std.sys.write_text("$top/game/game/game.blood", GAME) ?? ()
+    let _ = sh("$top/game", "git init -q -b main; mkdir -p docs/deep assets; echo a > docs/a.md; echo b > docs/deep/b.md; echo bell > assets/bell.ogg; echo run > run.sh; chmod 755 run.sh; ln -s run.sh link; echo > game/package.blood; echo > game/cases.blood; echo Read > README.md; git add -A; git commit -q -m first")?
+    top
+}
+
+priv fn making_in(repo: Repo, base: str) -> Making {
+    let part = Part { id: "walk", kind: "mechanic", name: "Walk", owns: ["game/game.blood#Play.move_ranger"] }
+    let a = AskIn { version: "v", commit: "", program: "", part: part.clone(), words: "", until: 0, helper: Tool { kind: "own" } }
+    Making { job: job_of("j", repo.folder), a, repo: repo.clone(), base: base.clone(), seen: base.clone(), owns: part.owns.clone() }
+}
+
+/// What a helper did in a copy, as `script`, and what the fence leaves of it: the changed files, what was held, and the mode of `run.sh`.
+priv fn fenced(script: str) -> (Vec<str>, Vec<str>) needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let repo = repo_of("$top/game")?
+    let slot = take_slot("$top/copies", repo)?
+    let got = try {
+        slot.files(repo.head()?)?
+        let base = slot.tree()?
+        let _ = sh(slot.path, script)?
+        slot.hold()?
+        let held = making_in(repo, base).fence(slot)?
+        (repo.git(["diff-tree", "-r", "--name-only", base, slot.tree()?])?.text().trim().split("\n").filter({ f => f != "" }), held.map({ h => h.file.clone() }))
+    }
+    give_back(move slot)
+    std.sys.Fs.remove_tree(top) ?? ()
+    match got { .Ok(g) => (g.0.clone(), g.1.clone()), .Err(e) => fail e }
+}
+
+priv fn check_fence() needs { Tools } fails { Trouble } {
+    let own = "sed 's/me.pace = WALK/me.pace = 9.0/' game/game.blood > x; mv x game/game.blood"
+    let wrong = ""
+    for (script, held) in [
+        ("rm -r docs", "docs/a.md,docs/deep/b.md")
+        ("rm -r docs; echo no > docs", "docs,docs/a.md,docs/deep/b.md")
+        ("rm assets/bell.ogg; mkdir assets/bell.ogg; echo no > assets/bell.ogg/x", "assets/bell.ogg")
+        ("chmod 644 run.sh", "run.sh")
+        ("rm link; echo no > link", "")
+        ("mkdir -p tools; echo no > tools/x; echo 'tools/' > .gitignore", ".gitignore,tools/x")
+        ("mkdir -p assets/new; echo tune > assets/new/a.ogg; git init -q assets/new", "")
+        ("chmod 755 game/game.blood", "")
+    ] {
+        let wanted = if script.contains("assets/new") { "assets/new/a.ogg,game/game.blood" } else { "game/game.blood" }
+        match (try fenced("$own; $script")) {
+            .Ok(g) => {
+                if std.text.join(g.0, ",") != wanted { wrong.push("$script\n  leaves ${std.text.join(g.0, ",")}\n") }
+                for h in held.split(",") { if h != "" && !g.1.contains(h) { wrong.push("$script\n  says nothing of $h\n") } }
+            }
+            .Err(e) => wrong.push("$script\n  ${e.why}\n")
+        }
+    }
+    if wrong != "" { fail Trouble { why: wrong } }
+}
+
+/// What a person took out of the history again, and has only in the folder, stays there when the next version goes in.
+priv fn check_own_work() needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let folder = "$top/game"
+    let two = sh(folder, "echo two > docs/a.md; git commit -qam two; git rev-parse HEAD; git reset -q --hard HEAD~1")?
+    let three = sh(folder, "echo three > README.md; git commit -qam three; git rev-parse HEAD; git reset -q --hard HEAD~1")?
+    let repo = repo_of(folder)?
+    repo.advance(job_of("one", folder), two)?
+    if !repo.did(job_of("one", folder))? { fail Trouble { why: "Nobody knows that it is in." } }
+    let _ = sh(folder, "git reset -q HEAD~1")?
+    repo.advance(job_of("two", folder), three)?
+    let got = sh(folder, "cat docs/a.md README.md")?
+    std.sys.Fs.remove_tree(top) ?? ()
+    if got != "two\nthree" { fail Trouble { why: "The folder has: $got" } }
+}
+
+/// A backup brings each history back: also one that is not whole, and one of which an older state is open.
+priv fn check_backup() needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let _ = sh(top, "cd game; echo two > README.md; git commit -qam two; cd ..; git clone -q --depth 1 \"file://$top/game\" short; git clone -q game old; cd old; git checkout -q HEAD~1")?
+    let states = "git rev-parse HEAD; git for-each-ref --format='%(refname) %(objectname)' refs/heads; git log --all --format=%s"
+    let why = ""
+    for name in ["game", "short", "old"] {
+        let one = pack_game("$top/$name", "$top/$name.bundle")?
+        match (try unpack_game("$top/$name.bundle", "$top/$name.back", one)) {
+            .Ok(to) => { let (was, now) = (sh("$top/$name", states)?, sh(to, states)?); if was != now { why = "$name was $was, and is $now" } }
+            .Err(e) => why = "$name: ${e.why}"
+        }
+    }
+    std.sys.Fs.remove_tree(top) ?? ()
+    if why != "" { fail Trouble { why } }
+}
+
+priv fn test_env() -> std.sys.EnvPatch { std.sys.EnvPatch.new().set("WORK", "/tmp/studio-tests") catch { _ => std.sys.EnvPatch.new() } }
+
+priv fn why_not_so(got: Result<(), Trouble>) -> str { match got { .Ok(_) => "", .Err(e) => e.why.clone() } }
+
+test "files and histories stay whole, whatever a helper or a person does" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.Env.Overlay(test_env()) } {
+            provide { http.DnsLookup } {
+                provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+                    provide { Home.At("http://127.0.0.1:1", "", 1) } {
+                        let wrong = "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}"
+                        if wrong != "" { std.sys.Stdio.eprintln(wrong) }
+                        assert wrong == ""
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a letter that arrives in two pieces stays whole" {
+    let repo = Repo { git: "", folder: "", top: "", inner: "" }
+    let m = making_in(repo, "")
+    let all = std.slice.to_vec(std.bytes.of_str("{\"say\":\"one\"}\n{\"say\":\"café\"}\n"))
+    let cut = all.len() - 4
+    m.heard.push_bytes(all[0..cut])
+    let _ = m.hear()
+    assert m.last == "one"
+    m.heard.push_bytes(all[cut..])
+    let _ = m.hear()
+    assert m.last == "café"
+}

@@ -293,7 +293,9 @@ priv fn failed_in(text: str) -> (Vec<str>, Vec<str>) {
         if line.contains("case timed out after") { late = true }
         let at = (line.find("rerun: blood test '") ?? continue) + "rerun: blood test '".len()
         let name = (line[at..].clone().split("'"))[0].clone()
-        let shown = "“${name[(name.find(".") ?? 0) + 1..]}”"
+        // A game can say this line as well.
+        if name == "" { continue }
+        let shown = "“${if name.contains(".") { name[(name.find(".") ?? 0) + 1..].clone() } else { name }}”"
         if late { slow.push(shown) } else { failed.push(shown) }
         late = false
     }

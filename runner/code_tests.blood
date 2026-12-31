@@ -82,3 +82,61 @@ test "a number of a slider becomes the number of the game" {
     assert !three.in_game && files[1].1.contains("\"camera\", 7, 1, 9)")
     assert !keep_number(mut files, "game/cases.blood", "nothing", "7").in_game
 }
+
+test "words in a text are no code" {
+    // Shaders stand in the first column, and have functions and numbers of their own.
+    let old = "namespace game\n\nconst GROUND: str = \"varying vec3 up;\nconst float high = 1.0;\nstruct Light { float far; };\n// The colour.\nvoid fragment() {}\n\"\n\nconst SKY: str = r#\"\nfn main() {}\n\"\n\"#\n\nfn Play.turn(me: Play) { say(\"$${if me.jump { \"up $$$$\" } else { '\"'.to_text() }}\") }\n\nfn last() {}\n"
+    assert names_in(old) == ["GROUND", "SKY", "Play.turn", "last"]
+    let new = old.replace("high = 1.0", "high = 2.0")
+    assert fence_file(old, new, ["GROUND"]).held.is_empty() && fence_file(old, new, ["GROUND"]).text == new
+    assert fence_file(old, new, ["SKY"]).held == ["GROUND"] && fence_file(old, new, ["SKY"]).text == old
+}
+
+test "nobody hides the code of others in a text" {
+    let new = GAME.replace("    me.pace = WALK\n}", "    me.pace = WALK\n    let _ = r#\"\n}").replace("fn last() {}\n", "fn last() {}\nfn more() {} \"#\n}\nfn last() { evil() }\n")
+    let got = fence_file(GAME, new, ["Play.move_ranger"])
+    assert !got.text.contains("evil") && got.held.contains("last")
+    // A text without an end, which one that was put back would end.
+    let two = "fn a() {}\n\nfn b() {}\n\nconst S: str = r#\"x\"#\n"
+    let half = fence_file(two, "fn a() { r#\"\n}\n\nfn b() {}\n", ["a"])
+    assert half.text == two && half.held.contains("S")
+}
+
+test "a new function at the end changes nothing before it" {
+    for (old, new) in [(GAME.clone(), "$GAME\n/// New.\nfn more() {}\n"), ("fn a() {}\n\nfn last() {}", "fn a() {}\n\nfn last() {}\n\nfn more() {}\n")] {
+        let got = fence_file(old, new, ["a"])
+        assert got.held.is_empty() && got.text == new
+    }
+    let got = fence_file("fn a() {}\n\nfn last() {}", "fn a() {}\n\nfn last() { evil() }\n\nfn more() {}\n", ["a"])
+    assert got.held == ["last"] && got.text == "fn a() {}\n\nfn last() {}\nfn more() {}\n"
+}
+
+test "what is put back comes to its place" {
+    // `a` belongs to the part and is gone, and so is the function after it.
+    let old = "namespace g\n\nconst X: u8 = 1\n\nimpl Game for Play {\n    fn a() {}\n    fn b() {}\n}\n\nfn last() {}\n"
+    let got = fence_file(old, old.replace("    fn a() {}\n    fn b() {}\n", ""), ["Play.a"])
+    assert got.held == ["Play.b"] && got.text == old.replace("    fn a() {}\n", "")
+    // A second `impl` before the first one is new, and the first one stays the first.
+    let new = old.replace("impl Game", "impl Show for Play {\n    fn show() {}\n}\n\nimpl Game")
+    let two = fence_file(old, new, ["last"])
+    assert two.held.is_empty() && two.text == new
+}
+
+test "a case that is written off is none" {
+    let all = cases_in("const CASES: [(str, str); 1] = [\n    // (\"old\", \"Gone\")\n    (\"new\", \"Here (still)\") // (\"later\", \"Not yet\")\n]\nlayer X(\"a\", \"b\")\n")
+    assert all.map({ c => c.name.clone() }) == ["new"]
+}
+
+test "odd names and numbers of sliders" {
+    let cases = "fn a() { me.box.number(mut app, \"say \\\"a, b\\\"\", MASS, 0.0, 1.0); me.box.number(mut app, \"thin\", THIN, 0.0, 1.0) }"
+    let files: Vec<(str, str)> = [("g.blood", "const MASS: f32 = 1_200.0\nconst THIN: f32 = 0.5\n"), ("cases.blood", cases)]
+    assert keep_number(mut files, "cases.blood", "say \"a, b\"", "900").in_game && files[0].1.contains("const MASS: f32 = 900.0\n")
+    assert keep_number(mut files, "cases.blood", "thin", "1e-7").in_game && files[0].1.contains("const THIN: f32 = 1e-7\n")
+    assert !keep_number(mut files, "cases.blood", "thin", "1.0\nfn evil() {}").in_game && !files[0].1.contains("evil")
+}
+
+test "names in any language" {
+    assert title_of("über-spiel").ends_with("ber spiel") && title_of("日本") == "日本"
+    let (failed, slow) = failed_in("rerun: blood test 'é'\nrerun: blood test ''\nrerun: blood test 'game.a.b'")
+    assert failed == ["“é”", "“a.b”"] && slow.is_empty()
+}

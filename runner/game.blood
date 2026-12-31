@@ -36,7 +36,9 @@ priv fn folder_of(path: str) -> str { let end = path.rfind("/") ?? 0; path[0..en
 priv fn title_of(name: str) -> str {
     let words = name.replace("_", " ").replace("-", " ").trim().clone()
     if words == "" { return "Part" }
-    "${words[0..1].upper()}${words[1..]}"
+    let first: u64 = 1
+    while !words.is_char_boundary(first) { first += 1 }
+    "${words[0..first].upper()}${words[first..]}"
 }
 
 /// A name for addresses and for Git.
