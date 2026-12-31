@@ -33,9 +33,10 @@ priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Hos
     let c = std.json.decode<Connected>(std.sys.Fs.read_text(file) ?? "") catch { _ => fail Trouble { why: "This computer is not connected to $address yet. The settings of the studio there show the command for it." } }
     if runner.is_known(address, c.key) == .Some(false) { fail Trouble { why: "The studio at $address does not know this computer any more. To connect it again, make a new code in its settings." } }
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
-    let work = std.sys.Env.var_non_empty("WORK") ?? "$data/far/$name"
+    let work = whole_path(env("WORK", "$data/far/$name"))
     // The engines are the same for each studio, and a studio on this computer has them too.
-    let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work), ("ENGINES", std.sys.Env.var_non_empty("ENGINES") ?? "$data/work/engines"), ("FENCE", "")]
+    let engines = whole_path(env("ENGINES", "$data/work/engines"))
+    let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work), ("ENGINES", engines), ("FENCE", "")]
     let helpers: Vec<Helper> = Vec.new_linear()
     // The first one ends when the studio does not know this computer any more, and with it all of them.
     for (lane, who) in [("beat", "beat"), ("far", "far-1"), ("far", "far-2"), ("far hands", "far-3"), ("far hands and warm", "far-4")] {
