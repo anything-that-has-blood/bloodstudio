@@ -90,3 +90,34 @@ test "a helper that waited gets the minutes that people gave it, and not those t
         }
     }
 }
+
+test "somebody who looks for a game twice does not load it twice at the same time" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("again")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let _ = run("UPDATE projects SET head = '', source = 'https://github.com/you/game' WHERE id = 'p'", [])?
+            again(project_of("p")?, "ada")?
+            again(project_of("p")?, "bob")?
+            assert count("SELECT COUNT(*) FROM jobs WHERE kind = 'bring'", [])? == 1
+        }
+    }
+}
+
+test "work that takes long is not begun a second time" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("long")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let job = give_job("p", "engine", "", "{}", 1)?
+            assert next_job(["engine"])? is .Some(_)
+            // Loading the engine and Blood, the build and the checks may take 80 minutes together.
+            let _ = run("UPDATE jobs SET beat = ?", [sql.int(now_ms() - 80 * 60_000)])?
+            assert next_job(["engine"])? is .None && running(job)?.tries == 1
+            let _ = run("UPDATE jobs SET beat = ?", [sql.int(now_ms() - 180 * 60_000)])?
+            assert next_job(["engine"])? is .Some(_)
+        }
+    }
+}

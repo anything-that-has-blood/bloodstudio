@@ -51,8 +51,9 @@ pub layer Presence.Memory: Presence {
     fn pulse(computer: str, at: i64) { pulses.with({ mut all => { all.insert(computer.clone(), at); () } }) }
 }
 
-/// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name.
-const SILENCE_MS: i64 = 1_800_000
+/// A runner that was not heard of for so long is gone. One that starts again says so earlier, with its name. All steps of a job have their own limits, and this is longer
+/// than all of them: bringing a newer engine may load for half an hour, and then builds and checks the game.
+const SILENCE_MS: i64 = 7_200_000
 const MOST_TRIES: i64 = 3
 /// When all of the studio ended, it was rarely because of this job.
 const MOST_STARTS: i64 = 10
