@@ -1,10 +1,11 @@
 Workspace {
     members: ["cli", "runner", "server"]
-    toolchain: "0.0.25"
+    toolchain: "0.0.28"
     grants: [
         // The library for logins can keep accounts by itself. The studio does not use that part.
-        Grant { via: ["bl.auth", "bl.db"], caps: [.Clock, .Net, .Scheduler] }
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", path: "packages/db" }, via: ["bl.auth", "bl.db"], caps: [.Clock, .Net, .Scheduler] }
+        Grant { source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", path: "packages/orm" }, via: ["bl.auth", "bl.orm"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

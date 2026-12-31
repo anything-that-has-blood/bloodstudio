@@ -20,7 +20,7 @@ priv struct Model { begins: str, at: str, key: str, header: str, before: str, ma
 /// What the gate goes by. `tickets` is the folder with the tickets that count, and `refused` the one that says who wanted what.
 priv struct Rules { models: Vec<Model>, more: str, tickets: str, refused: str }
 
-pub bundle Gate = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup }
+pub bundle Gate = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup, tls.Tls }
 
 priv fn models() -> Vec<Model> needs { std.sys.Env } {
     [
@@ -35,7 +35,7 @@ pub fn keep_gate() needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
     let rules = Rules { models: models(), more: std.sys.Env.var("HELPER_HOSTS") ?? "", tickets: tickets(), refused: refused() }
     std.sys.Fs.make_dir_all(rules.refused) catch { _ => fail Trouble { why: "The folder ${rules.refused} cannot be made." } }
     let door = std.sys.Net.listen(here, std.sys.ListenOptions {}) catch { _ => fail Trouble { why: "Port $GATE_PORT is in use, which the gate of the helpers needs." } }
-    provide { http.DnsLookup } {
+    provide { tls.Unaudited, http.DnsLookup } {
         std.tasks.for_n_unordered(AT_ONCE, AT_ONCE, { _ =>
             while true {
                 let fd = std.sys.Net.accept(door) catch { _ => { std.sys.Clock.sleep(std.time.millis(50)); continue } }
@@ -54,12 +54,12 @@ priv enum Way { Open { wire: tls.io.Wire }, Safe { stream: tls.io.Stream } }
 priv enum Heard { Some, Nothing, End }
 priv struct Broken {}
 
-priv fn Way.end(move w: Way) needs { std.sys.Net } { match move w { .Open { wire } => tls.io.Wire.close(move wire), .Safe { stream } => tls.io.Stream.close(move stream) } }
+priv fn Way.end(move w: Way) needs { std.sys.Net, tls.Tls } { match move w { .Open { wire } => tls.io.Wire.close(move wire), .Safe { stream } => tls.io.Stream.close(move stream) } }
 
 priv fn Way.fd(w: Way) -> i32 { match w { .Open { wire } => wire.borrow().raw_fd(), .Safe { stream } => stream.borrow_fd().raw_fd() } }
 
 /// Takes what has come in, without waiting.
-priv fn hear_from(move w: Way, mut into: std.bytes.Bytes) -> (Way, Heard) needs { std.sys.Net } {
+priv fn hear_from(move w: Way, mut into: std.bytes.Bytes) -> (Way, Heard) needs { std.sys.Net, tls.Tls } {
     match move w {
         .Open { wire } => {
             let got: Heard = match wire.receive() { .Moved { .. } => { wire.take_read(mut into); .Some }, .Blocked => .Nothing, _ => .End }
@@ -74,7 +74,7 @@ priv fn hear_from(move w: Way, mut into: std.bytes.Bytes) -> (Way, Heard) needs 
 }
 
 /// Sends all of it. False: nobody is there any more.
-priv fn say_to(move w: Way, bytes: [u8]) -> (Way, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn say_to(move w: Way, bytes: [u8]) -> (Way, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     match move w {
         .Open { wire } => {
             wire.queue_write(bytes)
@@ -116,7 +116,7 @@ priv fn is_ready(fds: Vec<i32>, writes: bool, patience: u64) -> bool needs { std
 }
 
 /// Carries both ways until one side ends or nobody has said anything for long.
-priv fn carry(move a: Way, move b: Way) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn carry(move a: Way, move b: Way) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     loop {
         let words = std.bytes.Bytes.new()
         let (b2, from_b) = hear_from(move b, mut words)
@@ -160,7 +160,7 @@ priv fn protect(move w: Way, host: str) -> Option<Way> needs { Gate } {
     let (roots, name, chance) = move ready
     let seed: [u8; 32] = [0; 32]
     for i in 0..32 { seed[i] = chance[i] }
-    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, 15_000)
+    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, 15_000) catch { _ => return .None }
     loop {
         match (tls.io.Handshake.drive(move hands, std.sys.Clock.now() / 1_000_000) catch { _ => return .None }) {
             .Waiting { hs } => {

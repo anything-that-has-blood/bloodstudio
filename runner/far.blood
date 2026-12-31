@@ -194,7 +194,7 @@ pub fn is_known(address: str, key: str) -> Option<bool> needs { std.sys.Host, st
 
 /// Why nobody answers there, for the person who wants to connect.
 priv fn why_not(address: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
-    provide { http.DnsLookup } {
+    provide { tls.Unaudited, http.DnsLookup } {
         provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
             try { let _ = http.Client.execute(http.ClientRequest.get("$address/health"))?; "The studio at $address does not answer this. Try again." } catch {
                 http.ClientError.Request { kind, .. } => match kind {
@@ -209,7 +209,7 @@ priv fn why_not(address: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
 }
 
 priv fn post_once(address: str, key: str, path: str, body: str) -> (u16, str) needs { std.sys.Host, std.tasks.Tasks } {
-    provide { http.DnsLookup } {
+    provide { tls.Unaudited, http.DnsLookup } {
         provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
             provide { Home.At(address.clone(), key.clone(), 1) } { Home.post(path, body) }
         }

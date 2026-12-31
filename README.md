@@ -13,7 +13,7 @@ Written in [Blood](https://github.com/anomalyco/blood), with [bloodline](https:/
 
 ## Work on it
 
-Needs Blood 0.0.25, Clang, Node 22 or newer, and Chromium.
+Needs Blood 0.0.28, Clang, Node 22 or newer, and Chromium.
 
 ```sh
 sh tools/check.sh                # everything that has to hold before a push
