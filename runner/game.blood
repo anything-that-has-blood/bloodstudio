@@ -115,13 +115,45 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
             parts.push(Part { id: id_of(f), kind: kind.clone(), name: title_of(name[0..name.len() - ending.len() - 1]), about, address: "$program#$f", owns })
         }
     }
+    tell_apart(mut parts)
     // What a person said about a part counts more than what was found.
-    let listed = std.json.decode<Listed>(repo.file(commit, LIST)? ?? "") ?? Listed { parts: [] }
+    let listed = Listed { parts: listed_in(repo.file(commit, LIST)? ?? "") ?? [] }
     for i in 0..parts.len() { if listed.parts.find({ l => l.id == parts[i].id }) is .Some(l) { parts[i] = l.clone() } }
     for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
     // Only a file cases.blood brings the sandbox, and nothing else goes to an address.
     if cases is .None { for i in 0..parts.len() { parts[i].address = "" } }
     Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files).map({ f => repo.package(commit, f)? }), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }), idea: (repo.file(commit, IDEA)? ?? "").trim().clone(), look: (repo.file(commit, LOOK)? ?? "").trim().clone(), past: past_of(repo, commit)?, unsent: unsent_of(repo, commit) }
+}
+
+/// What `studio.json` says about the parts.
+priv fn listed_in(text: str) -> Vec<Part> fails { Trouble } {
+    if text.trim() == "" { return [] }
+    (std.json.decode<Listed>(text) catch { e => fail Trouble { why: "The file $LIST in the game cannot be read, so nothing was changed in it. Correct it or take it away first: $e" } }).parts.clone()
+}
+
+/// Gives each part a name of its own for addresses. Letters beyond a to z are lost in one, so two parts can come out the same, or without any.
+priv fn tell_apart(mut parts: Vec<Part>) {
+    let used: Vec<str> = []
+    for i in 0..parts.len() {
+        if parts[i].id == "" || used.contains(parts[i].id) {
+            let more = std.text.to_hex(std.slice.to_vec(std.crypto.sha256(std.bytes.of_str(parts[i].address))))[0..8].clone()
+            parts[i].id = if parts[i].id == "" { more } else { "${parts[i].id}-$more" }
+        }
+        used.push(parts[i].id.clone())
+    }
+}
+
+test "each part has a name of its own" {
+    let parts: Vec<Part> = []
+    for f in ["a/日本.ogg", "a/中国.ogg", "a/bell.ogg"] { parts.push(Part { id: id_of(f), kind: "sound", name: "", address: "g#$f" }) }
+    parts.push(Part { id: id_of("跳"), kind: "mechanic", name: "", address: "g#跳" })
+    tell_apart(mut parts)
+    assert parts[0].id == "a-ogg" && parts[1].id.starts_with("a-ogg-") && parts[2].id == "a-bell-ogg" && parts[3].id.len() == 8
+}
+
+test "a list of parts that somebody wrote wrongly is not written over" {
+    assert listed_in("")?.is_empty() && listed_in("{\"parts\":[{\"id\":\"a\",\"kind\":\"sound\",\"name\":\"A\"}]}")?.len() == 1
+    assert (try listed_in("{\"parts\":[{\"id\":\"a\",}]}")) is .Err(_)
 }
 
 /// The newest states of the game. In a repository with more in it, only those that changed the game.
