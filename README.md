@@ -11,6 +11,16 @@ Written in [Blood](https://github.com/anomalyco/blood), with [bloodline](https:/
 **It is not ready to use.** [GOAL.md](GOAL.md) says when it is finished, [PLAN.md](PLAN.md) in which order it is built, and
 [docs/state.md](docs/state.md) how far it is.
 
+## Try it on your own computer
+
+1. Install Blood 0.0.28, Clang, Git and Chrome. Each game is built and shown with them.
+2. For changes in your own words, install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), start it once in a terminal and sign in. Without it you can still look, play, move sliders and compare.
+3. There is no release yet, so build the program from its sources, as the next part says. Then `bin/bloodstudio local`, and open http://localhost:8090.
+4. Open a game that is made with bloodbit and lies in a Git repository. The first time it is built takes a minute or two, later ones a few seconds.
+5. Pick a part, say what should be different, and look at the version that you get. Your game stays as it is until you press "Put it in the game", and "History" takes you back.
+
+The studio works as long as the terminal in which you started it is open. Your projects are in the folder that it names there, and `--data FOLDER` chooses another one.
+
 ## Work on it
 
 Needs Blood 0.0.28, Clang, Node 22 or newer, and Chromium.
