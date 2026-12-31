@@ -56,24 +56,25 @@ export function Shell(props: {
       </header>
       <nav class="left" aria-label="Menu">
         <ul>
-          <For each={props.menu}>
-            {(place) =>
-              place === 'line' ? (
+          <For each={props.menu} keyed={(place) => (place === 'line' ? place : place.to)}>
+            {(place) => {
+              const link = () => place() as Exclude<Place, 'line'>
+              return place() === 'line' ? (
                 <li aria-hidden="true">
                   <hr />
                 </li>
               ) : (
                 <li>
-                  <a href={place.to} aria-current={path() === place.to ? 'page' : undefined}>
-                    <Icon of={place.icon} size={15} />
-                    <span class="text">{place.text}</span>
-                    <Show when={place.count}>
-                      <span class="quiet small">{place.count}</span>
+                  <a href={link().to} aria-current={path() === link().to ? 'page' : undefined}>
+                    <Icon of={link().icon} size={15} />
+                    <span class="text">{link().text}</span>
+                    <Show when={link().count}>
+                      <span class="quiet small">{link().count}</span>
                     </Show>
                   </a>
                 </li>
               )
-            }
+            }}
           </For>
         </ul>
         {props.list}

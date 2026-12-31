@@ -198,6 +198,18 @@ await walk({
     await byKeyboard(page, 'An invitation')
     await page.context().close()
   },
+  'one keeps the place in the menu when something in the game changes': async () => {
+    const page = await come({ width: 1280, height: 800 })
+    await open(page, screens.Overview)
+    const link = page.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'History' })
+    await link.focus()
+    const heard = page.waitForResponse((answer) => answer.url().endsWith(`/api/projects/${studio.id}`) && answer.ok())
+    await ask(studio, 'POST', `/projects/${studio.id}/ideas`, { words: 'Snow in the last wood' })
+    await (await heard).finished()
+    await sleep(300)
+    assert.equal(await focused(page), 'History', 'the link has the keys still')
+    await page.context().close()
+  },
   'the Tab key goes through each screen, and one sees where one is': async () => {
     page = await come({ width: 1280, height: 800 })
     for (const [name, screen] of Object.entries(screens)) {
