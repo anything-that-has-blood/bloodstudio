@@ -93,13 +93,15 @@ const chrome = () =>
 
 /** Lets a computer without a graphics card draw with WebGPU, slowly. */
 const SOFTWARE = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+/** A Mac always has a graphics card, and drawing without it takes most of the processor. */
+const DRAWS = process.platform === 'darwin' ? ['--enable-unsafe-webgpu'] : SOFTWARE
 
 let browser
 const troubles = []
 /** A page of a new visitor. What goes wrong in it fails the walk. */
 export const visit = async ({ width = 1440, height = 900, dark = true, ...more } = {}) => {
   if (!browser) {
-    browser = await chromium.launch({ executablePath: chrome(), args: SOFTWARE })
+    browser = await chromium.launch({ executablePath: chrome(), args: DRAWS })
     atEnd(() => browser.close())
   }
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? 'dark' : 'light', ...more })
