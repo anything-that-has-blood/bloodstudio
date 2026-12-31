@@ -238,7 +238,7 @@ priv fn correct_part(p: ProjectRow, id: str, b: PartBody, user: str) needs { Sho
 @derive(std.Json) priv struct Tool { kind: str, model: str = "", place: str = "" }
 @derive(std.Json) priv struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false }
 @derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
-@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str, alone: bool }
+@derive(std.Json) priv struct PutIn { version: str, commit: str, words: str, tests: Vec<str>, from_: str, alone: bool, part: str = "", again: bool = false }
 @derive(std.Json) priv struct AllowIn { version: str, commit: str, patch: str }
 @derive(std.Json) priv struct AllowOut { commit: str }
 
@@ -382,11 +382,13 @@ priv fn decide_held(id: str, allow: bool, user: str) needs { Shop } fails { bl.F
 }
 
 priv fn put(v: VersionRow, user: str) needs { Shop } fails { bl.Fail } {
-    if v.made == "" || v.state != "new" { fail .Conflict }
+    // One that was in the game before can go in again.
+    let again = v.state == "was in"
+    if v.made == "" || v.state != "new" && !again { fail .Conflict }
     let p = project_of(v.project)?
     let part = part_of(p, v.part)?
     let _ = run("UPDATE versions SET state = 'going in', trouble = '' WHERE id = ?", [sql.text(v.id)])?
-    sign(give_job(p.id, "put", v.id, std.json.encode(PutIn { version: v.id.clone(), commit: v.made.clone(), words: "${part.name}: ${v.words}", tests: list_of<str>(p.tests), from_: if is_away(p.source) { p.source.clone() } else { "" }, alone: !is_lent(user, p.workspace)? }), 1)?, v.author)?
+    sign(give_job(p.id, "put", v.id, std.json.encode(PutIn { version: v.id.clone(), commit: v.made.clone(), words: "${part.name}: ${v.words}", tests: list_of<str>(p.tests), from_: if is_away(p.source) { p.source.clone() } else { "" }, alone: !is_lent(user, p.workspace)?, part: v.part.clone(), again }), 1)?, v.author)?
 }
 
 /// Out of sight, but still there: `is_back` brings it back.
@@ -549,7 +551,10 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
         }
         "put" => {
             let v = version_of(j.about)?
-            if bad { let _ = run("UPDATE versions SET state = 'new', trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(v.id)])? } else {
+            if bad {
+                let before = if (std.json.decode<PutIn>(j.input) ?? return).again { "was in" } else { "new" }
+                let _ = run("UPDATE versions SET state = ?, trouble = ? WHERE id = ?", [sql.text(before), sql.text(trouble), sql.text(v.id)])?
+            } else {
                 let f = std.json.decode<Found>(answer) ?? return
                 let _ = run("UPDATE versions SET state = 'was in' WHERE project = ? AND part = ? AND state = 'in'", [sql.text(v.project), sql.text(v.part)])?
                 let _ = run("UPDATE versions SET state = 'in', trouble = '', ended = ? WHERE id = ?", [sql.int(now_ms()), sql.text(v.id)])?

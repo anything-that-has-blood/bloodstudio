@@ -201,7 +201,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
               </a>
             )}
           </Show>
-          <Show when={props.of.may() && (isNew() || v()?.state === 'going in')}>
+          <Show when={props.of.may() && (isNew() || v()?.state === 'was in' || v()?.state === 'going in')}>
             <Act
               of={deciding() as Work}
               what="in"
