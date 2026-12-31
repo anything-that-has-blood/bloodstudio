@@ -788,6 +788,52 @@ fieldset {
   text-align: center;
 }
 
+/* ── Source ── */
+
+.source :is(.mono, .folder-name) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lines a.row > .cut {
+  flex: 1;
+}
+
+.keep > .input {
+  flex: 1;
+  min-width: 0;
+  max-width: 520px;
+}
+
+.came > :first-child {
+  flex: none;
+}
+
+.code {
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  tab-size: 4;
+}
+
+.code pre {
+  margin: 0;
+  font: inherit;
+}
+
+.code .more {
+  color: var(--good);
+}
+
+.code .less {
+  color: var(--warn);
+}
+
 /* ── One part ── */
 
 .look {
@@ -1531,6 +1577,7 @@ dialog.sheet h2 {
   .clock,
   .held > .row,
   .past > li,
+  .keep,
   .folder {
     flex-wrap: wrap;
   }

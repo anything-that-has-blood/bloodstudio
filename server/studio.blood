@@ -31,7 +31,7 @@ namespace server
 }
 /// All that the page of a project shows. `now` is the time of the server.
 @derive(std.Json) priv struct ProjectAnswer {
-    id: str, name: str, folder: str, page: str, program: str, trouble: str, old_engine: bool, now: i64
+    id: str, name: str, folder: str, head: str, page: str, program: str, trouble: str, old_engine: bool, now: i64
     /// Whether something cannot go on before a computer is there that builds it.
     waits: bool
     /// Where it belongs, and what who looks may do there.
@@ -46,6 +46,8 @@ namespace server
     /// What people call the place from which the game came, such as GitHub. Empty: it lies here. `unsent` is how many changes that place does not have, `away` what
     /// did not work there, and `aside` where changes lie that could not go in directly.
     at: str, unsent: i64, away: str, aside: str, may_send: bool
+    /// What the studio knows of the folder. `may_keep`: whether who looks sees the files there that are not kept yet, and may keep them.
+    outside: Outside, may_keep: bool
 }
 /// A state of the game, and the version that made it when one did.
 @derive(std.Json) priv struct Moment { commit: str, words: str, at: i64, version: str }
@@ -73,7 +75,7 @@ priv fn tell(project: str) needs { bl.Live } { let _ = bl.Live.send("project $pr
 priv fn give_job(project: str, kind: str, about: str, input: str, rank: i64) -> str needs { Shop } fails { bl.Fail } {
     let id = new_id(12)?
     let _ = run("INSERT INTO jobs (id, project, kind, input, at, about, rank) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(project), sql.text(kind), sql.text(input), sql.int(now_ms()), sql.text(about), sql.int(rank)])?
-    tell(project)
+    if !QUIET.contains(kind) { tell(project) }
     id
 }
 
@@ -144,7 +146,7 @@ priv fn last_of(path: str, sign: str) -> str { let all = path.split(sign); all[a
 
 /// Takes a project off the list. Its folder stays as it is.
 priv fn forget(p: ProjectRow) needs { Shop, Presence } fails { bl.Fail } {
-    let going = count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'running'", [sql.text(p.id)])?
+    let going = count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state = 'running' AND kind NOT IN ('peek', 'read')", [sql.text(p.id)])?
     if going > 0 { fail bl.invalid("project", "Something is still being done in this project. Wait for it, or stop it.") }
     let pages = rows<Id>("SELECT id FROM pages WHERE project = ?", [sql.text(p.id)])?
     let _ = run("DELETE FROM projects WHERE id = ?", [sql.text(p.id)])?
@@ -168,6 +170,8 @@ priv fn again(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {
     // It loads into one folder, so two of these would destroy each other.
     if p.head == "" && is_going(p.id, "bring")? { return }
     let _ = run("UPDATE projects SET trouble = '' WHERE id = ?", [sql.text(p.id)])?
+    // What came in outside is told before all is looked at anew.
+    look_at_folder(p, true)?
     if p.head != "" && is_away(p.source) { return look_away(p, user, true)? }
     sign(give_job(p.id, "bring", "", std.json.encode(BringIn { from_: if p.head == "" { p.source.clone() } else { "" }, alone: !is_lent(user, p.workspace)? }), 1)?, user)?
 }
@@ -184,13 +188,15 @@ priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop, Presence } f
     let parts = list_of<Part>(p.parts)
     parts.append_cloned(drafts)
     let moments = rows<MomentRow>("SELECT head, version, inside FROM moments WHERE project = ?", [sql.text(id)])?
+    let (outside, may_keep) = (outside_of(id)?, role.rank() >= Role.Editor.rank() && sees_folder(p, user)?)
+    if !may_keep { outside = Outside { loose: [], busy: if outside.busy == "" { "" } else { "The folder of this game cannot be used just now." }, why: if role.rank() >= Role.Editor.rank() { outside.why.clone() } else { "" }, ..outside } }
     bl.Resp.json(200, ProjectAnswer {
-        id: p.id.clone(), name: p.name.clone(), folder: place_for(user, if user == FIRST && p.head != "" { p.folder } else { p.source }), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), old_engine: p.trouble.starts_with(OLD_ENGINE), waits: waits_for_computer(id)?, now: now_ms(), workspace: p.workspace.clone(), role: role.word(), parts, code: list_of<Code>(p.code), versions
+        id: p.id.clone(), name: p.name.clone(), folder: place_for(user, if user == FIRST && p.head != "" { p.folder } else { p.source }), head: p.head.clone(), page: p.page.clone(), program: p.program.clone(), trouble: p.trouble.clone(), old_engine: p.trouble.starts_with(OLD_ENGINE), waits: waits_for_computer(id)?, now: now_ms(), workspace: p.workspace.clone(), role: role.word(), parts, code: list_of<Code>(p.code), versions
         idea: p.idea.clone(), look: p.look.clone(), play: p.play.clone(), play_trouble: p.play_trouble.clone(), drafts: drafts.map({ d => d.id.clone() })
-        at: if is_away(p.source) { place_of(p.source) } else { "" }, unsent: p.unsent, away: p.away.clone(), aside: p.aside.clone(), may_send: is_away(p.source) && is_lent(user, p.workspace)?
+        at: if is_away(p.source) { place_of(p.source) } else { "" }, unsent: p.unsent, away: p.away.clone(), aside: p.aside.clone(), may_send: is_away(p.source) && is_lent(user, p.workspace)?, outside, may_keep
         past: list_of<Past>(p.past).map({ one => Moment { commit: one.commit.clone(), words: one.words.clone(), at: one.at, version: if moments.find({ m => m.head == one.commit }) is .Some(m) { m.version.clone() } else { "" } } })
         ideas: rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?.map({ i => IdeaAnswer { id: i.id.clone(), part: i.part.clone(), words: i.words.clone(), state: i.state.clone(), at: i.at, by: name_in(names, i.author) } })
-        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit') ORDER BY rank, at", [sql.text(id)])?
+        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit', 'peek', 'read') ORDER BY rank, at", [sql.text(id)])?
         portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
     }).with_header("cache-control", "no-store")
 }
@@ -404,9 +410,11 @@ priv fn throw_away(v: VersionRow, is_back: bool) needs { Shop } fails { bl.Fail 
 
 @derive(std.Json) priv struct PlayIn { commit: str, program: str }
 @derive(std.Json) priv struct LookOut { page: str }
-@derive(std.Json) priv struct IdeaBody { idea: str, look: str }
+@derive(std.Json) priv struct IdeaBody { idea: str, look: str, was_idea: Option<str> = .None, was_look: Option<str> = .None }
+/// `was_idea` and `was_look` are what whoever wrote had before their eyes.
+@derive(std.Json) priv struct IdeaIn { idea: str, look: str, was_idea: str, was_look: str }
 @derive(std.Json) priv struct ToBody { commit: str }
-@derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str> }
+@derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str>, head: str = "" }
 @derive(std.Json) priv struct NewPartBody { name: str, words: str, minutes: i64 }
 @derive(std.Json) priv struct LaterBody { words: str, part: str = "" }
 @derive(std.Json) priv struct SettleBody { state: str }
@@ -427,7 +435,8 @@ priv fn build_to_play(p: ProjectRow, user: str) needs { Shop, Presence } fails {
 priv fn write_idea(p: ProjectRow, b: IdeaBody, user: str) needs { Shop } fails { bl.Fail } {
     if p.head == "" || is_going(p.id, "idea")? { fail .Conflict }
     if b.idea.len() > LONGEST_IDEA || b.look.len() > LONGEST_IDEA { fail bl.invalid("idea", "This is too long. Helpers read it each time, so say what counts.") }
-    sign(give_job(p.id, "idea", "", std.json.encode(IdeaBody { idea: b.idea.trim().clone(), look: b.look.trim().clone() }), 1)?, user)?
+    forget_why(p.id)?
+    sign(give_job(p.id, "idea", "", std.json.encode(IdeaIn { idea: b.idea.trim().clone(), look: b.look.trim().clone(), was_idea: b.was_idea.clone() ?? p.idea.clone(), was_look: b.was_look.clone() ?? p.look.clone() }), 1)?, user)?
 }
 
 /// Makes the game what it was, as a new state after the present one. So this can be taken back the same way.
@@ -435,7 +444,8 @@ priv fn go_back(p: ProjectRow, commit: str, user: str) needs { Shop } fails { bl
     let one = list_of<Past>(p.past).find({ one => one.commit == commit }) ?? fail .NotFound
     if commit == p.head { fail bl.invalid("commit", "The game is like this now.") }
     if is_going(p.id, "back")? || is_going(p.id, "put")? { fail .Conflict }
-    sign(give_job(p.id, "back", "", std.json.encode(BackIn { commit: commit.clone(), words: "Back to: ${one.words}", tests: list_of<str>(p.tests) }), 1)?, user)?
+    forget_why(p.id)?
+    sign(give_job(p.id, "back", "", std.json.encode(BackIn { commit: commit.clone(), words: "Back to: ${one.words}", tests: list_of<str>(p.tests), head: p.head.clone() }), 1)?, user)?
 }
 
 /// After going back, the versions of that time are the ones in the game.
@@ -495,7 +505,11 @@ priv fn settle(id: str, state: str, user: str) needs { Shop } fails { bl.Fail } 
 priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
     let bad = trouble != ""
     match j.kind {
+        "peek" => peeked(j, answer, trouble)?
+        "read" => was_read(j, answer, trouble)?
+        "gather" => gathered(j, answer, trouble)?
         "bring" | "parts" | "engine" | "idea" | "back" => {
+            if bad && is_outside(j.project, trouble)? { return }
             if j.kind == "back" && !bad { inside_again(j.project, (std.json.decode<BackIn>(j.input) ?? return).commit)? }
             let why = if bad { trouble.clone() } else {
                 match (try found(j.project, std.json.decode<Found>(answer) catch { _ => fail .Internal }, "")) { .Ok(_) => "", .Err(.Validation(f)) => f[0].message.clone(), .Err(_) => "The studio could not keep what it found. Try again." }

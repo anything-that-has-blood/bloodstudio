@@ -104,6 +104,8 @@ export type Whole = {
   role: Role
   name: string
   folder: string
+  /** The commit that the studio knows as the game. */
+  head: string
   page: string
   program: string
   trouble: string
@@ -134,7 +136,31 @@ export type Whole = {
   /** The address of changes that could not go in directly. */
   aside: string
   may_send: boolean
+  outside: Outside
+  /** Whether you see the files of the folder that are not kept yet, and may keep them. */
+  may_keep: boolean
 }
+/** A file of the folder that is not in the history as it is there. The last three cannot be kept. */
+export type Loose = { file: string; how: 'new' | 'changed' | 'gone' | 'large' | 'history' | 'engine' }
+export type Came = { commit: string; words: string; by: string; at: number }
+/** What the studio knows of the folder of the game. `looked` and `at` are when it last looked, and when something last came in, or 0. `new` is how many came in then. */
+export type Outside = {
+  looked: number
+  branch: string
+  /** Why nothing can come in now, such as Git in the middle of something. */
+  busy: string
+  loose: Loose[]
+  many: number
+  /** Something that somebody wanted did not happen, because of the folder. */
+  why: string
+  at: number
+  new: number
+  came: Came[]
+  /** What the game had, and has no more since then. */
+  gone: Came[]
+}
+/** A file as text, or why it is not shown. */
+export type Text = { how: 'text' | 'change' | 'binary' | 'large'; size: number; text: string }
 
 export class Refused extends Error {
   constructor(

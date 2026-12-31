@@ -1,5 +1,6 @@
 import {
   History as Clock,
+  FileCode,
   Folder,
   Play as Go,
   Hammer,
@@ -22,6 +23,7 @@ import { IdeaPage } from './idea'
 import { NewPart } from './new'
 import { PartPage } from './part'
 import { Play } from './play'
+import { Refused, Source, Unkept } from './source'
 
 /** Somebody may have typed an address that is none. */
 const plain = (piece: string) => {
@@ -91,6 +93,9 @@ export function ProjectPage(props: { id: string }) {
         <Match when={at()[0] === 'history'}>
           <History of={project} />
         </Match>
+        <Match when={at()[0] === 'source'}>
+          <Source of={project} at={at().slice(1)} />
+        </Match>
         <Match when={at().length === 1 && kindOf(at()[0] ?? '')?.kind}>
           {(kind) => <Kind of={project} kind={kind()} />}
         </Match>
@@ -115,6 +120,7 @@ export const menuOf = (project: Project): Place[] => {
     'line',
     { text: 'Being made', icon: Hammer, to: `${home}/made`, count: busy(p).length },
     { text: 'History', icon: Clock, to: `${home}/history` },
+    { text: 'Source', icon: FileCode, to: `${home}/source`, ...(p?.outside.many ? { count: p.outside.many } : {}) },
   ]
 }
 
@@ -270,6 +276,7 @@ const HOW: Record<string, string> = {
   play: 'Building the whole game',
   fetch: 'Looking for what others changed',
   send: 'Sending the game to where it came from',
+  gather: 'Keeping what you changed in the folder',
   engine: 'Trying the game with a newer engine. This takes a few minutes',
 }
 
@@ -402,8 +409,10 @@ function Overview(props: { of: Project }) {
             <a href="/open">Open another game</a>, or take this one off the list below.
           </p>
         </Show>
+        <Refused of={props.of} />
         <Doing of={props.of} />
         <Sending of={props.of} />
+        <Unkept of={props.of} />
         <For each={KINDS.filter((k) => found().some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
           {(k) => (
             <section class="stack">

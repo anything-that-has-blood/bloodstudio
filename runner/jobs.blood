@@ -39,12 +39,24 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
         "parts" => keep_parts(job, read<PartsIn>(job.input)?)?
         "idea" => {
             let i = read<IdeaIn>(job.input)?
-            write_down(job, repo_for(job)?, [(IDEA.clone(), "${i.idea}\n"), (LOOK.clone(), "${i.look}\n")], "Say what the game is, and how it looks")?
+            let repo = repo_for(job)?
+            let files: Vec<(str, str)> = []
+            for (file, new, was) in [(IDEA, i.idea.clone(), i.was_idea.clone()), (LOOK, i.look.clone(), i.was_look.clone())] {
+                let now = (repo.file(repo.head()?, file)? ?? "").trim().clone()
+                // Whoever wrote did not see what is there now.
+                if now != was && new != was && now != new { fail Trouble { why: "$OUTSIDE, and $file says something else now than when you began to write. Nothing was written over, and your words are still here. Look at both, then save again." } }
+                if new != was && now != new { files.push((file.clone(), "$new\n")) }
+            }
+            if files.is_empty() { return std.json.encode(find_parts(repo, repo.head()?)?) }
+            write_down(job, repo, files, "Say what the game is, and how it looks")?
         }
         "back" => go_back(job, read<BackIn>(job.input)?)?
         "play" => play(job, read<PlayIn>(job.input)?)?
         "fetch" => fetch(job, read<FetchIn>(job.input)?)?
         "send" => send(job, read<SendIn>(job.input)?)?
+        "peek" => peek(job, read<PeekIn>(job.input)?)?
+        "read" => read_file(job, read<ReadIn>(job.input)?)?
+        "gather" => gather(job, read<GatherIn>(job.input)?)?
         "drop" => { repo_for(job)?.forget(read<DropIn>(job.input)?.version)?; "{}" }
         _ => fail Trouble { why: "The runner does not know how to do this. Bring it to the version of the studio." }
     }
@@ -224,20 +236,27 @@ priv fn numbers(job: Job, n: NumbersIn) -> str needs { Tools } fails { Trouble }
 priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
     if repo.did(job)? { return std.json.encode(find_parts(repo, repo.head()?)?) }
+    if repo.unrest() != "" { fail Trouble { why: repo.unrest() } }
     // What others sent to its address in the meantime comes first. When nobody answers there, that is no reason to wait.
     if p.from_ != "" { let _ = try renew(job, repo, p.from_, p.alone) }
-    let head = repo.head()?
-    let tree = if repo.again(head, p.part, p.version)? is .Some(t) { t } else { repo.together(head, p.commit)? }
-    if repo.word(["rev-parse", "$head^{tree}"])? == tree { fail Trouble { why: "The game has all of this already." } }
-    let commit = repo.commit(tree, head, p.words)?
-    check_game(job, repo, commit, p.tests)?
-    // It says when this version went in, so that it can go in again. The version itself stays as well: others can begin at it.
-    let mark = "${went(p.part, p.version)}${job.id}"
-    repo.keep(mark, commit)?
-    // Somebody may have committed in the meantime. Then nothing changes, and the person tries again.
-    if (try repo.advance(job, commit)) is .Err(e) { let _ = try repo.forget(mark); fail e }
-    std.json.encode(find_parts(repo, commit)?)
+    let nth = 1
+    loop {
+        let head = repo.head()?
+        let tree = if repo.again(head, p.part, p.version)? is .Some(t) { t } else { repo.together(head, p.commit)? }
+        if repo.word(["rev-parse", "$head^{tree}"])? == tree { fail Trouble { why: "The game has all of this already." } }
+        let commit = repo.commit(tree, head, p.words)?
+        check_game(job, repo, commit, p.tests)?
+        // It says when this version went in, so that it can go in again. The version itself stays as well: others can begin at it.
+        let mark = "${went(p.part, p.version)}${job.id}"
+        repo.keep(mark, commit)?
+        let .Err(e) = try repo.advance(job, commit) else { return std.json.encode(find_parts(repo, commit)?) }
+        let _ = try repo.forget(mark)
+        // Somebody made a commit in the folder while the checks ran. It counts, so the version has to work together with it.
+        if nth == MOST_ROUNDS || repo.head()? == head { fail e }
+        nth += 1
+    }
 }
+const MOST_ROUNDS: i64 = 3
 
 /// The bloodbit that this studio was tried with.
 const ENGINE: str = "cae690089027d8a46f6d4c3d7d057b002f45047d"
@@ -335,15 +354,17 @@ priv fn write_down(job: Job, repo: Repo, files: Vec<(str, str)>, words: str) -> 
     std.json.encode(find_parts(repo, commit)?)
 }
 
-@derive(std.Json) priv struct IdeaIn { idea: str, look: str }
+@derive(std.Json) priv struct IdeaIn { idea: str, look: str, was_idea: str, was_look: str }
 @derive(std.Json) priv struct PlayIn { commit: str, program: str }
-@derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str> }
+@derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str>, head: str }
 
 /// Makes the game what it was at `commit`, as a new state that follows the present one.
 priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
     let head = repo.head()?
     if repo.did(job)? { return std.json.encode(find_parts(repo, head)?) }
+    // Going back would also take away what they have not seen.
+    if head != b.head { fail Trouble { why: "$OUTSIDE in the meantime, so it did not go back. What came in is at the top of the history now. Look at it, then go back when you still want to." } }
     let tree = repo.word(["rev-parse", "--verify", repo.at(b.commit)])?
     if tree == repo.word(["rev-parse", "--verify", repo.at(head)])? { fail Trouble { why: "The game is like this already." } }
     let commit = repo.commit_game(tree, head, b.words)?

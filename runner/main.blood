@@ -125,8 +125,10 @@ priv fn ask_for_work() needs { Tools } {
 /// What the runner of a lane does. The parcels have one of their own when others build: all hands may wait for a computer, and that one waits for a parcel.
 priv fn kinds_of(lane: str, elsewhere: bool) -> Vec<str> {
     if lane == "helper" || lane == "far" { return ["ask"] }
+    // Whoever opens a file does not wait for a build.
+    if lane == "files" { return ["peek", "read"] }
     if lane == "parcels" { return ["pack", "take", "drop"] }
-    let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send"] }
+    let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send", "peek", "read", "gather"] }
     if !lane.starts_with("far") && !elsewhere { out.append_cloned(["play", "look"]) }
     if lane.ends_with(" and warm") && !(elsewhere && !lane.starts_with("far")) { out.push("warm") }
     out

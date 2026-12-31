@@ -52,7 +52,7 @@ jobs:
       matrix:
         walks:
           # All of these run at the same time, and the image waits for the longest one. A computer of GitHub may take a third longer than another, so each has
-          # room for that: about three minutes, and five for the longest walk, which is alone.
+          # room for that: about three minutes, and five for the longest walks, which are alone.
           - compare
           - engine sliders
           - new
@@ -139,6 +139,7 @@ jobs:
           - github
           - everybody
           - history
+          - source
           - builds
           - runner
           - runner --image

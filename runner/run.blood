@@ -229,7 +229,8 @@ fn Repo.tree_with(r: Repo, parent: str, steps: Vec<Vec<str>>) -> str needs { Too
         let all = ["git", "--git-dir", r.git.clone(), "--work-tree", r.top.clone()].to_vec()
         all.append_cloned(words)
         let got = run(r.top, all, env, 120)?
-        if !got.good { fail Trouble { why: "Git could not keep this: ${last_line(got.err)}" } }
+        // The first mistake names the file, and the last line only says that there was one.
+        if !got.good { fail Trouble { why: "Git could not keep this: ${(got.err.split("\n").find({ line => line.starts_with("error: ") }) ?? last_line(got.err)).replace("error: ", "")}" } }
         tree = got.text().trim().clone()
     }
     std.sys.Fs.remove(index) ?? ()
@@ -270,21 +271,28 @@ fn Repo.did(r: Repo, job: Job) -> bool needs { std.sys.Process, std.sys.Env } fa
 /// `refs/studio/in-JOB` says beforehand what comes in. When all ends in the middle of the files, `mend` finds it there. Then it is `did-JOB`, and what the
 /// person does with those files is theirs, also when they take the commit back.
 fn Repo.advance(r: Repo, job: Job, commit: str) needs { Tools } fails { Trouble } {
-    // Two games may lie in one repository. The lock is no file in there.
-    let locks = "${workshop()}/locks"
-    std.sys.Fs.make_dir_all(locks) ?? ()
-    let lock = std.sys.Fs.lock_path("$locks/${std.text.to_hex(std.slice.to_vec(std.crypto.sha256(std.bytes.of_str(r.git))))}") catch { _ => fail Trouble { why: "The folder $locks cannot be used." } }
+    let lock = r.by_itself()?
     defer std.sys.Fs.Lock.release(move lock)
     r.mend()?
+    r.need_rest()?
+    if !r.is_before(r.head()?, commit)? { fail Trouble { why: "$OUTSIDE at the same moment, so nothing went in. Nothing is lost. Try again." } }
     r.keep("in-${job.id}", commit)?
-    let got = git_in(r.top, ["merge", "--ff-only", "--quiet", commit.clone()])?
+    // Otherwise Git writes over a file that somebody told it to ignore.
+    let got = git_in(r.top, ["merge", "--ff-only", "--quiet", "--no-overwrite-ignore", commit.clone()])?
     if !got.good {
         r.forget("in-${job.id}")?
         // Git writes each file that would be lost on a line of its own, after a tab.
         let held = got.err.split("\n").filter({ line => line.starts_with("\t") }).map({ line => line.trim().clone() })
-        fail Trouble { why: if held.len() > 0 { "There is work in ${std.text.join(held, ", ")} that is only in the folder of the game, and it would be lost. Keep it in the history of the game or take it back there, then put this in again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
+        fail Trouble { why: if held.len() > 0 { "There is work in ${std.text.join(held, ", ")} that is only in the folder of the game, and it would be lost. Keep it first, on the page Source, or take it back there. Then try again." } else { "The game in ${r.folder} cannot take this: ${last_line(got.err)}" } }
     }
     let _ = try r.is_in("in-${job.id}", commit)
+}
+
+/// Two games may lie in one repository, and only one at a time changes its history. The lock is no file in there.
+fn Repo.by_itself(r: Repo) -> std.sys.Fs.Lock needs { Tools } fails { Trouble } {
+    let locks = "${workshop()}/locks"
+    std.sys.Fs.make_dir_all(locks) ?? ()
+    std.sys.Fs.lock_path("$locks/${std.text.to_hex(std.slice.to_vec(std.crypto.sha256(std.bytes.of_str(r.git))))}") catch { _ => fail Trouble { why: "The folder $locks cannot be used." } }
 }
 
 /// For some time it tells the job that it is done.
@@ -303,7 +311,12 @@ fn Repo.mend(r: Repo) needs { Tools } fails { Trouble } {
             if (std.num.parse_i64(words[2]) ?? 0) < std.sys.Clock.wall().ns / 1_000_000_000 - A_DAY { r.forget(name)? }
             continue
         }
-        if r.has(commit)? { r.is_in(name, commit)?; continue }
+        if r.has(commit)? {
+            std.sys.Fs.remove("${r.git}/index.lock") ?? ()
+            r.settle(commit)?
+            r.is_in(name, commit)?
+            continue
+        }
         let branch = r.git(["symbolic-ref", "--quiet", "HEAD"])?.text().trim().clone()
         for lock in ["index", "HEAD", "ORIG_HEAD", branch] { if lock != "" { std.sys.Fs.remove("${r.git}/$lock.lock") ?? () } }
         for file in git_in(r.top, ["diff", "--name-only", "--no-renames", "-z", "HEAD", commit.clone()])?.text().split("\0") {

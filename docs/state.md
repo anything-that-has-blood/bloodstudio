@@ -33,7 +33,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 2.4 | Write the idea and the look, and helpers follow them | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
 | 2.5 | Keep ideas for later | `node tools/try/idea.mjs` | **proven** 2026-12-30, `6756449` |
 | 2.6 | Go back to an old state, whole or one part | `node tools/try/history.mjs` | **built** 2026-12-31. The walk goes back and forward with the whole game, and puts an older version of one part in again while the change of another part stays |
-| 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | open |
+| 2.7 | See the files, and take in changes made outside | `node tools/try/source.mjs` | **built** 2026-12-31. The walk commits, changes, takes back and merges beside the open studio, also while a version goes in, and nothing of it is lost or passed over in silence. Not tried: with a game that came from an address |
 | 2.8 | Start a new game from an idea or a small finished one | `node tools/try/start.mjs` | open |
 | 3.1 | Make the first account with the link in the log; nobody else can | `node tools/try/login.mjs` | **proven** again 2026-12-30, `c6ff9e2`, with accounts instead of one password |
 | 3.2 | Let helpers work on the server without danger to it | `node tools/try/fence.mjs --image` | **proven** 2026-12-29 |
@@ -118,3 +118,5 @@ One line for each thing that the next agent must know and cannot see in the code
 - A page has only the shaders that a game names in `start`. The sandbox of bloodbit made that of a picture later, so textures were an empty room in the page and in their portrait, and only the console said so: look at the picture of each kind. (2.1)
 - `tools/new.sh` of newer engines clones with `--filter=blob:none`. From a shallow repository on the same disk Git then starts itself again without end, thousands of times: `make` in `tools/try/game.mjs` must not do that when `ENGINE` moves on. (2.8)
 - When a helper says that it is done, the own checks of the game run in another copy, and it hears at most twice what does not pass. In its own copy `run_long` would end the helper too, because it ends all of that user. Only Claude Code hears more words after its first ones, so for Codex and own helpers the person learns it at "Put it in the game". (1.4, 1.9)
+- `git merge` writes over a file that `.gitignore` names, without a word. `--no-overwrite-ignore` stops that, so what goes into the folder of a person goes in with it. (2.7)
+- `git ls-tree` takes `:(top)` in a name for a pattern. A name from the page belongs behind the commit, as in `git cat-file blob COMMIT:NAME`, where it is only a name. (2.7)
