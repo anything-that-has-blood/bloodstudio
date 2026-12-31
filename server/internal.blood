@@ -3,8 +3,8 @@ namespace server
 
 /// A game on this computer that nobody opened yet.
 @derive(std.Json) pub struct Lying { pub folder: str, pub name: str }
-/// The games that the runner found, and the folders in which it looked.
-@derive(std.Json) pub struct Around { pub places: Vec<str>, pub games: Vec<Lying> }
+/// The games that the runner found, and the folders in which it looked. `start` is where new ones go.
+@derive(std.Json) pub struct Around { pub places: Vec<str>, pub games: Vec<Lying>, pub start: str = "" }
 
 /// When the runner last asked for work, and which helpers and games it has: `.None` until it said so.
 pub service Presence {

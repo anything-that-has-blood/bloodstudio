@@ -229,7 +229,7 @@ priv fn quoted(text: str, at: u64) -> Option<(str, u64)> {
     while i < text.len() {
         let b = text.byte(i)
         if b == '"' { return .Some((std.text.from_utf8_lossy(out.view_of()), i + 1)) }
-        if b == '\\' && i + 1 < text.len() { i += 1; out.push_byte(if text.byte(i) == 'n' { ' ' } else { text.byte(i) }) } else { out.push_byte(b) }
+        if b == '\\' && i + 1 < text.len() { i += 1; out.push_byte(if text.byte(i) == 'n' { ' ' } else { text.byte(i) }) } else { out.push_byte(b); if b == '$' && i + 1 < text.len() && text.byte(i + 1) == '$' { i += 1 } }
         i += 1
     }
     .None

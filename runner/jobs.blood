@@ -27,6 +27,7 @@ priv fn do_job(job: Job) -> str needs { Tools } fails { Trouble } {
     if is_fenced() { std.sys.Fs.make_dir_all(slots_of(job.project)) ?? (); std.sys.write_text("${slots_of(job.project)}/workspace", job.workspace) ?? () }
     match job.kind {
         "bring" => bring(job, read<BringIn>(job.input)?)?
+        "start" => start_game(job, read<StartIn>(job.input)?)?
         "look" => look(job, read<LookIn>(job.input)?)?
         "numbers" => numbers(job, read<NumbersIn>(job.input)?)?
         "ask" => ask_helper(job, read<AskIn>(job.input)?)?

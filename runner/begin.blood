@@ -1,0 +1,260 @@
+/// Makes a new game from a small finished one that comes with the engine, as `tools/new.sh` of bloodbit does. Nothing is built for that, so it takes a moment and also works where
+/// others build.
+namespace runner
+
+/// `recipe` is one of `recipes/` in bloodbit, or EMPTY.
+@derive(std.Json) priv struct StartIn { recipe: str, name: str, idea: str = "" }
+
+/// The template of bloodbit: a ball on a floor.
+const EMPTY: str = "empty"
+const ENGINE_FROM: str = "https://github.com/anything-that-has-blood/bloodbit.git"
+/// What a new game takes from its engine.
+const SEEDS: Vec<str> = ["template", "recipes", "package.lock", ":(glob)packages/*/package.blood"]
+const MOST_NAMES: u64 = 99
+
+/// Where new games go on a computer of one's own. A server keeps each beside its copies.
+priv fn new_games() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("LOCAL") != .Some("1") { return "" }
+    let places = (std.sys.Env.var("LOOK_IN") ?? "").split(":").filter({ p => p.starts_with("/") })
+    "${if places.is_empty() { std.sys.Env.var("HOME") ?? "" } else { places[0].clone() }}/Games"
+}
+
+/// The game is made beside its place under a hidden name, and gets its name when it is whole. Nothing that is there already is touched.
+priv fn start_game(job: Job, s: StartIn) -> str needs { Tools } fails { Trouble } {
+    let own = new_games()
+    let parent = if own == "" { slots_of(job.project) } else { own.clone() }
+    let name = if own == "" { "game" } else { folder_for(s.name) }
+    let places = ["$parent/$name${if n == 1 { "" } else { "-$n" }}" for n in 1..=MOST_NAMES]
+    // The studio may have ended after it was made and before it said so.
+    for at in places {
+        if !(std.sys.Fs.exists("$at/.git") ?? false) { continue }
+        let repo = repo_of(at) catch { _ => continue }
+        if repo.did(job) ?? false { return std.json.encode(find_parts(repo, repo.head()?)?) }
+    }
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail Trouble { why: "The folder $parent cannot be made. Look whether something else has its name, and try again." } }
+    let making = "$parent/.$name-${job.project}"
+    std.sys.Fs.remove_tree(making) ?? ()
+    defer { std.sys.Fs.remove_tree(making) ?? () }
+    make_game(job, s, making)?
+    for at in places {
+        if std.sys.Fs.exists(at) ?? true { continue }
+        match (try std.sys.Fs.rename(making, at)) {
+            .Ok(_) => { let repo = repo_of(at)?; return std.json.encode(find_parts(repo, repo.head()?)?) }
+            // Somebody else took this name just now.
+            .Err(_) => if !(std.sys.Fs.exists(at) ?? false) { fail Trouble { why: "The game cannot be put into $at." } }
+        }
+    }
+    fail Trouble { why: "There are $MOST_NAMES folders called $name in $parent already. Choose another name." }
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(text)) }
+
+priv fn folder_for(name: str) -> str {
+    let id = id_of(name)
+    if id == "" { "game" } else { id }
+}
+
+/// Writes the whole game into a new folder, with a history of its own.
+priv fn make_game(job: Job, s: StartIn, to: str) needs { Tools } fails { Trouble } {
+    let found = "${workshop()}/seeds-${std.sys.Process.pid()}"
+    defer { std.sys.Fs.remove_tree(found) ?? () }
+    let seeds = seeds_in(found)?
+    std.sys.Fs.make_dir_all("$to/docs") catch { _ => fail Trouble { why: "The folder $to cannot be made." } }
+    let copied = run("", ["cp", "-R", "$seeds/template/.", to.clone()], [], 60)?
+    if !copied.good { fail Trouble { why: "The files of the new game cannot be written: ${last_line(copied.err)}" } }
+    let kind = if s.recipe == EMPTY { "game" } else { s.recipe.clone() }
+    let from = if s.recipe == EMPTY { "$seeds/template/game" } else { "$seeds/recipes/${s.recipe}" }
+    let all: Vec<(str, Vec<u8>)> = []
+    for f in std.sys.Fs.list(from) catch { _ => fail Trouble { why: "The engine has no game \"${s.recipe}\"." } } {
+        if f.kind == .File { all.push((f.name.clone(), std.sys.Fs.read("$from/${f.name}") catch { _ => fail Trouble { why: "The files of the engine cannot be read." } })) }
+    }
+    std.sys.Fs.remove_tree("$to/game") ?? ()
+    let agents = std.sys.Fs.read_text("$to/AGENTS.md") ?? ""
+    let read_me = std.sys.Fs.read_text("$to/README.md") ?? ""
+    let files = grown(kind, s.name, all, agents)
+    files.push(("README.md", bytes_of(read_me.replace("# My game\n", "# ${s.name}\n"))))
+    files.push(("package.lock", bytes_of(lock_of(seeds))))
+    files.push((".gitmodules", bytes_of("[submodule \"bloodbit\"]\n\tpath = bloodbit\n\turl = $ENGINE_FROM\n")))
+    if s.idea.trim() != "" { files.push((IDEA.clone(), bytes_of("${s.idea.trim()}\n"))) }
+    for (path, bytes) in files {
+        std.sys.Fs.make_dir_all(folder_of("$to/$path")) ?? ()
+        std.sys.Fs.write("$to/$path", bytes) catch { _ => fail Trouble { why: "The files of the new game cannot be written. Look whether there is room." } }
+    }
+    keep_new(job, to)?
+}
+
+/// The first state of the game in Git, with the engine by its commit.
+priv fn keep_new(job: Job, folder: str) needs { Tools } fails { Trouble } {
+    // What a person set up for all of their new repositories is not for the studio to run.
+    let words: Vec<Vec<str>> = [["init", "--quiet", "--template="], ["symbolic-ref", "HEAD", "refs/heads/main"], ["-c", "core.autocrlf=false", "add", "--all", "--force", "--", "."], ["update-index", "--add", "--cacheinfo", "160000,$ENGINE,bloodbit"]]
+    for one in words {
+        let got = git_in(folder, one)?
+        if !got.good { fail Trouble { why: "Git could not keep the new game: ${last_line(got.err)}" } }
+    }
+    // Whoever looks for games finds one by the folder of its engine. `sh run.sh` fills it.
+    std.sys.Fs.make_dir_all("$folder/bloodbit") ?? ()
+    let repo = Repo { name: job.name.clone(), mail: job.mail.clone(), ..repo_of(folder)? }
+    let commit = repo.commit_on(repo.word(["write-tree"])?, [], "A new game")?
+    repo.name(["update-ref", "refs/heads/main", commit.clone()])?
+    repo.keep("did-${job.id}", commit)?
+}
+
+/// The small games of the engine: from the one that is ready here, or loaded into `new`, which is much less than the whole engine.
+priv fn seeds_in(new: str) -> str needs { Tools } fails { Trouble } {
+    let ready = "${engines()}/$ENGINE"
+    if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
+    std.sys.Fs.remove_tree(new) ?? ()
+    std.sys.Fs.make_dir_all(new) catch { _ => fail Trouble { why: "The folder $new cannot be made." } }
+    let env = if std.sys.Env.var("LOCAL") == .Some("1") { NO_PROMPT } else { ALONE }
+    let checkout = ["checkout", "--quiet", "FETCH_HEAD", "--"].to_vec()
+    checkout.append_cloned(SEEDS)
+    let steps: Vec<Vec<str>> = [["init", "--quiet", "--template="], ["remote", "add", "origin", ENGINE_FROM.clone()], ["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", ENGINE.clone()], checkout]
+    for one in steps {
+        let words = ["git", "-C", new.clone(), "-c", "credential.helper=", "-c", "core.autocrlf=false"].to_vec()
+        words.append_cloned(one)
+        let got = run("", words, env, 600)?
+        if !got.good { fail Trouble { why: "The small games cannot be loaded from $ENGINE_FROM: ${last_line(got.err)}" } }
+    }
+    new.clone()
+}
+
+/// The files of a small game as files of a game of its own. `kind` is what it is called in the engine, and `agents` the page for helpers of the template.
+priv fn grown(kind: str, name: str, all: Vec<(str, Vec<u8>)>, agents: str) -> Vec<(str, Vec<u8>)> {
+    let title = ""
+    for (file, bytes) in all { if title == "" && file.ends_with(".blood") && !file.ends_with("cases.blood") { title = quoted_after(std.text.from_utf8_lossy(bytes), "Window { title: ") } }
+    let has_cases = all.any({ f => f.0 == "cases.blood" })
+    let own = in_quotes(name)
+    let out: Vec<(str, Vec<u8>)> = []
+    for (file, bytes) in all {
+        if file == "NOTES.md" {
+            let end = (agents.find("## The game\n") ?? agents.len()) + "## The game\n".len()
+            out.push(("AGENTS.md", bytes_of("${agents[0..std.num.min(end, agents.len())]}\n${std.text.from_utf8_lossy(bytes)}")))
+            continue
+        }
+        if !file.ends_with(".blood") {
+            // Words about a file lie beside it.
+            let is_asset = !file.ends_with(".txt") || file == "CREDITS.txt" || all.any({ f => file == "${f.0}.txt" })
+            out.push(("${if is_asset { "assets" } else { "game" }}/$file", bytes.clone()))
+            continue
+        }
+        let to = if file == "$kind.blood" { "game.blood" } else if file == "${kind}_tests.blood" { "game_tests.blood" } else { file.clone() }
+        let text = std.text.from_utf8_lossy(bytes).replace("namespace $kind\n", "namespace game\n").replace("name: \"$kind\"", "name: \"game\"").replace("\"$kind.main\"", "\"game.main\"").replace("recipes/$kind/", "assets/")
+        if kind != "game" { text = text.replace("tools/bit $kind.", "bloodbit/tools/bit game.") }
+        if title != "" { text = text.replace("\"$title\"", "\"$own\"").replace("\"$title: cases\"", "\"$own: cases\"") }
+        if file == "package.blood" && !has_cases && !text.contains("name: \"sandbox\"") { text = text.replace("name: \"bloodbit\", allow_ffi: true }", "name: \"bloodbit\", allow_ffi: true }, Dep { name: \"sandbox\", allow_ffi: true }") }
+        out.push(("game/$to", bytes_of(text)))
+    }
+    if !has_cases {
+        let owns = out.map({ f => f.0.clone() }).filter({ f => f.ends_with(".toml") || f.ends_with(".blood") && !is_test(f) && !f.ends_with("package.blood") })
+        let whole = Part { id: "start", kind: "mechanic", name: "The whole game", about: "It begins as for somebody who plays it", address: "game.cases#start", owns }
+        out.push(("game/cases.blood", bytes_of(WHOLE.replace("TITLE", own))))
+        out.push((LIST.clone(), bytes_of("{\"parts\":[\n  ${std.json.encode(whole)}\n]}\n")))
+    }
+    out
+}
+
+/// The studio shows cases. Some of the small games have none, and get the whole game as one.
+const WHOLE: str = r#"/// The moments of the game that a person looks at alone: `bloodbit/tools/bit game.cases open`. The knobs are at the right, and a verdict comes back with `tools/bit judged`.
+namespace game
+
+const CASES: [(str, str); 1] = [
+    ("start", "It begins as for somebody who plays it")
+]
+
+struct Cases { box: sandbox.Sandbox, play: Option<Play> = Option.None }
+
+impl bloodbit.Game for Cases {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "TITLE: cases" } }
+
+    fn start(mut app: bloodbit.App) -> Cases { Cases { box: sandbox.with_cases(CASES) } }
+
+    fn parts(mut me: Cases, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.box, mut app) }
+
+    fn enter(mut me: Cases, mut app: bloodbit.App, level: str) {
+        me.play = .None
+        if !CASES.to_vec().any({ (one: (str, str)) -> bool => one.0 == level }) { return }
+        me.play = .Some(bloodbit.Game.start(mut app))
+    }
+
+    fn turn(mut me: Cases, mut app: bloodbit.App) {
+        let play = std.mem.replace(mut me.play, Option.None) ?? return
+        bloodbit.Game.turn(mut play, mut app)
+        me.play = .Some(move play)
+    }
+}
+"#
+
+/// Words of a person inside of a text of Blood, where they can never end it.
+priv fn in_quotes(words: str) -> str { words.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$") }
+
+/// What the packages of the engine need from outside, out of the list of the engine: that has more, for its examples.
+priv fn lock_of(engine: str) -> str needs { std.sys.Fs } {
+    let wanted: Vec<str> = []
+    for p in std.sys.Fs.list("$engine/packages") ?? [] { wanted.append_cloned(names_after(std.sys.Fs.read_text("$engine/packages/${p.name}/package.blood") ?? "", "Dep { name: ")) }
+    pruned(std.sys.Fs.read_text("$engine/package.lock") ?? "", wanted)
+}
+
+priv fn names_after(text: str, word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = text.clone()
+    loop {
+        rest = rest[(rest.find(word) ?? break) + word.len()..].clone()
+        if quoted(rest, 0) is .Some(q) { out.push(q.0.clone()) }
+    }
+    out
+}
+
+priv fn pruned(lock: str, wanted: Vec<str>) -> str {
+    let (first, last) = ("    LockedDep {\n", "    }\n")
+    let all = lock.split(first)
+    let ends = all[all.len() - 1].clone()
+    let end = (ends.find(last) ?? return lock.clone()) + last.len()
+    let pieces = all[1..].to_vec()
+    pieces[pieces.len() - 1] = ends[0..end].clone()
+    let left = wanted.clone()
+    let kept: Vec<str> = []
+    while !left.is_empty() {
+        let name = left.remove(0) ?? break
+        if kept.contains(name) { continue }
+        for p in pieces {
+            if quoted_after(p, "name: ") != name { continue }
+            kept.push(name.clone())
+            for line in p.split("\n") {
+                let words = line.split("\"")
+                if line.trim().starts_with("deps: [") { for i in 0..words.len() { if i % 2 == 1 { left.push(words[i].clone()) } } }
+            }
+        }
+    }
+    let out = all[0].clone()
+    for p in pieces { if kept.contains(quoted_after(p, "name: ")) { out.push("$first$p") } }
+    "$out${ends[end..]}"
+}
+
+priv fn text_in(files: Vec<(str, Vec<u8>)>, name: str) -> str { if files.find({ f => f.0 == name }) is .Some(f) { std.text.from_utf8_lossy(f.1) } else { "none" } }
+
+priv fn a_dep(name: str, deps: str) -> str { "    LockedDep {\n      name: \"$name\"\n$deps    }\n" }
+
+test "a small game of the engine becomes a game of its own, under its own name" {
+    let all: Vec<(str, Vec<u8>)> = [
+        ("hop.blood", bytes_of("namespace hop\nconst MAP: str = \"recipes/hop/map.toml\"\nWindow { title: \"Hop\" }"))
+        ("hop_tests.blood", bytes_of("namespace hop\n"))
+        ("package.blood", bytes_of("name: \"hop\"\nentry: \"hop.main\"\ndeps: [Dep { name: \"bloodbit\", allow_ffi: true }]"))
+        ("map.toml", bytes_of("a = 1")), ("win.txt", bytes_of("jump")), ("map.toml.txt", bytes_of("about: the map")), ("NOTES.md", bytes_of("- It hops."))
+    ]
+    let files = grown("hop", "Ski \"$$1\" \\", all, "Read this.\n## The game\nNothing yet.")
+    assert text_in(files, "game/game.blood") == "namespace game\nconst MAP: str = \"assets/map.toml\"\nWindow { title: \"Ski \\\"$$$$1\\\" \\\\\" }"
+    assert name_of([("game/game.blood", text_in(files, "game/game.blood"))], "x") == "Ski \"$$1\" \\"
+    assert text_in(files, "game/game_tests.blood") == "namespace game\n" && text_in(files, "assets/map.toml") == "a = 1" && text_in(files, "assets/map.toml.txt") != "none" && text_in(files, "game/win.txt") == "jump"
+    assert text_in(files, "game/package.blood").contains("name: \"sandbox\"") && text_in(files, "game/package.blood").contains("\"game.main\"")
+    assert text_in(files, "AGENTS.md") == "Read this.\n## The game\n\n- It hops."
+    // The whole game is a part, and owns its code and its numbers.
+    assert cases_in(text_in(files, "game/cases.blood")).len() == 1
+    assert listed_in(text_in(files, "studio.json"))?[0].owns == ["game/game.blood", "assets/map.toml"]
+}
+
+test "the list of what a game needs has nothing of the examples of the engine" {
+    let (a, b, c) = (a_dep("a", "      deps: [\"b\"]\n"), a_dep("b", ""), a_dep("c", ""))
+    assert pruned("Lock {\n  deps: [\n$a$b$c  ]\n}\n", ["a", "geo"]) == "Lock {\n  deps: [\n$a$b  ]\n}\n"
+    assert pruned("Lock {\n  deps: [\n$a$b$c  ]\n}\n", ["c"]) == "Lock {\n  deps: [\n$c  ]\n}\n"
+    assert folder_for("Ski & Fly!") == "ski-fly" && folder_for("跳") == "game" && folder_for("../..") == "game"
+}
