@@ -9,7 +9,7 @@ const BACKUP_FORMAT: u64 = 1
 /// How much is packed at a time. Each piece is a gzip of its own, and one after the other they are one too.
 const PIECE: u64 = 4_194_304
 
-@derive(std.Json) priv struct PackedGame { id: str, inner: str, branch: str, origin: str }
+@derive(std.Json) priv struct PackedGame { id: str, inner: str, branch: str, origin: str, begins: Vec<str> = [] }
 @derive(std.Json) priv struct About { format: u64, version: str, games: Vec<PackedGame> }
 
 /// A file of a backup: where it is now, and its name in there.
@@ -45,7 +45,7 @@ priv fn backup(file: str, data: str) needs { std.sys.Host } fails { Trouble } {
         match (try runner.pack_game(g.folder, "$making/games/${g.id}.bundle")) {
             .Ok(p) => {
                 if p.unsaved { note("“${g.name}” has changes in ${g.folder} that are not in its history yet. They are not in the backup.") }
-                games.push(PackedGame { id: g.id.clone(), inner: p.inner.clone(), branch: p.branch.clone(), origin: p.origin.clone() })
+                games.push(PackedGame { id: g.id.clone(), inner: p.inner.clone(), branch: p.branch.clone(), origin: p.origin.clone(), begins: p.begins.clone() })
             }
             .Err(e) => fail Trouble { why: "“${g.name}” cannot go into the backup. ${e.why}" }
         }
@@ -141,7 +141,7 @@ priv fn bring_back(file: str, from: str, data: str, work: str, mut made: Vec<str
         let to = "$work/projects/${g.id}/game"
         if !is_kept("games/${g.id}.bundle") || is_there(to) { fail Trouble { why: "There is a game in $to already. Move it away first." } }
         made.push(to.clone())
-        let there = runner.unpack_game("$data/games/${g.id}.bundle", to, runner.Packed { inner: g.inner.clone(), branch: g.branch.clone(), origin: g.origin.clone(), unsaved: false }) catch { e => fail Trouble { why: e.why.clone() } }
+        let there = runner.unpack_game("$data/games/${g.id}.bundle", to, runner.Packed { inner: g.inner.clone(), branch: g.branch.clone(), origin: g.origin.clone(), unsaved: false, begins: g.begins.clone() }) catch { e => fail Trouble { why: e.why.clone() } }
         places.push((g.id.clone(), there))
     }
     server.move_games(data, places) catch { _ => fail Trouble { why: "The database of the backup is damaged." } }
