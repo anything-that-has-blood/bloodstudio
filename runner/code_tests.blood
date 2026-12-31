@@ -140,3 +140,12 @@ test "names in any language" {
     let (failed, slow) = failed_in("rerun: blood test 'é'\nrerun: blood test ''\nrerun: blood test 'game.a.b'")
     assert failed == ["“é”", "“a.b”"] && slow.is_empty()
 }
+
+test "a letter of several bytes, or one written as a number, hides nothing behind it" {
+    for letters in ["['é','\"']", "['\\u{e9}','\"']", "['\\'','\"']"] {
+        let old = "fn a() {\n    let x = $letters\n}\n\nfn b() {\n    1\n}\n"
+        let got = fence_file(old, old.replace("    1", "    2"), ["a"])
+        assert got.held == ["b"].to_vec() && got.text == old
+        assert pieces_of(old).map({ p => p.name.clone() }).contains("b") && split_up(old, true).1
+    }
+}

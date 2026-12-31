@@ -77,7 +77,9 @@ priv fn read_line(line: str, mut open: Vec<Open>) {
                 }
                 if b == '\'' {
                     // A letter such as '"' or '\''.
-                    let end = i + (if next == '\\' { 3 } else { 2 })
+                    let end = i + (if next == '\\' { 3 } else if next >= 240 { 5 } else if next >= 224 { 4 } else if next >= 192 { 3 } else { 2 })
+                    // A letter can be written as its number.
+                    if line[i..].starts_with("'\\u{") { while end < line.len() && line.byte(end) != '\'' { end += 1 } }
                     i = if end < line.len() && line.byte(end) == '\'' { end + 1 } else { i + 1 }
                     continue
                 }
