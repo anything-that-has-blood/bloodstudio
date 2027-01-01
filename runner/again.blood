@@ -8,15 +8,88 @@ priv fn went(part: str, version: str) -> str {
 }
 
 /// Both together as Git merges them. Two versions that changed the same place cannot.
-fn Repo.together(r: Repo, ours: str, theirs: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
-    let merged = r.git(["merge-tree", "--write-tree", "--name-only", ours.clone(), theirs.clone()])?
-    let lines = merged.text().trim().split("\n")
-    if !merged.good { fail Trouble { why: "Another version changed the same place in the game${if lines.len() > 1 { " (${lines[1]})" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
-    lines[0].clone()
+fn Repo.together(r: Repo, ours: str, theirs: str) -> str needs { Tools } fails { Trouble } {
+    let (tree, clash) = r.merge(ours, theirs)?
+    if tree == "" { fail Trouble { why: "Another version changed the same place in the game${if clash != "" { " ($clash)" } else { "" }}. Ask for this change again, on top of the game as it is now." } }
+    tree
+}
+
+/// The files of both. Without them it gives the file in which they do not fit. Each new part comes into the same list of cases, so there both stay.
+fn Repo.merge(r: Repo, ours: str, theirs: str) -> (str, str) needs { Tools } fails { Trouble } {
+    let merged = r.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", ours.clone(), theirs.clone()])?
+    let lines = merged.text().trim().split("\n").map({ l => l.trim().clone() })
+    let clash = if merged.good { [] } else { lines[1..].to_vec().filter({ l => l != "" }) }
+    if !merged.good && clash.is_empty() { return ("", "") }
+    let base = r.git(["merge-base", ours.clone(), theirs.clone()])?.text().trim().clone()
+    let (mine, its) = (r.changed_cases(base, ours)?, r.changed_cases(base, theirs)?)
+    let both = if base == "" { [] } else { mine.filter({ f => its.contains(f) }) }
+    if clash.find({ f => !both.contains(f) }) is .Some(f) { return ("", f.clone()) }
+    let steps: Vec<Vec<str>> = []
+    for f in both {
+        let all = [ours.clone(), base.clone(), theirs.clone()].to_vec().map({ c => r.git(["cat-file", "blob", "$c:$f"])?.text() })
+        let .Some(text) = r.join_cases(all)? else { if clash.contains(f) { return ("", f.clone()) }; continue }
+        let file = "${workshop()}/cases-${std.sys.Process.pid()}"
+        std.sys.write_text(file, text) catch { _ => fail Trouble { why: "The folder ${workshop()} cannot be written." } }
+        let id = r.word(["hash-object", "-w", "--no-filters", "--", file.clone()])?
+        std.sys.Fs.remove(file) ?? ()
+        steps.push(["update-index", "--add", "--cacheinfo", "100644,$id,$f"].to_vec())
+    }
+    (if steps.is_empty() { lines[0].clone() } else { r.tree_with(lines[0], steps)? }, "")
+}
+
+fn Repo.changed_cases(r: Repo, base: str, side: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    r.git(["diff-tree", "-r", "--name-only", "--no-renames", base.clone(), side.clone()])?.text().trim().split("\n").filter({ f => f.ends_with("cases.blood") })
+}
+
+/// The cases of both sides: `all` is ours, the one from which both began, and theirs. Nothing when one of them did more than add some.
+fn Repo.join_cases(r: Repo, all: Vec<str>) -> Option<str> needs { Tools } fails { Trouble } {
+    let texts = all.map({ t => with_count(t, 0) })
+    if !only_adds(texts[1], texts[0]) || !only_adds(texts[1], texts[2]) { return .None }
+    let files: Vec<str> = []
+    for i in 0..texts.len() {
+        let file = "${workshop()}/side-${std.sys.Process.pid()}-$i"
+        std.sys.write_text(file, texts[i]) catch { _ => fail Trouble { why: "The folder ${workshop()} cannot be written." } }
+        files.push(file)
+    }
+    let words = ["merge-file", "-p", "--union"].to_vec()
+    words.append_cloned(files)
+    let got = r.git(words)?
+    for f in files { std.sys.Fs.remove(f) ?? () }
+    if !got.good { return .None }
+    let names = cases_in(got.text()).map({ c => c.name.clone() })
+    for i in 0..names.len() { if names[i + 1..].to_vec().contains(names[i]) { return .None } }
+    if names.is_empty() { .None } else { .Some(with_count(got.text(), names.len())) }
+}
+
+/// The same with another number in `const CASES: [(str, str); 5]`.
+priv fn with_count(text: str, count: u64) -> str {
+    let at = text.find("const CASES: [") ?? return text.clone()
+    let from = at + (text[at..].find(";") ?? return text.clone()) + 1
+    let to = from + (text[from..].find("]") ?? return text.clone())
+    let known: Option<i64> = try std.num.parse_i64(text[from..to].trim())
+    if known is .None { return text.clone() }
+    "${text[0..from]} $count${text[to..]}"
+}
+
+/// Whether all lines of a text are still there, in their order.
+priv fn only_adds(old: str, new: str) -> bool {
+    let lines = new.split("\n")
+    let i = 0
+    for line in old.split("\n") {
+        while i < lines.len() && lines[i] != line { i += 1 }
+        if i == lines.len() { return false }
+        i += 1
+    }
+    true
+}
+
+test "only what comes to a list may come from both sides" {
+    assert only_adds("a\nb", "a\nx\nb") && !only_adds("a\nb", "a\nx") && !only_adds("a\nb", "b\na")
+    assert with_count("const CASES: [(str, str); 5] = [", 7) == "const CASES: [(str, str); 7] = [" && with_count("const CASES: [(str, str); N] = [", 7).contains("; N]")
 }
 
 /// The files of the game when this version goes in again: without what later versions of the same part brought. Nothing when it is not in there now.
-fn Repo.again(r: Repo, head: str, part: str, version: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+fn Repo.again(r: Repo, head: str, part: str, version: str) -> Option<str> needs { Tools } fails { Trouble } {
     let (its, all): (Vec<str>, Vec<str>) = ([], [])
     for line in r.git(["for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/studio/${went(part, "")}*"])?.text().trim().split("\n") {
         let words = line.split(" ")

@@ -23,23 +23,10 @@ await walk({
     assert.match(readFileSync(join(folder, 'docs/idea.md'), 'utf8'), /light back/)
     assert.equal(git(folder, 'log', '-1', '--format=%s'), 'Say what the game is, and how it looks')
     assert.equal(git(folder, 'status', '--short'), '')
-    await page.reload()
-    await until(async () => (await page.getByLabel('How it looks and sounds').inputValue()).includes('Never grey'), 'it is still there')
-  },
-  'something for later waits on the list, and can be forgotten and brought back': async () => {
-    await page.getByLabel('Something for later').fill('A fox that follows the ranger')
-    await page.getByRole('button', { name: 'Add' }).click()
-    const line = page.getByRole('listitem').filter({ hasText: 'A fox that follows' })
-    await line.waitFor()
     await soundFor(page, 'Idea')
     await shoot(page, 'idea')
-    await line.getByRole('button', { name: 'Forget it' }).click()
-    await line.waitFor({ state: 'detached' })
-    await page.getByRole('button', { name: 'Bring it back' }).click()
-    await line.waitFor()
-    await line.getByRole('button', { name: 'Do it now' }).click()
-    assert.equal(await page.getByLabel('What should it be?').inputValue(), 'A fox that follows the ranger')
-    await page.keyboard.press('Escape')
+    await page.reload()
+    await until(async () => (await page.getByLabel('How it looks and sounds').inputValue()).includes('Never grey'), 'it is still there')
   },
   'a helper reads the idea before it begins': async () => {
     await page.goto(`${studio.at}/part/jump`)

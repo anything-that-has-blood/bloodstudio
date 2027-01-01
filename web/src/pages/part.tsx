@@ -957,6 +957,13 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
     await props.of.again()
     on(partAt(props.of.id, props.part.id, made.id))
   }
+  const keep = async () => {
+    if (idea) await props.of.tell(`/ideas/${idea}`, { state: 'new', words: words() })
+    else await props.of.tell(`/projects/${props.of.id}/ideas`, { words: words(), part: props.part.id })
+    setWords(undefined)
+    idea = undefined
+    tell('It is on the list for later.')
+  }
   return (
     <section>
       <h2>Ask for a change</h2>
@@ -998,6 +1005,15 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
               )}
             </For>
           </select>
+          <Act
+            of={asking}
+            what="later"
+            class="btn plain"
+            text="Keep it for later"
+            now="Keeping it"
+            disabled={words().trim() === ''}
+            do={keep}
+          />
           <Act
             of={asking}
             class={isSecond() ? 'btn icon' : 'btn main icon'}

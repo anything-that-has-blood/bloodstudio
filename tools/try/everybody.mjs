@@ -148,7 +148,8 @@ await walk({
       'A version': { at: `${p}/part/stairs/${id}`, is: (page) => page.getByRole('slider', { name: 'Pace' }) },
       'Two versions': { at: `${p}/part/stairs/${id}/with/game`, is: heading('What is different') },
       'A helper at work': { at: `${p}/part/jump`, is: (page) => page.getByRole('button', { name: 'Stop and show me' }) },
-      Idea: { at: `${p}/idea`, is: heading('For later') },
+      Idea: { at: `${p}/idea`, is: heading('What the game is') },
+      'For later': { at: `${p}/later`, is: heading('For later') },
       'Being made': { at: `${p}/made`, is: heading('Now') },
       History: { at: `${p}/history`, is: (page) => page.getByText('A new game') },
       Source: { at: `${p}/source`, is: (page) => page.getByRole('heading', { name: 'All files' }) },
@@ -249,7 +250,7 @@ await walk({
     await open(page, screens.Overview)
     await page.getByRole('navigation').getByRole('link', { name: 'Idea' }).focus()
     await page.keyboard.press('Enter')
-    await page.getByRole('heading', { name: 'For later' }).waitFor()
+    await page.getByRole('heading', { name: 'What the game is' }).waitFor()
     await until(async () => (await focused(page)) === 'Idea', async () => 'one is at the new page')
     await page.keyboard.press('Tab')
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'the next one is the first field')
@@ -261,7 +262,7 @@ await walk({
     await dialog(page, page.getByRole('button', { name: 'Correct what it is made of' }), true)
     await open(page, screens['A helper at work'])
     await dialog(page, page.getByRole('button', { name: 'Say something' }), true)
-    await open(page, screens.Idea)
+    await open(page, screens['For later'])
     await dialog(page, page.getByRole('button', { name: 'Do it now' }).first(), true)
   },
   'so does a dialog whose work is done': async () => {

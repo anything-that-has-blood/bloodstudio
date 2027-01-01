@@ -288,8 +288,23 @@ priv fn begin_now(j: JobRow, now: i64) -> str needs { sql.Db, bl.Log } fails { b
     // Time that was added while it waited is in the version already.
     let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
     let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { until: 0, ..orders })), sql.text(j.id)])?
-    if v.part == SEARCH_ID { return std.json.encode(SearchIn { until, ..std.json.decode<SearchIn>(j.input) catch { _ => fail .Internal } }) }
-    std.json.encode(AskIn { until, ..std.json.decode<AskIn>(j.input) catch { _ => fail .Internal } })
+    let input = if v.part == SEARCH_ID { std.json.encode(SearchIn { until, ..std.json.decode<SearchIn>(j.input) catch { _ => fail .Internal } }) } else { std.json.encode(AskIn { until, ..std.json.decode<AskIn>(j.input) catch { _ => fail .Internal } }) }
+    let now_from = from_the_newest(j, v, input)?
+    let _ = run("UPDATE jobs SET input = ? WHERE id = ?", [sql.text(now_from), sql.text(j.id)])?
+    now_from
+}
+
+/// Others may have gone into the game while this waited. What begins at the game itself begins at the newest one.
+priv fn from_the_newest(j: JobRow, v: VersionRow, input: str) -> str needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let p = project_of(j.project)?
+    if (std.json.decode<CommitOnly>(input) catch { _ => fail .Internal }).commit != v.base || v.base == p.head { return input.clone() }
+    let _ = run("UPDATE versions SET base = ?, page = ? WHERE id = ?", [sql.text(p.head), sql.text(p.page), sql.text(v.id)])?
+    let (more, tests) = (about_game(p), list_of<str>(p.tests))
+    if v.part == SEARCH_ID { return std.json.encode(SearchIn { commit: p.head.clone(), more, tests, ..std.json.decode<SearchIn>(input) catch { _ => fail .Internal } }) }
+    let a = std.json.decode<AskIn>(input) catch { _ => fail .Internal }
+    // A part that is new may change each file, also those that came meanwhile.
+    if !list_of<Part>(p.parts).any({ one => one.id == v.part }) { a.part.owns = list_of<Code>(p.code).map({ c => c.file.clone() }) }
+    std.json.encode(AskIn { commit: p.head.clone(), more, tests, ..a })
 }
 
 /// The version may have got more since somebody asked for this.

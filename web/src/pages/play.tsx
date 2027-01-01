@@ -7,7 +7,7 @@ import type { Project } from '../project'
 import { Enter } from '../Stage'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
 import { Behind, Now } from './doing'
-import { Later } from './idea'
+import { Later } from './later'
 import { Fill } from './part'
 import { Doing, Frame, NoComputer, Wrong } from './project'
 

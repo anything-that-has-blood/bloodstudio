@@ -248,6 +248,26 @@ test "a page of an older state that comes late changes nothing about the game" {
     }
 }
 
+test "what waited begins at the game as it is then, and what goes on from a version stays there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("newest")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let part = Part { id: "jump", kind: "mechanic", name: "Jump" }
+            for (id, number, commit) in [("v", 1i64, "c0"), ("w", 2i64, "c1")] {
+                a_version(id, number, "making")?
+                let _ = give_job("p", "ask", id, std.json.encode(AskIn { version: id.clone(), commit: commit.clone(), program: "game.cases", part: part.clone(), words: "Higher", until: 0, helper: Tool { kind: "claude" } }), 3)?
+            }
+            let _ = run("UPDATE projects SET head = 'c9' WHERE id = 'p'", [])?
+            for (id, commit, base) in [("v", "c9", "c9"), ("w", "c1", "c0")] {
+                let job = next_job(["ask"])? ?? fail bl.Fail.NotFound
+                assert (std.json.decode<AskIn>(job.input)?).commit == commit && version_of(id)?.base == base
+            }
+        }
+    }
+}
+
 test "a page that is about to be shown again is not cleared away" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("page")?

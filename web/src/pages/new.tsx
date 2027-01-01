@@ -3,9 +3,16 @@ import { post } from '../api'
 import { draft } from '../draft'
 import { type Project, partAt } from '../project'
 import { onward } from '../route'
-import { Act, Sheet, Trouble, tellWhy, useWork } from '../ui'
+import { Act, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'
 import { Newest } from './github'
 import { HelperNote, useHelper } from './helper'
+
+/** The first line of something for later is its name when more follows. */
+const parted = (words: string) => {
+  const [first = '', ...rest] = words.split('\n')
+  const more = rest.join('\n').trim()
+  return more && first.length <= 60 ? { name: first.trim(), words: more } : { name: '', words }
+}
 
 /** Something that the game does not have yet: its name, and what it should be. */
 export function NewPart(props: { of: Project; words?: string; idea?: string; close: () => void }) {
@@ -15,8 +22,9 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
   const kept = untrack(() => `${props.of.id} new ${props.idea ?? ''}`)
   const [typed, setName] = draft(`${kept} name`)
   const [written, setWords] = draft(kept)
-  const name = () => typed() ?? ''
-  const words = () => written() ?? props.words ?? ''
+  const known = untrack(() => parted(props.words ?? ''))
+  const name = () => typed() ?? known.name
+  const words = () => written() ?? known.words
   const [minutes, setMinutes] = createSignal(40)
   const send = async () => {
     const on = onward()
@@ -31,6 +39,15 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
     await props.of.again()
     props.close()
     on(partAt(props.of.id, part))
+  }
+  const keep = async () => {
+    const all = [name().trim(), words().trim()].filter(Boolean).join('\n')
+    if (props.idea) await props.of.tell(`/ideas/${props.idea}`, { state: 'new', words: all })
+    else await props.of.tell(`/projects/${props.of.id}/ideas`, { words: all })
+    setName(undefined)
+    setWords(undefined)
+    props.close()
+    tell('It is on the list for later.')
   }
   return (
     <Sheet title="A new part" close={props.close}>
@@ -86,6 +103,14 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
               )}
             </For>
           </select>
+          <Act
+            of={asking}
+            what="later"
+            text="Keep it for later"
+            now="Keeping it"
+            disabled={name().trim() === '' && words().trim() === ''}
+            do={keep}
+          />
           <Act
             of={asking}
             class="btn main"

@@ -847,6 +847,16 @@ fieldset {
   overflow-wrap: anywhere;
 }
 
+.later > .row {
+  flex-wrap: wrap;
+}
+
+.later > .words {
+  flex: 1 1 20rem;
+  min-width: 0;
+  white-space: pre-line;
+}
+
 .lines > li.later {
   display: flex;
   flex-wrap: wrap;

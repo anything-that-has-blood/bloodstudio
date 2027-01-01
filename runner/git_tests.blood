@@ -86,7 +86,7 @@ priv fn check_own_work() needs { Tools } fails { Trouble } {
 
 /// Puts in what a script changes, as a version of a part that began at `from`, and gives the commit of the version.
 priv fn version_of(top: str, from: str, script: str) -> str needs { Tools } fails { Trouble } {
-    sh(top, "rm -rf made; git -C game worktree prune; git -C game worktree add -q --detach ../made $from; cd made; $script; git commit -qam made; git rev-parse HEAD; cd ..; git -C game worktree remove --force made")?
+    sh(top, "rm -rf made; git -C game worktree prune; git -C game worktree add -q --detach ../made $from; cd made; $script\n git commit -qam made; git rev-parse HEAD; cd ..; git -C game worktree remove --force made")?
 }
 
 priv fn put_there(repo: Repo, id: str, part: str, version: str, commit: str) needs { Tools } fails { Trouble } {
@@ -223,6 +223,26 @@ priv fn test_env() -> std.sys.EnvPatch { std.sys.EnvPatch.new().set("WORK", "/tm
 
 priv fn why_not_so(got: Result<(), Trouble>) -> str { match got { .Ok(_) => "", .Err(e) => e.why.clone() } }
 
+/// Two new parts that began at the same game both go in: each has a line in the list of cases, and the number of them is right.
+priv fn check_two_parts() needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let write: fn(str, str) -> str = { count, lines => "cat > game/cases.blood <<'END'\nconst CASES: [(str, str); $count] = [\n    (\"walk\", \"One walks\")\n$lines]\nEND\n" }
+    let first = sh("$top/game", "${write("1", "")}git commit -qam cases; git rev-parse HEAD")?
+    let repo = repo_of("$top/game")?
+    put_there(repo, "j1", "jump", "a", version_of(top, first, write("2", "    (\"jump\", \"One jumps\")\n"))?)?
+    put_there(repo, "j2", "fly", "b", version_of(top, first, write("3", "    (\"fly\", \"One flies\")\n    (\"fall\", \"One falls\")\n"))?)?
+    let now = cases_in(repo.file(repo.head()?, "game/cases.blood")? ?? "").map({ c => c.name.clone() })
+    let wrong = ""
+    if now.len() != 4 || ["walk", "jump", "fly", "fall"].to_vec().any({ n => !now.contains(n) }) { wrong.push("Not all cases are there: ${std.text.join(now, ", ")}\n") }
+    if !(repo.file(repo.head()?, "game/cases.blood")? ?? "").contains("; 4]") { wrong.push("The number of cases is wrong.\n") }
+    // Who changes what is there already does not fit together with another one.
+    let other = version_of(top, first, "sed 's/One walks/One runs/' game/cases.blood > x; mv x game/cases.blood")?
+    put_there(repo, "j3", "walk", "c", version_of(top, repo.head()?, "sed 's/One walks/One goes/' game/cases.blood > x; mv x game/cases.blood")?)?
+    if (try put_there(repo, "j4", "walk2", "d", other)) is .Ok(_) { wrong.push("Two changes of the same line went in.\n") }
+    std.sys.Fs.remove_tree(top) ?? ()
+    if wrong != "" { fail Trouble { why: wrong } }
+}
+
 /// What is new at the address counts only when it is about this game, and two states that did not fit are not tried again by themselves.
 priv fn check_news() needs { Tools } fails { Trouble } {
     let top = new_place()?
@@ -265,7 +285,7 @@ test "files and histories stay whole, whatever a helper or a person does" {
             provide { http.DnsLookup } {
                 provide { tls.Unaudited, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
                     provide { Home.At("http://127.0.0.1:1", "", 1) } {
-                        let wrong = provide { Progress.AtHome } { "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}${why_not_so(try check_engine())}${why_not_so(try check_gather())}${why_not_so(try check_rest())}${why_not_so(try check_stop())}${why_not_so(try check_news())}" }
+                        let wrong = provide { Progress.AtHome } { "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}${why_not_so(try check_engine())}${why_not_so(try check_gather())}${why_not_so(try check_rest())}${why_not_so(try check_stop())}${why_not_so(try check_news())}${why_not_so(try check_two_parts())}" }
                         if wrong != "" { std.sys.Stdio.eprintln(wrong) }
                         assert wrong == ""
                     }

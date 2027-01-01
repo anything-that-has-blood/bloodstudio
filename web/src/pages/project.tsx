@@ -6,6 +6,7 @@ import {
   Hammer,
   LayoutDashboard,
   Lightbulb,
+  ListTodo,
   Plus,
   RotateCw,
   Search,
@@ -22,6 +23,7 @@ import { Sending } from './github'
 import { History } from './history'
 import { HOME } from './home'
 import { IdeaPage } from './idea'
+import { LaterPage } from './later'
 import { MoreParts } from './more'
 import { NewPart } from './new'
 import { PartPage } from './part'
@@ -93,6 +95,9 @@ export function ProjectPage(props: { id: string }) {
         <Match when={at()[0] === 'idea'}>
           <IdeaPage of={project} />
         </Match>
+        <Match when={at()[0] === 'later'}>
+          <LaterPage of={project} />
+        </Match>
         <Match when={at()[0] === 'history'}>
           <History of={project} />
         </Match>
@@ -118,6 +123,12 @@ export const menuOf = (project: Project): Place[] => {
   return [
     { text: 'Overview', icon: LayoutDashboard, to: home },
     { text: 'Idea', icon: Lightbulb, to: `${home}/idea` },
+    {
+      text: 'For later',
+      icon: ListTodo,
+      to: `${home}/later`,
+      count: p?.ideas.filter((i) => i.state === 'new').length ?? 0,
+    },
     'line',
     ...kinds.map((k) => ({ text: k.many, icon: k.icon, to: `${home}/${k.kind}`, count: k.count })),
     'line',
@@ -524,6 +535,8 @@ function Kind(props: { of: Project; kind: string }) {
 }
 
 function Made(props: { of: Project }) {
+  const waits = (v: Version) =>
+    v.state === 'making' && props.of.now()?.work.find((w) => w.about === v.id)?.state === 'waiting'
   const all = createMemo(() => props.of.now()?.versions.filter((v) => v.state !== 'out') ?? [])
   const list = (text: string, of: () => ReturnType<typeof all>) => (
     <Show when={of().length > 0}>
@@ -561,7 +574,8 @@ function Made(props: { of: Project }) {
         }
       >
         <div class="stack wide">
-          {list('Now', () => all().filter((v) => v.state === 'making' || v.state === 'going in'))}
+          {list('Now', () => all().filter((v) => (v.state === 'making' || v.state === 'going in') && !waits(v)))}
+          {list('These begin when a helper is free', () => all().filter(waits).reverse())}
           {list('They wait for you', () => all().filter((v) => v.state === 'new' || v.state === 'broken'))}
           {list('In the game', () => all().filter((v) => v.state === 'in' || v.state === 'was in'))}
         </div>

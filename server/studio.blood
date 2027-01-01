@@ -228,7 +228,7 @@ priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop, Presence } f
         idea: p.idea.clone(), look: p.look.clone(), play: p.play.clone(), play_trouble: p.play_trouble.clone(), drafts: drafts.filter({ d => !(d.kind == SEARCH && versions.any({ v => v.part == d.id && v.state == "in" })) }).map({ d => d.id.clone() })
         at: if is_away(p.source) { place_of(p.source) } else { "" }, unsent: p.unsent, away: p.away.clone(), aside: p.aside.clone(), apart: p.apart.clone(), may_send: is_away(p.source) && is_lent(user, p.workspace)?, outside, may_keep
         past: list_of<Past>(p.past).map({ one => Moment { commit: one.commit.clone(), words: one.words.clone(), at: one.at, version: if moments.find({ m => m.head == one.commit }) is .Some(m) { m.version.clone() } else { "" } } })
-        ideas: rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?.map({ i => IdeaAnswer { id: i.id.clone(), part: i.part.clone(), words: i.words.clone(), state: i.state.clone(), at: i.at, by: name_in(names, i.author) } })
+        ideas: rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state != 'gone' ORDER BY state != 'new', at DESC LIMIT 500", [sql.text(id)])?.map({ i => IdeaAnswer { id: i.id.clone(), part: i.part.clone(), words: i.words.clone(), state: i.state.clone(), at: i.at, by: name_in(names, i.author) } })
         work: work_of(id)?, failed: failed_of(id)?
         portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
     }).with_header("cache-control", "no-store")
@@ -453,7 +453,7 @@ priv fn throw_away(v: VersionRow, is_back: bool) needs { Shop } fails { bl.Fail 
 @derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str>, head: str = "" }
 @derive(std.Json) priv struct NewPartBody { name: str, words: str, minutes: i64 }
 @derive(std.Json) priv struct LaterBody { words: str, part: str = "" }
-@derive(std.Json) priv struct SettleBody { state: str }
+@derive(std.Json) priv struct SettleBody { state: str, words: str = "" }
 const LONGEST_IDEA: u64 = 20_000
 
 /// Whether a job of this kind is still to be done.
@@ -548,11 +548,12 @@ priv fn keep_for_later(p: ProjectRow, b: LaterBody, user: str) needs { Shop } fa
 @derive(sql.Row) priv struct Whose { project: str }
 
 /// `done` and `new` are for the person, and `gone` is out of sight.
-priv fn settle(id: str, state: str, user: str) needs { Shop } fails { bl.Fail } {
-    if !["new", "done", "gone"].to_vec().contains(state) { fail bl.invalid("state", "This is no state of an idea.") }
+priv fn settle(id: str, b: SettleBody, user: str) needs { Shop } fails { bl.Fail } {
+    if !["new", "done", "gone"].to_vec().contains(b.state) { fail bl.invalid("state", "This is no state of an idea.") }
     let one = row<Whose>("SELECT project FROM ideas WHERE id = ?", [sql.text(id)])?
     let _ = may(user, one.project, .Editor)?
-    let _ = run("UPDATE ideas SET state = ? WHERE id = ?", [sql.text(state), sql.text(id)])?
+    let _ = run("UPDATE ideas SET state = ? WHERE id = ?", [sql.text(b.state), sql.text(id)])?
+    if b.words != "" { let _ = run("UPDATE ideas SET words = ? WHERE id = ?", [sql.text(need_words("words", b.words)?), sql.text(id)])? }
     tell(one.project)
 }
 

@@ -148,7 +148,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .NewPart => new_part(reach(user, req.param("p") ?? "", .Editor)?, req.json<NewPartBody>()?, user)?
         .More => find_more(reach(user, req.param("p") ?? "", .Editor)?, req.json<MoreBody>()?, user)?
         .Later => { keep_for_later(reach(user, req.param("p") ?? "", .Viewer)?, req.json<LaterBody>()?, user)?; bl.Resp.empty(204) }
-        .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state, user)?; bl.Resp.empty(204) }
+        .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?, user)?; bl.Resp.empty(204) }
         .Projects => bl.Resp.json(200, projects(enter(user, req.param("w") ?? "")?)?)
         .Games => {
             // What lies on the computer of the studio is for whoever runs it.

@@ -116,10 +116,9 @@ priv fn send(job: Job, s: SendIn) -> str needs { Tools } fails { Trouble } {
 
 /// Makes one state of both. Gives why that does not work, or nothing when it did.
 priv fn bring_together(job: Job, repo: Repo, head: str, there: str, tests: Vec<str>) -> str needs { Tools } fails { Trouble } {
-    let merged = repo.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", head.clone(), there.clone()])?
-    let lines = merged.text().trim().split("\n")
-    if !merged.good { return if lines.len() > 1 { "The file ${lines[1]} was changed in both places." } else { "The same place was changed here and there." } }
-    let commit = repo.commit_on(lines[0], [head.clone(), there.clone()], NEWS)?
+    let (tree, clash) = repo.merge(head, there)?
+    if tree == "" { return if clash != "" { "The file $clash was changed in both places." } else { "The same place was changed here and there." } }
+    let commit = repo.commit_on(tree, [head.clone(), there.clone()], NEWS)?
     // What came in may be about another game in the same repository.
     if repo.word(["rev-parse", "--verify", repo.at(commit)])? != repo.word(["rev-parse", "--verify", repo.at(head)])? {
         let got = try check_game(job, repo, commit, tests)
