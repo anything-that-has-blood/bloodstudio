@@ -152,6 +152,8 @@ export type Whole = {
   away: string
   /** The address of changes that could not go in directly. */
   aside: string
+  /** Why something newer there is not here yet, or empty. */
+  apart: string
   may_send: boolean
   outside: Outside
   /** Whether you see the files of the folder that are not kept yet, and may keep them. */

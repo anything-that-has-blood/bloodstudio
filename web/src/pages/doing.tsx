@@ -4,7 +4,7 @@ import { type Project, span } from '../project'
 import { Act, Trouble, useWork } from '../ui'
 
 /** What somebody can stop. The rest takes a moment, or is a helper, which has a button of its own. */
-const STOPS = ['look', 'play', 'warm', 'bring', 'put', 'back', 'engine']
+const STOPS = ['look', 'play', 'warm', 'bring', 'put', 'back', 'engine', 'fetch']
 /** So many milliseconds until it asks again what a build says. */
 const AGAIN = 2000
 /** So many milliseconds a job has to end after somebody stopped it. */

@@ -24,6 +24,7 @@ import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
 import { Act, Icon, Sheet, Trouble, tell, tellWhy, useWork, type Work } from '../ui'
 import { Compare } from './compare'
 import { Behind, Now } from './doing'
+import { Newest } from './github'
 import { HelperNote, useHelper } from './helper'
 import { Bar, Doing, menuOf, NoComputer, PartList, Wrong } from './project'
 
@@ -1008,6 +1009,7 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
           />
         </div>
       </form>
+      <Newest of={props.of} when={props.now.id === 'game' && words().trim() !== ''} />
       <Trouble of={asking} />
       <p class="quiet small">
         <HelperNote of={helper}>

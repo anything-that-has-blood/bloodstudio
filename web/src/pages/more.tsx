@@ -4,6 +4,7 @@ import { draft } from '../draft'
 import { type Project, partAt } from '../project'
 import { onward } from '../route'
 import { Act, Sheet, Trouble, useWork } from '../ui'
+import { Newest } from './github'
 import { HelperNote, useHelper } from './helper'
 
 /** A helper looks through the game for mechanics that the studio does not know yet. */
@@ -49,6 +50,7 @@ export function MoreParts(props: { of: Project; close: () => void }) {
             plays. You look at what it found before it goes in.
           </HelperNote>
         </p>
+        <Newest of={props.of} />
         <Trouble of={asking} />
         <div class="row">
           <a class="quiet small" href="/settings">

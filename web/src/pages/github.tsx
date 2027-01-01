@@ -1,9 +1,9 @@
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { type GitHubState, get, post, why } from '../api'
 import { NAME } from '../brand'
 import type { Project } from '../project'
 import { go } from '../route'
-import { Act, Trouble, tell, useWork, type Work } from '../ui'
+import { Act, Trouble, tell, tellWhy, useWork, type Work } from '../ui'
 
 /** Asks for something that the studio has to get from GitHub first. */
 async function errand<T extends object>(what: string, body = {}): Promise<T> {
@@ -253,6 +253,74 @@ export function OnGitHub(props: { open: (address: string) => () => Promise<void>
   )
 }
 
+/** That the place from which the game came has something newer, which could not come in by itself. */
+function Apart(props: { of: Project; more?: string }) {
+  const trying = useWork()
+  const p = () => props.of.now()
+  return (
+    <div class="note stack" role="alert">
+      <p>
+        {p()?.at} has newer changes of this game that are not here yet. {p()?.apart} {props.more}
+      </p>
+      <Show when={props.of.may()}>
+        <div class="row">
+          <Act
+            of={trying}
+            text="Try again"
+            now="Beginning"
+            do={() => props.of.tell(`/projects/${props.of.id}/again`)}
+          />
+        </div>
+      </Show>
+      <Trouble of={trying} />
+    </div>
+  )
+}
+
+/** Gets the newest before somebody begins something, and says how that went. `when`: from then on. */
+export function Newest(props: { of: Project; when?: boolean }) {
+  const [asked, setAsked] = createSignal(false)
+  const p = () => props.of.now()
+  const going = () => p()?.work.some((w) => w.kind === 'fetch') ?? false
+  const begins = createMemo(() => props.when !== false && Boolean(p()?.at) && props.of.may())
+  createEffect(
+    () => begins(),
+    (now) => {
+      if (!now) return
+      props.of
+        .tell(`/projects/${props.of.id}/newest`)
+        .catch(tellWhy)
+        .finally(() => setAsked(true))
+    },
+  )
+  return (
+    <Show when={begins()}>
+      <Show
+        when={asked() && !going()}
+        fallback={
+          <p class="row quiet small" role="status">
+            <i class="spin" />
+            Getting the newest from {p()?.at}. Wait for it, or begin without it.
+          </p>
+        }
+      >
+        <Show
+          when={p()?.apart}
+          fallback={
+            <Show when={p()?.may_send && !p()?.away}>
+              <p class="quiet small" role="status">
+                This game has the newest of {p()?.at}.
+              </p>
+            </Show>
+          }
+        >
+          <Apart of={props.of} more="What you begin now is made without them." />
+        </Show>
+      </Show>
+    </Show>
+  )
+}
+
 /** What the place from which the game came does not have yet, and the button that sends it. */
 export function Sending(props: { of: Project }) {
   const sending = useWork()
@@ -283,6 +351,9 @@ export function Sending(props: { of: Project }) {
             />
           </Show>
         </div>
+        <Show when={p()?.apart && !p()?.aside && !p()?.work.some((w) => w.kind === 'fetch')}>
+          <Apart of={props.of} />
+        </Show>
         <Show when={p()?.away}>
           <div class="note stack" role="alert">
             <p>{p()?.away}</p>

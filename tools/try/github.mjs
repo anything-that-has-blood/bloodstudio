@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { engines, git } from './game.mjs'
-import { folder, forgive, shoot, soundFor, start, until, visit, walk } from './kit.mjs'
+import { folder, forgive, shoot, sleep, soundFor, start, until, visit, walk } from './kit.mjs'
 import { many } from './many.mjs'
 import { signIn } from './owner.mjs'
 import { ask, work } from './part.mjs'
@@ -111,6 +111,8 @@ const write = async (idea) => {
   await ask(at, 'POST', `/projects/${id}/idea`, { idea, look: '' })
   await quiet('the idea is written down')
 }
+/** The studio looks no more often than this, also when somebody begins something. */
+const NEWEST = 10_000
 /** The rest waits for a few minutes, and a walk does not. */
 const longAgo = () => {
   const db = new DatabaseSync(join(studio.data, 'studio.db'), { timeout: 5000 })
@@ -197,6 +199,34 @@ await walk({
     assert.deepEqual([last('%P'), last('%an'), last('%ae')], [before, 'Ada', '7+you@users.noreply.github.com'])
     assert.equal(git(hub, 'show', `${branch}:three-embers/docs/idea.md`), 'A calm walk in a valley.')
   },
+  'changes on both sides come together by themselves, and nothing is sent': async () => {
+    await write('A calm walk in a long valley.')
+    outside('three-embers/README.md', 'From outside again.\n', 'A second word from outside')
+    const theirs = last('%H')
+    longAgo()
+    await page.goto(`${studio.home}/p/${id}/history`)
+    await page.getByText('Take in what others changed').waitFor({ timeout: 300_000 })
+    await quiet('it is all there')
+    const p = await whole()
+    assert.deepEqual([p.away, p.aside, p.apart, p.idea], ['', '', '', 'A calm walk in a long valley.'])
+    assert(p.unsent > 0)
+    assert.equal(last('%H'), theirs, 'it was sent, and nobody said so')
+    await ask(at, 'POST', `/projects/${id}/send`)
+    await quiet('it is sent')
+    assert.equal(git(hub, 'show', `${branch}:three-embers/docs/idea.md`), 'A calm walk in a long valley.')
+    assert.equal(git(hub, 'show', `${branch}:three-embers/README.md`), 'From outside again.')
+  },
+  'who begins a new part gets the newest of GitHub first': async () => {
+    await page.goto(`${studio.home}/p/${id}`)
+    await page.getByRole('button', { name: 'New part' }).waitFor()
+    await sleep(NEWEST)
+    outside('three-embers/README.md', 'From outside a third time.\n', 'A third word from outside')
+    await page.getByRole('button', { name: 'New part' }).click()
+    await page.getByRole('dialog').getByText('This game has the newest of GitHub.').waitFor({ timeout: 60_000 })
+    assert.equal((await whole()).past[0].words, 'A third word from outside')
+    await shoot(page, 'github-newest')
+    await quiet('it is all there')
+  },
   'when others were faster, both are kept': async () => {
     outside('other-game/README.md', 'The other one.\n', 'The other game changed')
     const theirs = last('%H')
@@ -213,7 +243,17 @@ await walk({
     outside('three-embers/docs/idea.md', 'A wild run in a valley.\n', 'Another idea')
     const theirs = last('%H')
     await write('A slow walk in a valley.')
+    longAgo()
     await page.goto(`${studio.home}/p/${id}`)
+    await page.getByText('GitHub has newer changes of this game that are not here yet.').waitFor({ timeout: 60_000 })
+    await page.getByText('The file three-embers/docs/idea.md was changed in both places.').waitFor()
+    await soundFor(page, 'Changes that wait at GitHub')
+    await shoot(page, 'github-apart')
+    await page.getByRole('button', { name: 'New part' }).click()
+    await page.getByRole('dialog').getByText('What you begin now is made without them.').waitFor({ timeout: 60_000 })
+    await soundFor(page, 'A new part without the newest')
+    await shoot(page, 'github-apart-new')
+    await page.getByRole('button', { name: 'Close' }).click()
     await page.getByRole('button', { name: 'Send to GitHub' }).click()
     const link = page.getByRole('link', { name: 'Look at it on GitHub' })
     await link.waitFor({ timeout: 60_000 })
@@ -231,7 +271,7 @@ await walk({
     git(near, 'push', '-q')
     await page.getByRole('button', { name: 'Look at the files again' }).click()
     await until(async () => (await whole()).unsent === 0, 'it came back', 60_000)
-    assert.deepEqual([(await whole()).away, (await whole()).aside, (await whole()).past[0].words], ['', '', 'Both ideas'])
+    assert.deepEqual([(await whole()).away, (await whole()).aside, (await whole()).apart, (await whole()).past[0].words], ['', '', '', 'Both ideas'])
     await quiet('all is quiet')
   },
   'where GitHub lets nobody write directly, it lies beside': async () => {

@@ -223,6 +223,28 @@ priv fn test_env() -> std.sys.EnvPatch { std.sys.EnvPatch.new().set("WORK", "/tm
 
 priv fn why_not_so(got: Result<(), Trouble>) -> str { match got { .Ok(_) => "", .Err(e) => e.why.clone() } }
 
+/// What is new at the address counts only when it is about this game, and two states that did not fit are not tried again by themselves.
+priv fn check_news() needs { Tools } fails { Trouble } {
+    let top = new_place()?
+    let folder = "$top/game"
+    let old = sh(folder, "git rev-parse HEAD")?
+    let beside = sh(folder, "git checkout -q -b there; echo b > docs/a.md; git commit -qam beside; git rev-parse HEAD")?
+    let there = sh(folder, "echo theirs > game/cases.blood; git commit -qam theirs; git rev-parse HEAD")?
+    let head = sh(folder, "git checkout -q -; echo ours > game/cases.blood; git commit -qam ours; git rev-parse HEAD")?
+    let repo = repo_of("$folder/game")?
+    let wrong = ""
+    if repo.is_news(head, beside)? { wrong.push("A change beside the game is news.\n") }
+    if !repo.is_news(head, there)? { wrong.push("A change of the game is no news.\n") }
+    let _ = sh(folder, "git update-ref refs/remotes/origin/${repo.branch()?} $there")?
+    let (job, f) = (job_of("j", "$folder/game"), FetchIn { from_: "" })
+    let (why, both) = join_news(job, repo, f)?
+    if !why.contains("was changed in both places") || both != "$head $there" { wrong.push("It does not say why: $why\n") }
+    if join_news(job, repo, FetchIn { tried: both, apart: "as before", ..f })?.0 != "as before" { wrong.push("It tries the same two again.\n") }
+    if repo.head()? != head || old == head { wrong.push("The game changed.\n") }
+    std.sys.Fs.remove_tree(top) ?? ()
+    if wrong != "" { fail Trouble { why: wrong } }
+}
+
 /// Somebody stops the job, and it hears that with the first words that it says.
 priv layer Progress.StoppedAtOnce: Progress {
     let kept: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -243,7 +265,7 @@ test "files and histories stay whole, whatever a helper or a person does" {
             provide { http.DnsLookup } {
                 provide { tls.Unaudited, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
                     provide { Home.At("http://127.0.0.1:1", "", 1) } {
-                        let wrong = provide { Progress.AtHome } { "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}${why_not_so(try check_engine())}${why_not_so(try check_gather())}${why_not_so(try check_rest())}${why_not_so(try check_stop())}" }
+                        let wrong = provide { Progress.AtHome } { "${why_not_so(try check_fence())}${why_not_so(try check_own_work())}${why_not_so(try check_backup())}${why_not_so(try check_again())}${why_not_so(try check_engine())}${why_not_so(try check_gather())}${why_not_so(try check_rest())}${why_not_so(try check_stop())}${why_not_so(try check_news())}" }
                         if wrong != "" { std.sys.Stdio.eprintln(wrong) }
                         assert wrong == ""
                     }

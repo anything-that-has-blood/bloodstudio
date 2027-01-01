@@ -7,6 +7,7 @@ namespace server
 const AT_GITHUB_MS: i64 = 3_600_000
 /// How long the studio goes without a look at the address of a game that somebody has open.
 const FETCH_MS: i64 = 300_000
+const NEWEST_MS: i64 = 10_000
 /// GitHub takes no longer name.
 const LONGEST_NAME: u64 = 34
 
@@ -77,9 +78,9 @@ priv fn brought(e: Errand) needs { Shop } fails { bl.Fail } {
 
 // ── A game and its address ──
 
-@derive(std.Json) priv struct FetchIn { from_: str, alone: bool, head: str, all: bool }
+@derive(std.Json) priv struct FetchIn { from_: str, alone: bool, head: str, all: bool, tests: Vec<str>, tried: str, apart: str }
 @derive(std.Json) priv struct SendIn { from_: str, head: str, tests: Vec<str> }
-@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str, aside: str }
+@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str, aside: str, apart: str = "", tried: str = "" }
 
 priv fn is_away(source: str) -> bool { source != "" && !source.starts_with("/") && !is_new(source) }
 
@@ -99,14 +100,20 @@ test "a place has the name that people know" {
 priv fn is_written(project: str) -> bool needs { sql.Db, bl.Log } fails { bl.Fail } { count("SELECT COUNT(*) FROM jobs WHERE project = ? AND state != 'done' AND kind IN ($WRITERS) AND kind != 'peek'", [sql.text(project)])? > 0 }
 
 /// Somebody has the game open, so what others sent to its address comes in, now and then.
-priv fn look_outside(id: str, user: str) needs { Shop } fails { bl.Fail } {
+priv fn look_outside(id: str, user: str) needs { Shop } fails { bl.Fail } { look_when(id, user, FETCH_MS)? }
+
+/// Somebody is about to begin something, and wants the newest for it.
+priv fn look_for_newest(id: str, user: str) needs { Shop } fails { bl.Fail } { look_when(id, user, NEWEST_MS)? }
+
+/// Looks there when the last time is so many milliseconds ago.
+priv fn look_when(id: str, user: str, ago: i64) needs { Shop } fails { bl.Fail } {
     let p = project_of(id)?
     if p.head == "" || !is_away(p.source) || may(user, id, .Viewer)?.rank() < Role.Editor.rank() || is_written(id)? { return }
-    if run("UPDATE projects SET fetched = ? WHERE id = ? AND fetched < ?", [sql.int(now_ms()), sql.text(id), sql.int(now_ms() - FETCH_MS)])? > 0 { look_away(p, user, false)? }
+    if run("UPDATE projects SET fetched = ? WHERE id = ? AND fetched < ?", [sql.int(now_ms()), sql.text(id), sql.int(now_ms() - ago)])? > 0 { look_away(p, user, false)? }
 }
 
 priv fn look_away(p: ProjectRow, user: str, all: bool) needs { Shop } fails { bl.Fail } {
-    sign(give_job(p.id, "fetch", "", std.json.encode(FetchIn { from_: p.source.clone(), alone: !is_lent(user, p.workspace)?, head: p.head.clone(), all }), if all { 1 } else { 6 })?, user)?
+    sign(give_job(p.id, "fetch", "", std.json.encode(FetchIn { from_: p.source.clone(), alone: !is_lent(user, p.workspace)?, head: p.head.clone(), all, tests: list_of<str>(p.tests), tried: p.tried.clone(), apart: p.apart.clone() }), if all { 1 } else { 6 })?, user)?
 }
 
 priv fn send(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {
@@ -114,7 +121,7 @@ priv fn send(p: ProjectRow, user: str) needs { Shop } fails { bl.Fail } {
     // The login of the studio belongs to whoever runs it.
     if !is_lent(user, p.workspace)? { fail .Forbidden }
     if p.head == "" || is_going(p.id, "send")? { fail .Conflict }
-    let _ = run("UPDATE projects SET away = '', aside = '' WHERE id = ?", [sql.text(p.id)])?
+    let _ = run("UPDATE projects SET away = '', aside = '', apart = '', tried = '' WHERE id = ?", [sql.text(p.id)])?
     sign(give_job(p.id, "send", "", std.json.encode(SendIn { from_: p.source.clone(), head: p.head.clone(), tests: list_of<str>(p.tests) }), 1)?, user)?
 }
 
@@ -125,7 +132,7 @@ priv fn came_back(j: JobRow, answer: str, trouble: str) needs { Shop } fails { b
     if a.found is .Some(f) { found(j.project, f, "")?; warm_up(j.project)? }
     // What lies beside the game there counts until the game has it.
     let is_waiting = j.kind == "fetch" && a.away == "" && a.unsent > 0
-    let _ = run("UPDATE projects SET unsent = ?1, away = CASE WHEN ?2 AND aside != '' THEN away ELSE ?3 END, aside = CASE WHEN ?2 THEN aside ELSE ?4 END WHERE id = ?5", [sql.int(a.unsent), sql.int(if is_waiting { 1 } else { 0 }), sql.text(a.away), sql.text(a.aside), sql.text(j.project)])?
+    let _ = run("UPDATE projects SET unsent = ?1, away = CASE WHEN ?2 AND aside != '' THEN away ELSE ?3 END, aside = CASE WHEN ?2 THEN aside ELSE ?4 END, apart = ?6, tried = ?7 WHERE id = ?5", [sql.int(a.unsent), sql.int(if is_waiting { 1 } else { 0 }), sql.text(a.away), sql.text(a.aside), sql.text(j.project), sql.text(a.apart), sql.text(a.tried)])?
 }
 
 // ── Who made it ──

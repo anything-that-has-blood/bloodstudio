@@ -89,5 +89,8 @@ ALTER TABLE jobs ADD COLUMN computer TEXT NOT NULL DEFAULT '';
 ALTER TABLE jobs ADD COLUMN said TEXT NOT NULL DEFAULT '';
 "# }, sql.Migration { version: 9, name: "parts that a helper found", up: r#"
 ALTER TABLE versions ADD COLUMN finds TEXT NOT NULL DEFAULT '[]';
+"# }, sql.Migration { version: 10, name: "what is newer at the address", up: r#"
+ALTER TABLE projects ADD COLUMN apart TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN tried TEXT NOT NULL DEFAULT '';
 "# }]
 }

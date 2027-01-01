@@ -1,12 +1,13 @@
 /// The way between a game here and the address from which it came: what others sent there comes in, and what was made here goes back when somebody says so.
 namespace runner
 
-/// `from_` is the address of the project. `all`: look at the files also when nothing came in.
-@derive(std.Json) priv struct FetchIn { from_: str, alone: bool = false, head: str = "", all: bool = false }
+/// `from_` is the address of the project. `all`: look at the files also when nothing came in. `tried` are the two states that did not come together the last time, and
+/// `apart` is why: the same two are not tried again until somebody asks for it.
+@derive(std.Json) priv struct FetchIn { from_: str, alone: bool = false, head: str = "", all: bool = false, tests: Vec<str> = [], tried: str = "", apart: str = "" }
 @derive(std.Json) priv struct SendIn { from_: str, head: str = "", tests: Vec<str> }
 /// `found` is there when the game changed here. `unsent` is how many changes the address does not have, `away` why something did not work there, and `aside`
-/// where the changes lie when they could not go in directly.
-@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str = "", aside: str = "" }
+/// where the changes lie when they could not go in directly. `apart` is why what is new there is not here yet.
+@derive(std.Json) priv struct AwayOut { found: Option<Found>, unsent: i64, away: str = "", aside: str = "", apart: str = "", tried: str = "" }
 
 const NEWS: str = "Take in what others changed"
 
@@ -56,7 +57,29 @@ priv fn renew(job: Job, repo: Repo, from: str, alone: bool) needs { Tools } fail
 priv fn fetch(job: Job, f: FetchIn) -> str needs { Tools } fails { Trouble } {
     let repo = repo_for(job)?
     let away = match (try renew(job, repo, f.from_, f.alone)) { .Ok(_) => "", .Err(e) => if f.alone { "" } else { e.why.clone() } }
-    std.json.encode(away_out(repo, f.head, f.all, away, "")?)
+    let (apart, tried) = if away == "" { join_news(job, repo, f)? } else { (f.apart.clone(), f.tried.clone()) }
+    std.json.encode(AwayOut { apart, tried, ..away_out(repo, f.head, f.all, away, "")? })
+}
+
+/// When both sides have changes, the game gets both, here and nowhere else. Gives why that did not work, and with which two states.
+priv fn join_news(job: Job, repo: Repo, f: FetchIn) -> (str, str) needs { Tools } fails { Trouble } {
+    let (head, there) = (repo.head()?, repo.there()?)
+    if there == "" || repo.is_before(there, head)? || !repo.is_news(head, there)? { return ("", "") }
+    let both = "$head $there"
+    if f.tried == both && !f.all { return (f.apart.clone(), both) }
+    match (try bring_together(job, repo, head, there, f.tests)) {
+        .Ok("") => ("", "")
+        .Ok(why) => (why, both)
+        // It may go better the next time, but what a person stopped stays so.
+        .Err(e) => (e.why.clone(), if e.why == STOPPED { both } else { "" })
+    }
+}
+
+/// Whether others changed this game there, and not only something beside it in the same repository.
+fn Repo.is_news(r: Repo, head: str, there: str) -> bool needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let base = r.git(["merge-base", head.clone(), there.clone()])?.text().trim().clone()
+    if base == "" { return true }
+    r.git(["rev-parse", "--verify", "--quiet", r.at(there)])?.text() != r.git(["rev-parse", "--verify", "--quiet", r.at(base)])?.text()
 }
 
 priv fn away_out(repo: Repo, known: str, all: bool, away: str, aside: str) -> AwayOut needs { Tools } fails { Trouble } {
@@ -101,7 +124,7 @@ priv fn bring_together(job: Job, repo: Repo, head: str, there: str, tests: Vec<s
     if repo.word(["rev-parse", "--verify", repo.at(commit)])? != repo.word(["rev-parse", "--verify", repo.at(head)])? {
         let got = try check_game(job, repo, commit, tests)
         // Nobody knows yet whether they work together, so nothing goes anywhere.
-        if got is .Err(e) { if e.why.starts_with(NO_COMPUTER) { fail e.clone() } }
+        if got is .Err(e) { if e.why.starts_with(NO_COMPUTER) || e.why == STOPPED { fail e.clone() } }
         if got is .Err(e) { return "What is here and what is there do not work together. ${e.why}" }
     }
     repo.advance(job, commit)?

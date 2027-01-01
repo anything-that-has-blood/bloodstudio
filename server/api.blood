@@ -1,7 +1,7 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, More, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files, Said, StopJob }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, More, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Newest, Look, Gather, Files, Said, StopJob }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
@@ -14,7 +14,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
-    .get("/api/github", .GitHub).post("/api/github/{what}", .GitHubDo).post("/api/projects/{p}/send", .Send)
+    .get("/api/github", .GitHub).post("/api/github/{what}", .GitHubDo).post("/api/projects/{p}/send", .Send).post("/api/projects/{p}/newest", .Newest)
     .post("/api/projects/{p}/look", .Look).post("/api/projects/{p}/gather", .Gather).get("/api/projects/{p}/files", .Files)
     .get("/api/jobs/{j}/said", .Said).post("/api/jobs/{j}/stop", .StopJob)
 
@@ -102,6 +102,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .NewComputer => new_computer(user)?
         .GitHub => { need_first(user)?; bl.Resp.json(200, github_answer()).with_header("cache-control", "no-store") }
         .GitHubDo => { need_first(user)?; do_at_github(req.param("what") ?? "", req)? }
+        .Newest => { look_for_newest(reach(user, req.param("p") ?? "", .Editor)?.id, user)?; bl.Resp.empty(204) }
         .Send => { send(reach(user, req.param("p") ?? "", .Editor)?, user)?; bl.Resp.empty(204) }
         .Look => {
             let p = reach(user, req.param("p") ?? "", .Editor)?

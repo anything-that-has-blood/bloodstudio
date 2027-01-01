@@ -98,7 +98,7 @@ whoever has its address there.
 On your own computer the studio opens an address on GitHub with the login that Git has there: `gh auth login` is enough. On a server, whoever runs it presses "Connect GitHub" in the settings. GitHub then asks two things: whether to make an app for this studio, and which repositories it may see. After that:
 
 - "Open a game" lists these repositories. When one holds several games, it asks which.
-- What others push comes in when somebody opens the game, and again before a version goes into it.
+- What others push comes in when somebody opens the game or begins something, and again before a version goes into it. When you have changes too, the studio brings both together and runs the checks of the game, and sends nothing. When that does not work, the page says why.
 - What you make stays in the studio until you press "Send to GitHub". It goes to the branch from which the game came, and never overwrites anything. When both sides changed the same place, or the branch is protected, it goes to a branch `studio/...` beside it, and the studio gives you the link to compare the two.
 
 Only whoever runs the studio can use the connection, and only in their own workspaces. The key of the app lies in the data folder, where helpers cannot look, and in no backup: after a restore on another server, connect GitHub again. "Disconnect" forgets the key, and [your apps](https://github.com/settings/apps) at GitHub is where you delete the app itself. It belongs to your account and sees the repositories of that account, not those of an organization.

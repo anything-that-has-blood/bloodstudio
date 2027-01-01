@@ -17,7 +17,7 @@ const STOPPED: str = "This was stopped, and nothing has changed."
 /// These only build, so their end changes nothing and nobody has to wait for it.
 const ONLY_BUILDS: Vec<str> = ["look", "play", "warm"]
 /// These change the game at their end, so the runner ends them itself, at the next moment at which nothing is half done.
-const STOPS_ITSELF: Vec<str> = ["bring", "put", "back", "engine"]
+const STOPS_ITSELF: Vec<str> = ["bring", "put", "back", "engine", "fetch"]
 
 priv fn work_of(project: str) -> Vec<WorkRow> needs { sql.Db, bl.Log } fails { bl.Fail } {
     rows<WorkRow>("SELECT id, kind, state, about, at, began, step, step_at, step_until, computer FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit', 'peek', 'read') ORDER BY rank, at", [sql.text(project)])?

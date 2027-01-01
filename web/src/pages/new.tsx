@@ -4,6 +4,7 @@ import { draft } from '../draft'
 import { type Project, partAt } from '../project'
 import { onward } from '../route'
 import { Act, Sheet, Trouble, tellWhy, useWork } from '../ui'
+import { Newest } from './github'
 import { HelperNote, useHelper } from './helper'
 
 /** Something that the game does not have yet: its name, and what it should be. */
@@ -66,6 +67,7 @@ export function NewPart(props: { of: Project; words?: string; idea?: string; clo
             it in. The history takes you back.
           </HelperNote>
         </p>
+        <Newest of={props.of} />
         <Trouble of={asking} />
         <div class="row">
           <a class="quiet small" href="/settings">
