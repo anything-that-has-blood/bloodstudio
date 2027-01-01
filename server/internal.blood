@@ -161,7 +161,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/seen" => {
             let b = req.json<Seen>()?
             let j = running(b.job)?
-            if j.about == "" { let _ = run("UPDATE projects SET page = ? WHERE id = ?", [sql.text(b.page), sql.text(j.project)])? } else if !j.about.starts_with("part ") {
+            if j.about == "" { if is_about_now(j)? { let _ = run("UPDATE projects SET page = ? WHERE id = ?", [sql.text(b.page), sql.text(j.project)])? } } else if !j.about.starts_with("part ") {
                 let v = version_of(j.about)?
                 let _ = run("UPDATE versions SET page = ?, address = ? WHERE id = ?", [sql.text(b.page), sql.text(address_after(v)), sql.text(v.id)])?
             }

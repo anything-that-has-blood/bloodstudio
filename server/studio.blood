@@ -558,6 +558,9 @@ priv fn settle(id: str, state: str, user: str) needs { Shop } fails { bl.Fail } 
 
 // ── What comes back from the runner ──
 
+/// Whether a page is of the state that the game has now. It may have changed while the page was built, and then the page of the new state says how it is.
+priv fn is_about_now(j: JobRow) -> bool needs { Shop } fails { bl.Fail } { (std.json.decode<LookIn>(j.input) ?? return false).commit == project_of(j.project)?.head }
+
 /// A job ended. `trouble` says why it did not work.
 priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
     let bad = trouble != ""
@@ -575,6 +578,7 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
         }
         "fetch" | "send" => came_back(j, answer, trouble)?
         "look" => {
+            if (j.about == "" || j.about == "parts") && !is_about_now(j)? { return }
             if j.about == "parts" { if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ? AND trouble = ''", [sql.text("Not each part has a picture. $trouble"), sql.text(j.project)])? } } else if j.about != "" { if bad { let _ = run("UPDATE versions SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.about)])? } } else if bad { let _ = run("UPDATE projects SET trouble = ? WHERE id = ?", [sql.text(trouble), sql.text(j.project)])? } else {
                 let input = std.json.decode<LookIn>(j.input) ?? return
                 let p = project_of(j.project)?

@@ -230,6 +230,24 @@ test "work that takes long is not begun a second time" {
     }
 }
 
+test "a page of an older state that comes late changes nothing about the game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("late")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            for (commit, about) in [("before", ""), ("before", "parts"), ("c0", "")] {
+                let _ = give_job("p", "look", about, std.json.encode(LookIn { commit: commit.clone(), program: "game.cases", shots: [] }), 2)?
+                let job = next_job(["look"])? ?? fail bl.Fail.NotFound
+                if about == "" { let _ = hear_runner(bl.Req.post("/internal/seen", std.json.encode(Seen { job: job.id.clone(), page: "page of $commit" })), "")? }
+                assert project_of("p")?.page == if commit == "c0" { "page of c0" } else { "" }
+                finish(running(job.id)?, "", "It does not build.")?
+                assert project_of("p")?.trouble == if commit == "c0" { "It does not build." } else { "" }
+            }
+        }
+    }
+}
+
 test "a page that is about to be shown again is not cleared away" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("page")?
