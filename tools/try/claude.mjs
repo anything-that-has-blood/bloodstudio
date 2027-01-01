@@ -62,7 +62,8 @@ await walk({
   },
   'it stayed on its task': async () => {
     const files = git(folder, 'diff', '--name-only', 'HEAD', `refs/studio/${version.id}`).split('\n')
-    assert.deepEqual(files, ['game/game.blood'])
+    // The studio asks for a slider for each number that the person may want to change. The sliders are in cases.blood, which belongs to this part.
+    assert(files.includes('game/game.blood') && files.every((file) => ['game/game.blood', 'game/cases.blood'].includes(file)), `it changed ${files.join(', ')}`)
     assert.match(git(folder, 'show', `refs/studio/${version.id}:game/game.blood`), /const JUMP: f32 = 1\.5\b/)
     assert.equal(git(folder, 'status', '--short'), '')
   },
