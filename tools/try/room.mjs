@@ -100,6 +100,8 @@ await walk({
     const { folder: game } = await studio.whole()
     await until(async () => (await studio.whole()).work.length === 0, 'it is quiet', 240_000)
     const files = readdirSync(game).length
+    // amiss.mjs tries what a page says that still shows it.
+    await page.goto(studio.home)
     await ask(studio, 'DELETE', `/projects/${studio.id}`)
     const left = () => (existsSync(join(work, 'projects', studio.id)) ? readdirSync(join(work, 'projects', studio.id)) : [])
     await until(() => left().length === 0, 'its copies are gone', 60_000).catch(() => assert.deepEqual(left(), []))

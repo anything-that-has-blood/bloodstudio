@@ -1,7 +1,7 @@
 import type { IconNode } from 'bloodicons/nodes'
 import { AudioLines, Box, Clapperboard, Gamepad2, Grid3x3, Palette, Sun } from 'bloodicons/nodes'
 import { createSignal, onCleanup } from 'solid-js'
-import { get, type Outside, type Part, post, type State, type Version, type Whole, why } from './api'
+import { get, type Outside, type Part, post, Refused, type State, type Version, type Whole, why } from './api'
 import { pick } from './me'
 import { tell as say } from './ui'
 
@@ -24,6 +24,10 @@ const AGAIN = 3000
 
 /** So many milliseconds until it looks at the folder again. */
 const LOOK = 6000
+
+/** Somebody took it off the list in another window, or it is not for this person any more. */
+const isOff = (error: unknown) => error instanceof Refused && error.status === 404
+const OFF = 'This game is not in your list any more.'
 
 /** A project that is open. The server says when something changed, and then all of it is loaded again. */
 export function open(id: string) {
@@ -54,14 +58,15 @@ export function open(id: string) {
           setNow(() => next)
           pick(next.workspace)
         } catch (error) {
-          setLost(why(error))
+          if (isOff(error)) leave()
+          setLost(isOff(error) ? OFF : why(error))
         }
       } while (more)
       asks = undefined
     })()
     return asks
   }
-  let line: EventSource
+  let line: EventSource | undefined
   let later: ReturnType<typeof setTimeout> | undefined
   const listen = () => {
     line = new EventSource(`/api/projects/${id}/live`)
@@ -71,7 +76,7 @@ export function open(id: string) {
     line.onerror = () => {
       // It says whether the studio is gone, and the line above every page then tells.
       again()
-      if (line.readyState !== EventSource.CLOSED) return
+      if (left || line?.readyState !== EventSource.CLOSED) return
       clearTimeout(later)
       later = setTimeout(listen, AGAIN)
     }
@@ -79,19 +84,23 @@ export function open(id: string) {
   listen()
   // Whoever comes back from their editor wants to see at once what they did there.
   const look = () => {
-    if (document.visibilityState === 'visible' && now() && may()) post(`/projects/${id}/look`).catch(() => {})
+    if (document.visibilityState === 'visible' && now() && may())
+      post(`/projects/${id}/look`).catch((error) => {
+        if (isOff(error)) again()
+      })
   }
   const looking = setInterval(look, LOOK)
   addEventListener('focus', look)
   document.addEventListener('visibilitychange', look)
-  onCleanup(() => {
+  const leave = () => {
     left = true
     clearInterval(looking)
     removeEventListener('focus', look)
     document.removeEventListener('visibilitychange', look)
     clearTimeout(later)
-    line.close()
-  })
+    line?.close()
+  }
+  onCleanup(leave)
   again().then(look)
   /** Asks the server to do something, and ends when the page shows what came of it. So nobody can press the same button twice in between. */
   const tell = async <T = unknown>(path: string, body?: unknown) => {

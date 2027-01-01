@@ -1,7 +1,7 @@
 // What a person needs when something goes wrong, or goes on while they look elsewhere: each time the page says what it is, and what one can do.
 import assert from 'node:assert/strict'
 import { dirname } from 'node:path'
-import { falseHelper, forgive, shoot, soundFor, start, until, walk } from './kit.mjs'
+import { falseHelper, forgive, shoot, sleep, soundFor, start, until, walk } from './kit.mjs'
 import { ask, bring } from './part.mjs'
 
 const file = 'game/game.blood'
@@ -113,10 +113,23 @@ await walk({
     await gone.waitFor({ timeout: 5000 })
     await soundFor(page, 'A studio that ended')
     await shoot(page, 'amiss-gone')
-    const back = await start({ data: studio.data, port: studio.port, env: studio.env })
+    await start({ data: studio.data, port: studio.port, env: studio.env })
     await gone.waitFor({ state: 'detached', timeout: 15_000 })
-    await back.stop()
     forgive('Failed to')
     forgive('ERR_')
+  },
+  'a page whose game somebody took off the list says so, and asks no more': async () => {
+    await page.goto(studio.at)
+    await page.getByText('Pick a part to work on').waitFor()
+    await quiet()
+    await ask(studio, 'DELETE', `/projects/${studio.id}`)
+    await page.getByRole('alert').getByText('This game is not in your list any more.').waitFor()
+    await shoot(page, 'amiss-off')
+    await sleep(1000)
+    const asked = []
+    page.on('request', (one) => one.url().includes(studio.id) && asked.push(one.url()))
+    await sleep(8000)
+    assert.deepEqual(asked, [])
+    forgive('404')
   },
 })
