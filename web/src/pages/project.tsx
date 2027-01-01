@@ -285,6 +285,7 @@ const HOW: Record<string, string> = {
   numbers: 'Writing numbers into the game',
   ask: 'A helper works',
   warm: 'Getting ready for helpers',
+  fast: 'Making the game start faster. You can play it already',
   allow: 'Bringing a change back',
   idea: 'Writing it down in the game',
   back: 'Building and checking the game as it was',

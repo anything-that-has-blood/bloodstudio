@@ -66,7 +66,8 @@ export const start = async ({ mode = 'local', data = folder('data'), env = {}, a
   if (process.env.STUDIO) return { home: process.env.STUDIO, data: '', said: () => '', stop: async () => {} }
   const at = port ?? (await freePort())
   const child = spawn(program, [mode, '--port', String(at), '--data', data, ...args], {
-    env: { ...process.env, LOOK_IN: '', ...env },
+    // Only the walk about it builds each game twice: that takes all of the processor for a minute.
+    env: { ...process.env, LOOK_IN: '', FAST: 'off', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let said = ''

@@ -34,6 +34,8 @@ pub struct Site {
     pub trust_people: bool = false
     /// Whether computers that people connected build and check the games, and not this server. See builds.blood.
     pub builds_elsewhere: bool = false
+    /// Whether a game is built a second time, slowly, so that it starts fast. See fast.blood.
+    pub fast: bool = true
 }
 
 /// Whether others than whoever runs the studio may bring code here. The checks of a game run on the server, and without the fence they reach all that it has.

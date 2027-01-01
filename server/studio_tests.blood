@@ -248,6 +248,30 @@ test "a page of an older state that comes late changes nothing about the game" {
     }
 }
 
+test "a page is built again so that it starts fast, once, and not when nothing shows it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("fast")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            for page in ["quick", "late", "swift"] { let _ = run("INSERT INTO pages (id, project, tree, program, ready, at) VALUES (?, 'p', 't', 'game.cases', 1, 1)", [sql.text(page)])? }
+            for page in ["late", "quick", "quick", "swift"] {
+                if page == "swift" {
+                    assert count("SELECT COUNT(*) FROM jobs WHERE kind = 'fast'", [])? == 1 && fast_page("quick")? == ""
+                    let job = next_job(["fast"])? ?? fail bl.Fail.NotFound
+                    finish(running(job.id)?, std.json.encode(LookOut { page: "swift" }), "")?
+                    assert fast_page("quick")? == "swift" && fast_page("swift")? == "" && fast_page("late")? == ""
+                }
+                let _ = give_job("p", "look", "", std.json.encode(LookIn { commit: "c0", program: "game.cases", shots: [] }), 2)?
+                let job = next_job(["look"])? ?? fail bl.Fail.NotFound
+                let _ = run("UPDATE projects SET page = ? WHERE id = 'p'", [sql.text(page)])?
+                finish(running(job.id)?, std.json.encode(LookOut { page: page.clone() }), "")?
+            }
+            assert next_job(["fast"])? is .None
+        }
+    }
+}
+
 test "what waited begins at the game as it is then, and what goes on from a version stays there" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("newest")?

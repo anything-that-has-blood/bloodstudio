@@ -332,7 +332,7 @@ priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.F
     end_pieces(j.id)?
     finished(j, answer, trouble)?
     // What follows from it is for the same person.
-    if j.author != "" { let _ = run("UPDATE jobs SET author = ? WHERE project = ? AND author = '' AND state = 'waiting' AND kind IN ('look', 'warm')", [sql.text(j.author), sql.text(j.project)])? }
+    if j.author != "" { let _ = run("UPDATE jobs SET author = ? WHERE project = ? AND author = '' AND state = 'waiting' AND kind IN ('look', 'warm', 'fast')", [sql.text(j.author), sql.text(j.project)])? }
     if !QUIET.contains(j.kind) { tell(j.project) }
 }
 
@@ -385,13 +385,16 @@ priv fn game_page(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     let words = req.path.split("/")
     if words.len() != 4 || !is_plain(words[2]) || !is_plain(words[3]) { fail .NotFound }
+    let is_start = words[3] == "index.html"
+    let fast = if is_start { fast_page(words[2])? } else { "" }
+    if fast != "" { return bl.Resp.empty(302).with_header("location", "/look/$fast/index.html${if req.raw_query == "" { "" } else { "?${req.raw_query}" }}").with_header("cache-control", "no-store").with_header("access-control-allow-origin", "*") }
     bl.serve_file("${Settings.site().data}/pages/${words[2]}", words[3], req)?
         .with_header("content-security-policy", CLOSED)
         .with_header("access-control-allow-origin", "*")
         .with_header("cross-origin-resource-policy", "cross-origin")
         .with_header("x-content-type-options", "nosniff")
         .with_header("referrer-policy", "no-referrer")
-        .with_header("cache-control", "private, max-age=31536000, immutable")
+        .with_header("cache-control", if is_start { "private, no-cache" } else { "private, max-age=31536000, immutable" })
 }
 
 priv fn picture(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {

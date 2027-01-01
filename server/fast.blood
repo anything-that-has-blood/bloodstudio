@@ -1,0 +1,35 @@
+/// Pages that start fast. A game is first built in the way that takes seconds, so that one sees a change at once. That program is large and slow. So the same game
+/// is built once more when nothing else waits, and whoever opens the page from then on gets the second one. A game that is open goes on.
+namespace server
+
+@derive(std.Json) priv struct FastIn { commit: str, program: str }
+@derive(sql.Row) priv struct FastRow { fast: str }
+
+/// After these somebody looks at a game.
+const SHOWN: Vec<str> = ["look", "play", "ask"]
+
+/// The page in place of this one, or nothing.
+priv fn fast_page(page: str) -> str needs { sql.Db, bl.Log } fails { bl.Fail } {
+    if maybe<FastRow>("SELECT fast FROM pages WHERE id = ?", [sql.text(page)])? is .Some(p) { if p.fast == page { "" } else { p.fast.clone() } } else { "" }
+}
+
+/// A page that is fast has its own name there.
+priv fn keep_fast(page: str, fast: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    let _ = run("UPDATE pages SET fast = ?1 WHERE id IN (?1, ?2) AND ?1 IN (SELECT id FROM pages WHERE ready = 1)", [sql.text(fast), sql.text(page)])?
+}
+
+/// Builds the page again that this job has made. Nobody waits any more for that of a state that nothing shows.
+priv fn speed_up(j: JobRow, answer: str) needs { Shop } fails { bl.Fail } {
+    if !Settings.site().fast || j.about == "parts" { return }
+    let p = project_of(j.project)?
+    let (page, commit, program) = if j.kind == "ask" {
+        let v = version_of(j.about)?
+        (v.page.clone(), v.made.clone(), program_for(p, v.part))
+    } else {
+        let input = std.json.decode<FastIn>(j.input) ?? return
+        ((std.json.decode<LookOut>(answer) ?? return).page, input.commit, input.program)
+    }
+    let _ = run("DELETE FROM jobs WHERE project = ? AND kind = 'fast' AND state = 'waiting' AND about NOT IN (SELECT page FROM projects UNION SELECT play FROM projects UNION SELECT page FROM versions WHERE state IN ('new', 'in'))", [sql.text(p.id)])?
+    if count("SELECT COUNT(*) FROM pages WHERE id = ? AND ready = 1 AND fast = ''", [sql.text(page)])? == 0 || count("SELECT COUNT(*) FROM jobs WHERE about = ? AND kind = 'fast' AND state != 'done'", [sql.text(page)])? > 0 { return }
+    let _ = give_job(p.id, "fast", page, std.json.encode(FastIn { commit, program }), 30)?
+}

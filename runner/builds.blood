@@ -78,6 +78,7 @@ priv fn do_far_job(whole: Job) -> str needs { Tools } fails { Trouble } {
         "look" => look(job, LookIn { commit, ..read<LookIn>(job.input)? })?
         "play" => play(job, PlayIn { commit, ..read<PlayIn>(job.input)? })?
         "warm" => warm(job, LookIn { commit, ..read<LookIn>(job.input)? })?
+        "fast" => fast(job, PlayIn { commit, ..read<PlayIn>(job.input)? })?
         "check" => { check_game(job, repo_for(job)?, commit, read<CheckIn>(job.input)?.tests)?; "{}" }
         "fit" => {
             let f = read<FitIn>(job.input)?

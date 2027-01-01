@@ -235,7 +235,7 @@ priv fn run_server() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let site = server.Site {
         origin: env("ORIGIN", "http://localhost:$port"), runner_key: env("RUNNER_KEY", ""), version: VERSION, local: env("LOCAL", "") == "1", local_host: env("LOCAL_HOST", "")
         data: env("DATA", "data"), page: env("PAGE", "web/dist"), name: env("NAME", "bloodstudio"), brand: env("BRAND", ""), contact: env("CONTACT", ""), proxy: env("PROXY", "none"), fence: env("FENCE", "")
-        google: env("GOOGLE_ID", ""), github: env("GITHUB_ID", ""), signup_allow: env("SIGNUP_ALLOW", ""), trust_people: env("TRUST_PEOPLE", "") == "1", builds_elsewhere: env("BUILDS", "") == "computer"
+        google: env("GOOGLE_ID", ""), github: env("GITHUB_ID", ""), signup_allow: env("SIGNUP_ALLOW", ""), trust_people: env("TRUST_PEOPLE", "") == "1", builds_elsewhere: env("BUILDS", "") == "computer", fast: env("FAST", "") != "off"
     }
     if site.runner_key.len() < 32 || port == 0 || port > 65_535 {
         std.sys.Stdio.eprintln("This part of the studio is not started by hand. See: bloodstudio help")

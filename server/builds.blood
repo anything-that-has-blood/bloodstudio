@@ -4,7 +4,7 @@
 namespace server
 
 /// What a connected computer builds. `check` and `fit` are pieces of a job that the runner here does.
-const BUILT: Vec<str> = ["look", "play", "warm", "check", "fit"]
+const BUILT: Vec<str> = ["look", "play", "warm", "fast", "check", "fit"]
 /// What the runner here begins only when a computer is there to check it.
 const CHECKED: str = "'put', 'back', 'engine'"
 /// How it begins when the check of a game did not end because of the computer. The runner knows it by this too.

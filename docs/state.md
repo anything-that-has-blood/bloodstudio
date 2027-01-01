@@ -52,6 +52,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 4.1 | Play the whole game in the page, also on a phone | `node tools/try/play.mjs` | **built** 2026-12-31. Also played with a finger on a phone that the browser only pretends to be, upright and on its side. Nobody tried a real one yet |
 | 4.2 | Set a mark, send it to its part, stand at that moment again | `node tools/try/marks.mjs` | open |
 | 4.3 | Send a guest a link, and get their marks | `node tools/try/guest.mjs` | open |
+| 4.4 | Play a game at once after a change, and a moment later with a start that is several times faster | `node tools/try/fast.mjs` | **proven** 2027-01-02. A game with much to calculate at its start needed 9 to 10.5 s before and 1.5 to 1.9 s after, on a computer with a graphics card. Nobody measured a phone yet |
 | 5.1 | Place, move, turn and take away things in a scene | `node tools/try/arrange.mjs` | open |
 | 5.2 | Mark an area and ask for something in it | `node tools/try/area.mjs` | open |
 | 6.1 | (agents) Know which program makes films, with the reason | `docs/films.md` and `node tools/try/film.mjs` | open |

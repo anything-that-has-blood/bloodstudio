@@ -137,13 +137,13 @@ priv fn kinds_of(lane: str, elsewhere: bool) -> Vec<str> {
     if lane == "parcels" { return ["pack", "take", "drop"] }
     let out: Vec<str> = if lane.starts_with("far") { ["look", "play", "check", "fit"] } else { ["bring", "start", "allow", "parts", "idea", "back", "engine", "numbers", "put", "drop", "pack", "take", "fetch", "send", "peek", "read", "gather"] }
     if !lane.starts_with("far") && !elsewhere { out.append_cloned(["play", "look"]) }
-    if lane.ends_with(" and warm") && !(elsewhere && !lane.starts_with("far")) { out.push("warm") }
+    if lane.ends_with(" and warm") && !(elsewhere && !lane.starts_with("far")) { out.append_cloned(["warm", "fast"]) }
     out
 }
 
 test "nothing is built here when others build" {
     for lane in ["hands", "hands and warm"] {
-        for kind in ["look", "play", "warm"] { assert !kinds_of(lane, true).contains(kind) }
+        for kind in ["look", "play", "warm", "fast"] { assert !kinds_of(lane, true).contains(kind) }
         assert kinds_of(lane, false).contains("look") && kinds_of(lane, true).contains("put")
     }
     assert kinds_of("hands and warm", false).contains("warm") && !kinds_of("hands", false).contains("warm") && kinds_of("far hands and warm", false).contains("warm")

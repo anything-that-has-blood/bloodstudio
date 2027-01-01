@@ -564,6 +564,11 @@ priv fn is_about_now(j: JobRow) -> bool needs { Shop } fails { bl.Fail } { (std.
 
 /// A job ended. `trouble` says why it did not work.
 priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    ended(j, answer, trouble)?
+    if trouble == "" && SHOWN.contains(j.kind) { speed_up(j, answer)? }
+}
+
+priv fn ended(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
     let bad = trouble != ""
     match j.kind {
         "peek" => peeked(j, answer, trouble)?
@@ -595,6 +600,7 @@ priv fn finished(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl
                 }
             }
         }
+        "fast" => if !bad { keep_fast(j.about, (std.json.decode<LookOut>(answer) ?? return).page)? }
         "play" => {
             let page = (std.json.decode<LookOut>(answer) ?? LookOut { page: "" }).page
             // The game may have changed while it was built.

@@ -92,5 +92,7 @@ ALTER TABLE versions ADD COLUMN finds TEXT NOT NULL DEFAULT '[]';
 "# }, sql.Migration { version: 10, name: "what is newer at the address", up: r#"
 ALTER TABLE projects ADD COLUMN apart TEXT NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN tried TEXT NOT NULL DEFAULT '';
+"# }, sql.Migration { version: 11, name: "pages that start fast", up: r#"
+ALTER TABLE pages ADD COLUMN fast TEXT NOT NULL DEFAULT '';
 "# }]
 }

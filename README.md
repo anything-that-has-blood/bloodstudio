@@ -56,6 +56,7 @@ The same log says when each build, check and helper began and ended, where, and 
 | `PROXY` | `forwarded` or `cloudflare`: what is in front of it. See below |
 | `NAME`, `CONTACT`, `BRAND` | Another name, whom people ask, and a folder with another logo and colours |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The model of the helpers. No helper ever sees the key |
+| `FAST` | `off`: each game is built only once. That is less work, and the games start slower |
 | `BUILDS` | `server` or `computer`: where games are built and checked. Without it `server`. See [below](#let-your-own-computer-do-the-work) |
 | `HELPER_HOSTS` | More addresses that helpers may reach, with commas between them |
 | `GITHUB_ID`, `GITHUB_SECRET` | People log in with GitHub instead of a password. See below |

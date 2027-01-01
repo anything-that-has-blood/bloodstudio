@@ -15,7 +15,7 @@ const MOST_SAID: u64 = 8000
 /// The runner says it in the same way.
 const STOPPED: str = "This was stopped, and nothing has changed."
 /// These only build, so their end changes nothing and nobody has to wait for it.
-const ONLY_BUILDS: Vec<str> = ["look", "play", "warm"]
+const ONLY_BUILDS: Vec<str> = ["look", "play", "warm", "fast"]
 /// These change the game at their end, so the runner ends them itself, at the next moment at which nothing is half done.
 const STOPS_ITSELF: Vec<str> = ["bring", "put", "back", "engine", "fetch"]
 
@@ -60,7 +60,7 @@ priv fn stop_job(user: str, id: str) needs { Shop } fails { bl.Fail } {
     // The pictures of the parts come in several jobs, and for a person they are one.
     if j.kind == "look" && j.about == "parts" { let _ = run("UPDATE jobs SET state = 'done' WHERE project = ? AND kind = 'look' AND about = 'parts' AND state = 'waiting' AND id != ?", [sql.text(j.project), sql.text(j.id)])? }
     // Whoever stops a build does not want the next one either.
-    if j.kind == "look" && j.about == "" { let _ = run("UPDATE jobs SET state = 'done' WHERE project = ? AND kind = 'warm' AND state = 'waiting'", [sql.text(j.project)])? }
+    if j.kind == "look" && j.about == "" { let _ = run("UPDATE jobs SET state = 'done' WHERE project = ? AND kind IN ('warm', 'fast') AND state = 'waiting'", [sql.text(j.project)])? }
     if state == "waiting" || ONLY_BUILDS.contains(j.kind) { return finish(j, "", STOPPED)? }
     let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
     let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { stop: true, ..orders })), sql.text(j.id)])?
