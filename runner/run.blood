@@ -89,8 +89,8 @@ priv fn run_seen(user: str, cwd: str, words: Vec<str>, more: Vec<(str, str)>, se
     }
     let end: Option<std.sys.Exit> = if late || Progress.is_stopped() { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
     finish(move child, user)
-    need_going()?
     Progress.said(end_of(said.view_of().to_vec()))
+    need_going()?
     let over = took_too_much(user)
     if over != "" { fail Trouble { why: "\"${words[0]}\" $over" } }
     if late { fail Trouble { why: "\"${words[0]}\" took longer than $seconds seconds." } }
