@@ -7,7 +7,8 @@ namespace runner
 /// What a person can choose from when they say what a part owns.
 @derive(std.Json) priv struct Code { file: str, names: Vec<str> }
 
-@derive(std.Json) priv struct Found { folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code>, idea: str, look: str, past: Vec<Past>, unsent: i64 = 0 }
+/// `home` is the folder of the package with the cases, or where they would be.
+@derive(std.Json) priv struct Found { home: str = "", folder: str, name: str, head: str, program: str, tests: Vec<str>, parts: Vec<Part>, code: Vec<Code>, idea: str, look: str, past: Vec<Past>, unsent: i64 = 0 }
 /// A state of the game that Git kept. `at` is in seconds since 1970.
 @derive(std.Json) priv struct Past { commit: str, words: str, at: i64 }
 
@@ -100,7 +101,8 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
     let cases = code.find({ c => is_cases(c.0, c.1) })
     let main = code.find({ c => !c.0.ends_with("/cases.blood") && !is_test(c.0) && c.1.contains("bloodbit.Game for") }) ?? fail Trouble { why: "There is no game made with bloodbit in ${repo.folder}. A game has \"impl bloodbit.Game for\" in one of its files." }
     let own = code.filter({ c => !c.0.ends_with("/cases.blood") && !is_test(c.0) })
-    let program = if cases is .Some(c) { "${repo.package(commit, folder_of(c.0))?}.cases" } else { repo.package(commit, folder_of(main.0))? }
+    let home = if cases is .Some(c) { folder_of(c.0) } else { folder_of(main.0) }
+    let program = "${repo.package(commit, home)?}${if cases is .Some(_) { ".cases" } else { "" }}"
     let parts: Vec<Part> = []
     if cases is .Some(c) {
         for one in cases_in(c.1) {
@@ -127,7 +129,7 @@ priv fn find_parts(repo: Repo, commit: str) -> Found needs { std.sys.Process, st
     for l in listed.parts { if !parts.any({ p => p.id == l.id }) && l.owns.any({ o => files.contains((o.split("#"))[0]) }) { parts.push(l.clone()) } }
     // Only a file cases.blood brings the sandbox, and nothing else goes to an address.
     if cases is .None { for i in 0..parts.len() { parts[i].address = "" } }
-    Found { folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files).map({ f => repo.package(commit, f)? }), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }), idea: (repo.file(commit, IDEA)? ?? "").trim().clone(), look: (repo.file(commit, LOOK)? ?? "").trim().clone(), past: past_of(repo, commit)?, unsent: unsent_of(repo, commit) }
+    Found { home, folder: repo.folder.clone(), name: name_of(code, repo.folder), head: commit.clone(), program, tests: packages_in(files).map({ f => repo.package(commit, f)? }), parts, code: code.filter({ c => !is_test(c.0) }).map({ c => Code { file: c.0.clone(), names: names_in(c.1) } }), idea: (repo.file(commit, IDEA)? ?? "").trim().clone(), look: (repo.file(commit, LOOK)? ?? "").trim().clone(), past: past_of(repo, commit)?, unsent: unsent_of(repo, commit) }
 }
 
 /// What `studio.json` says about the parts.

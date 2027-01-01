@@ -140,6 +140,36 @@ test "a new game is made from its name, what it begins with and an idea, and tri
     }
 }
 
+test "what a helper found is no part before it goes in, and one search at a time is enough" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("more")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(Site { signup_allow: "", ..A_SITE.clone() }), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            let _ = run("UPDATE projects SET program = 'game', parts = '[]'", [])?
+            let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made, helpers) VALUES ('adas', 'ada', 'adas', 'k', '', 0, 0, '[\"claude\"]')", [])?
+            Presence.pulse("adas", now_ms())
+            let id = std.json.decode<NewPartAnswer>(find_more(project_of("p")?, MoreBody { minutes: 5 }, "ada")?.body)?.id
+            assert (try find_more(project_of("p")?, MoreBody { minutes: 5 }, "ada")) is .Err(.Validation(_))
+            // The computer of the helper gets it, with its time from now on.
+            let got = claim(Claim { kinds: ["ask"], runner: "far" }, "adas")?
+            assert got.status == 200
+            let job = row<JobRow>("$JOB about = ?", [sql.text(id)])?
+            assert (std.json.decode<JobOut>(got.body)?).input.contains("\"search\":")
+            let input = std.json.decode<SearchIn>(job.input)?
+            assert input.program == "game.cases" && input.search == SEARCH_WORDS && input.known.is_empty()
+            // A runner from before this cannot read it, and says so.
+            assert (try std.json.decode<AskIn>(job.input)) is .Err(_)
+            let shot = Part { id: "shot", kind: "mechanic", name: "Shot", address: "game.cases#shot" }
+            let _ = hear_runner(bl.Req.post("/internal/step", std.json.encode(StepIn { job: job.id.clone(), words: "", commit: "c1", page: "page", picture: "", trouble: "", held: [], finds: [shot] })), "")?
+            finish(running(job.id)?, std.json.encode(AskOut { commit: "c1", words: "One can shoot.", cost: 0.0 }), "")?
+            let v = version_of(id)?
+            assert v.state == "new" && v.address == "game.cases#shot" && list_of<Part>(v.finds).len() == 1
+            assert list_of<Part>(project_of("p")?.parts).is_empty()
+        }
+    }
+}
+
 test "the name of a new part is free again when all its versions are thrown away" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("draft")?

@@ -2,12 +2,12 @@
 namespace runner
 
 @derive(std.Json) priv struct Tool { kind: str, model: str = "" }
-/// `until` is when the time ends, in milliseconds since 1970. `more` has what the person says about the task beyond the words: the idea and the look of the game.
-@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str, until: i64, helper: Tool, more: str = "", fresh: bool = false, seconds: f64 = 1.5, tests: Vec<str> = [] }
+/// `until` is when the time ends, in milliseconds since 1970. `search` has the words in place of `words` for who looks for parts, see `search.blood`, and `known` are those that the game has already. `more` has what the person says about the task beyond the words: the idea and the look of the game.
+@derive(std.Json) struct AskIn { version: str, commit: str, program: str, part: Part, words: str = "", until: i64, helper: Tool, more: str = "", fresh: bool = false, seconds: f64 = 1.5, tests: Vec<str> = [], known: Vec<str> = [], search: str = "" }
 @derive(std.Json) priv struct AskOut { commit: str, words: str, cost: f64 }
 /// A change that nobody asked for. `patch` brings it back.
 @derive(std.Json) priv struct Held { file: str, what: str, patch: str, owns: Vec<str> }
-@derive(std.Json) priv struct Step { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<Held> }
+@derive(std.Json) priv struct Step { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<Held>, finds: Vec<Part> = [] }
 /// What the server wants of a job that runs.
 @derive(std.Json) priv struct Orders { stop: bool = false, until: i64 = 0, words: Vec<str> = [], owns: Vec<str> = [], patches: Vec<str> = [] }
 
@@ -25,11 +25,14 @@ struct Making {
     /// The last line that is no message, such as why it could not begin.
     aside: str = ""
     owns: Vec<str>
+    /// What it found, for who looks for parts: see `search.blood`.
+    search: Search = Search {}
     heard: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
 const COMMAND: str = r#"#!/bin/sh
 # studio look           builds the game, takes a picture of your part, and says what was held back
+# studio look NAME      the same with the picture of one case, for who looks for parts
 # studio later "WORDS"  keeps an idea for the person. Do not build it now.
 here=$(dirname "$0")
 name=$$
@@ -41,6 +44,7 @@ rm -f "$here/answer.$name"
 
 /// What the helper reads before it begins.
 priv fn task(a: AskIn) -> str {
+    if a.is_search() { return search_task(a) }
     let owned = std.text.join(a.owns_lines(), "\n")
     "You change one part of a game that is written in Blood with the engine bloodbit. A person who does not read code asked for it, and judges it by looking.
 
@@ -112,6 +116,7 @@ priv fn as_input(kind: str, words: str) -> str { if kind == "claude" { "{\"type\
 priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } {
     let words = helper_command(a.helper)?
     let repo = repo_for(job)?
+    let a = if a.is_search() { a.with_place(repo)? } else { a.clone() }
     let slot = take_slot(slots_of(job.project), repo)?
     let got = try {
         slot.show(a.commit, engines())?
@@ -200,6 +205,7 @@ const LEAST_LEFT: i64 = 90_000
 /// Tries what the helper made with the own checks of the game, in another copy: what ends there must not end the helper. Words for the helper when one does not pass.
 fn Making.what_fails(mut m: Making, slot: Slot) -> Option<str> needs { Tools } {
     let _ = m.step(slot)
+    if m.a.is_search() && m.what_is_amiss() is .Some(why) { return .Some(why) }
     if m.here == m.tried || m.a.tests.is_empty() { return .None }
     m.tried = m.here.clone()
     let _ = Home.post("/internal/say", "{\"job\":\"${m.job.id}\",\"words\":\"The game is tried with its own checks.\"}")
@@ -271,7 +277,7 @@ fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
         let told = if words.starts_with("later ") {
             let _ = Home.post("/internal/idea", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(words["later ".len()..])}}")
             "The person will read it. Go on with the task."
-        } else if words == "look" { m.look_for_helper(slot, mut picture) } else { "There is \"look\" and \"later WORDS\"." }
+        } else if words == "look" { m.look_for_helper(slot, "", mut picture) } else if words.starts_with("look ") && m.a.is_search() { m.look_for_helper(slot, words["look ".len()..].trim(), mut picture) } else { "There is \"look\" and \"later WORDS\"." }
         let _ = try {
             slot.hold()?
             if !picture.is_empty() { slot.write("$home/look.webp", picture) }
@@ -282,8 +288,9 @@ fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
     }
 }
 
-fn Making.look_for_helper(mut m: Making, slot: Slot, mut picture: Vec<u8>) -> str needs { Tools } {
+fn Making.look_for_helper(mut m: Making, slot: Slot, case: str, mut picture: Vec<u8>) -> str needs { Tools } {
     let s = m.step(slot)
+    if case != "" && s.trouble == "" { m.look_at_case(case, mut s) }
     let told: Vec<str> = []
     for h in s.held { told.push("Held back, because the person did not ask for it: ${h.what} in ${h.file}. It is as it was before.") }
     if s.trouble != "" { told.push(s.trouble.clone()) }
@@ -292,6 +299,7 @@ fn Making.look_for_helper(mut m: Making, slot: Slot, mut picture: Vec<u8>) -> st
         picture = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
         told.push("It builds. The picture is in .studio/look.webp")
     }
+    if m.a.is_search() { told.append_cloned(m.search.words(m.a)) }
     for file in slot.too_large() { told.push("The file $file has more than 100 MB, so it never gets into a version.") }
     if told.is_empty() { told.push("Nothing has changed since the last look.") }
     std.text.join(told, "\n")
@@ -309,13 +317,15 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
         if tree != m.seen {
             m.seen = tree.clone()
             s.commit = m.repo.commit_game(tree, m.a.commit, "${m.a.part.name}: ${m.a.words}")?
+            if m.a.is_search() { s.finds = m.find(s.commit)? }
             s.page = page_for(m.job, m.repo, s.commit, m.a.program)?
             m.repo.keep(m.a.version, s.commit)?
             m.here = s.commit.clone()
             // From here on it is the commit that the game itself has.
             if is_far() { s.commit = send_back(m.job, m.repo, m.a.commit, s.commit)? }
             m.good = s.commit.clone()
-            s.picture = take_picture(s.page, m.a.part.address, m.a.seconds)?
+            m.search.page = s.page.clone()
+            s.picture = take_picture(s.page, if s.finds.is_empty() { m.a.part.address.clone() } else { s.finds[0].address.clone() }, m.a.seconds)?
         }
     }
     if got is .Err(e) { s.trouble = e.why.clone() }

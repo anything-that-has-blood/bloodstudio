@@ -92,6 +92,8 @@ export type Version = {
   ready: boolean
   old: boolean
   kept: Kept[]
+  /** The parts that it would add to the game, when it looked for some. */
+  finds: Part[]
   steps: Step[]
   held: Held[]
 }

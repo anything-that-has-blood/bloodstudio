@@ -40,7 +40,7 @@ const helper = {
     if (!text.includes(from)) throw new Error(`${file} does not have "${from}"`)
     writeFileSync(file, text.replace(from, () => to))
   },
-  look: () => execFileSync('sh', ['.studio/studio', 'look'], { encoding: 'utf8' }).trim(),
+  look: (name) => execFileSync('sh', ['.studio/studio', 'look', ...(name ? [name] : [])], { encoding: 'utf8' }).trim(),
   later: (words) => execFileSync('sh', ['.studio/studio', 'later', words], { encoding: 'utf8' }).trim(),
   sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
 }

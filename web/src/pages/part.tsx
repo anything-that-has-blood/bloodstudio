@@ -17,7 +17,7 @@ import { type Held, type Part, patch, post, type Step, type Version, type Whole 
 import { draft } from '../draft'
 import { lack } from '../graphics'
 import { me } from '../me'
-import { askedBy, helperName, isFile, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
+import { askedBy, helperName, isFile, isSearch, kindOf, type Project, partAt, pictureAt, span, wish } from '../project'
 import { go, onward } from '../route'
 import { Shell } from '../Shell'
 import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
@@ -124,7 +124,7 @@ function Gone(props: { of: Project; part: Part; id: string }) {
       title={props.part.name}
       bar={<Bar of={props.of} />}
       menu={menuOf(props.of)}
-      list={<PartList of={props.of} kind={props.part.kind} />}
+      list={isSearch(props.part) ? undefined : <PartList of={props.of} kind={props.part.kind} />}
     >
       <p>
         {v() ? `Version ${v()?.number} is thrown away.` : 'This version does not exist.'}{' '}
@@ -145,7 +145,8 @@ function Gone(props: { of: Project; part: Part; id: string }) {
 }
 
 const about = (part: Part, now: Shown) => {
-  const kind = kindOf(part.kind)?.one ?? 'Part'
+  if (isSearch(part) && now.id === 'game') return 'What a helper found in this game'
+  const kind = isSearch(part) ? 'Found by a helper' : (kindOf(part.kind)?.one ?? 'Part')
   if (now.id === 'game') return `${kind}, as it is in the game`
   return `${kind}, ${now.name.toLowerCase()}, ${STATES[now.version?.state ?? 'new'].toLowerCase()}`
 }
@@ -157,6 +158,10 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
   const at = createMemo(() => `${props.part.id} ${props.now.id}`)
   const deciding = createMemo(() => at() && useWork())
   const v = () => props.now.version
+  const finds = () => v()?.finds ?? []
+  const [opened, setOpened] = createSignal<string>()
+  const one = () => finds().find((f) => f.id === opened()) ?? finds()[0]
+  const now = createMemo(() => ({ ...props.now, address: one()?.address ?? props.now.address }))
   const isNew = () => props.now.id !== 'game' && v()?.state === 'new'
   const other = () => props.all.find((s) => s.id !== props.now.id && s.page)
   const isDraft = () => props.of.now()?.drafts.includes(props.part.id)
@@ -170,7 +175,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
       about={about(props.part, props.now)}
       menu={menuOf(props.of)}
       bar={<Bar of={props.of} />}
-      list={<PartList of={props.of} kind={props.part.kind} />}
+      list={isSearch(props.part) ? undefined : <PartList of={props.of} kind={props.part.kind} />}
       actions={
         <>
           <Show when={props.of.may() && (isNew() || v()?.state === 'broken')}>
@@ -242,11 +247,14 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
         </Show>
         <Theatre
           of={props.of}
-          now={props.now}
+          now={now()}
           game={game}
-          title={`${props.part.name}, ${props.now.name.toLowerCase()}`}
+          title={`${one()?.name ?? props.part.name}, ${props.now.name.toLowerCase()}`}
           compare={compare()}
         />
+        <Show when={finds().length > 0}>
+          <Finds of={props.of} v={v() as Version} now={one()?.id} open={setOpened} />
+        </Show>
         <Show when={(v()?.held.length ?? 0) > 0}>
           <HeldBack of={props.of} v={v() as Version} may={props.of.may()} />
         </Show>
@@ -259,6 +267,41 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
         <Versions of={props.of} part={props.part} all={props.all} now={props.now} />
       </div>
     </Shell>
+  )
+}
+
+/** The parts that a helper found. One looks at each of them before they go into the game. */
+function Finds(props: { of: Project; v: Version; now: string | undefined; open: (id: string) => void }) {
+  return (
+    <section class="stack">
+      <h2>What it found</h2>
+      <p class="quiet">
+        {props.v.state === 'in' ? (
+          <>
+            These are parts of the game now. <a href={`/p/${props.of.id}`}>Go to the overview</a> to work on one.
+          </>
+        ) : (
+          'Look at each of them. When you put them in the game, they stand on the overview, and you can work on them.'
+        )}
+      </p>
+      <ul class="finds">
+        <For each={props.v.finds} keyed={(f) => f.id}>
+          {(f) => (
+            <li>
+              <button
+                type="button"
+                class="find"
+                aria-pressed={f().id === props.now ? 'true' : 'false'}
+                onClick={() => props.open(f().id)}
+              >
+                <strong>{f().name}</strong>
+                <span class="quiet">{f().about}</span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </section>
   )
 }
 
@@ -637,7 +680,7 @@ function HeldBack(props: { of: Project; v: Version; may: boolean }) {
 function Right(props: { of: Project; part: Part; now: Shown; game: Game }) {
   return (
     <>
-      <Show when={`${props.part.id} ${props.now.id}`} keyed>
+      <Show when={!isSearch(props.part) && `${props.part.id} ${props.now.id}`} keyed>
         {(_) => <Settings of={props.of} part={props.part} now={props.now} game={props.game} />}
       </Show>
       <Show when={props.game.told()?.facts}>
@@ -666,7 +709,9 @@ function Right(props: { of: Project; part: Part; now: Shown; game: Game }) {
           {(_) => <Ask of={props.of} part={props.part} now={props.now} />}
         </Show>
       </Show>
-      <MadeOf of={props.of} part={props.part} />
+      <Show when={!isSearch(props.part)}>
+        <MadeOf of={props.of} part={props.part} />
+      </Show>
     </>
   )
 }
@@ -965,7 +1010,11 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
       </form>
       <Trouble of={asking} />
       <p class="quiet small">
-        <HelperNote of={helper}>It makes a new version of this part. Nothing else changes.</HelperNote>
+        <HelperNote of={helper}>
+          {isSearch(props.part)
+            ? 'It makes another version of what it found. The game stays as it is.'
+            : 'It makes a new version of this part. Nothing else changes.'}
+        </HelperNote>
       </p>
     </section>
   )
@@ -1107,7 +1156,7 @@ function Making(props: { of: Project; part: Part; v: Version }) {
       about={`Version ${props.v.number}, being made by ${helperName(props.v.helper, props.v.place)}`}
       menu={menuOf(props.of)}
       bar={<Bar of={props.of} />}
-      list={<PartList of={props.of} kind={props.part.kind} />}
+      list={isSearch(props.part) ? undefined : <PartList of={props.of} kind={props.part.kind} />}
       actions={
         <>
           <Show when={listens()}>
@@ -1160,7 +1209,9 @@ function Making(props: { of: Project; part: Part; v: Version }) {
           </section>
           <section>
             <h2>It may change</h2>
-            <Owns owns={props.part.owns} />
+            <Show when={isSearch(props.part)} fallback={<Owns owns={props.part.owns} />}>
+              <p class="quiet">Only the list of the parts, and how each one is shown alone</p>
+            </Show>
           </section>
           <section>
             <h2>It leaves alone</h2>

@@ -70,7 +70,7 @@ const MOST_STARTS: i64 = 10
 @derive(std.Json) priv struct SayBody { job: str, words: str }
 @derive(std.Json) priv struct RefusedBody { job: str, places: Vec<str> }
 @derive(std.Json) priv struct HeldIn { file: str, what: str, patch: str, owns: Vec<str> }
-@derive(std.Json) priv struct StepIn { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<HeldIn> }
+@derive(std.Json) priv struct StepIn { job: str, words: str, commit: str, page: str, picture: str, trouble: str, held: Vec<HeldIn>, finds: Vec<Part> = [] }
 
 /// What was held back when it is no file, but a place outside that a helper wanted to reach.
 const AN_ADDRESS: str = "an address"
@@ -283,13 +283,13 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
 /// The time of a helper begins when it begins, and not while it waits for another one.
 priv fn begin_now(j: JobRow, now: i64) -> str needs { sql.Db, bl.Log } fails { bl.Fail } {
     let v = version_of(j.about)?
-    let a = std.json.decode<AskIn>(j.input) catch { _ => fail .Internal }
     let until = now + v.until - v.begun
     let _ = run("UPDATE versions SET begun = ?, until = ? WHERE id = ?", [sql.int(now), sql.int(until), sql.text(v.id)])?
     // Time that was added while it waited is in the version already.
     let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
     let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { until: 0, ..orders })), sql.text(j.id)])?
-    std.json.encode(AskIn { until, ..a })
+    if v.part == SEARCH_ID { return std.json.encode(SearchIn { until, ..std.json.decode<SearchIn>(j.input) catch { _ => fail .Internal } }) }
+    std.json.encode(AskIn { until, ..std.json.decode<AskIn>(j.input) catch { _ => fail .Internal } })
 }
 
 /// The version may have got more since somebody asked for this.
@@ -337,6 +337,8 @@ priv fn order_newer(job: str, old: str, new: str) needs { Shop } fails { bl.Fail
     let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { patches, ..orders })), sql.text(job)])?
 }
 
+const MOST_FINDS: u64 = 200
+
 priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
     let j = running(s.job)?
     let v = version_of(j.about)?
@@ -345,6 +347,7 @@ priv fn step(s: StepIn) needs { Shop } fails { bl.Fail } {
         let _ = run("INSERT INTO steps (version, at, words, made, page, picture, trouble) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(v.id), sql.int(now), sql.text(tidy_words(s.words)), sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(tidy_words(s.trouble))])?
         // One that does not build is only a step. The version stays at the last one that does.
         if s.page != "" { let _ = run("UPDATE versions SET made = ?, page = ?, picture = CASE WHEN ? = '' THEN picture ELSE ? END WHERE id = ?", [sql.text(s.commit), sql.text(s.page), sql.text(s.picture), sql.text(s.picture), sql.text(v.id)])? }
+        if s.page != "" && v.part == SEARCH_ID && s.finds.len() <= MOST_FINDS { let _ = run("UPDATE versions SET finds = ?, address = ? WHERE id = ?", [sql.text(std.json.encode(s.finds)), sql.text(if s.finds.is_empty() { "" } else { s.finds[0].address.clone() }), sql.text(v.id)])? }
     }
     for h in s.held {
         let same = maybe<HeldWhole>("SELECT id, version, owns, patch, state FROM held WHERE version = ? AND file = ? AND what = ?", [sql.text(v.id), sql.text(h.file), sql.text(h.what)])?

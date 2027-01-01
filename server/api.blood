@@ -1,7 +1,7 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files, Said, StopJob }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, More, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files, Said, StopJob }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
@@ -10,7 +10,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .post("/api/workspaces/{w}/members", .Role).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{i}", .Uninvite)
     .get("/api/workspaces/{w}/projects", .Projects).post("/api/workspaces/{w}/projects", .NewProject).post("/api/workspaces/{w}/new", .Start).get("/api/state", .State).get("/api/games", .Games)
     .get("/api/projects/{p}", .Project).delete("/api/projects/{p}", .Forget).post("/api/projects/{p}/again", .Again).post("/api/projects/{p}/engine", .Engine).get("/api/projects/{p}/live", .Live)
-    .post("/api/projects/{p}/play", .Play).post("/api/projects/{p}/idea", .Idea).post("/api/projects/{p}/to", .To).post("/api/projects/{p}/new", .NewPart).post("/api/projects/{p}/ideas", .Later).post("/api/ideas/{i}", .Settle)
+    .post("/api/projects/{p}/play", .Play).post("/api/projects/{p}/idea", .Idea).post("/api/projects/{p}/to", .To).post("/api/projects/{p}/new", .NewPart).post("/api/projects/{p}/more", .More).post("/api/projects/{p}/ideas", .Later).post("/api/ideas/{i}", .Settle)
     .patch("/api/projects/{p}/parts/{part}", .Part).post("/api/projects/{p}/parts/{part}/keep", .Keep).post("/api/projects/{p}/parts/{part}/ask", .Ask)
     .post("/api/versions/{v}/stop", .Stop).post("/api/versions/{v}/time", .Time).post("/api/versions/{v}/say", .Say).post("/api/versions/{v}/put", .Put).post("/api/versions/{v}/out", .Out).post("/api/versions/{v}/back", .Back)
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
@@ -145,6 +145,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .Idea => { write_idea(reach(user, req.param("p") ?? "", .Editor)?, req.json<IdeaBody>()?, user)?; bl.Resp.empty(204) }
         .To => { go_back(reach(user, req.param("p") ?? "", .Editor)?, req.json<ToBody>()?.commit, user)?; bl.Resp.empty(204) }
         .NewPart => new_part(reach(user, req.param("p") ?? "", .Editor)?, req.json<NewPartBody>()?, user)?
+        .More => find_more(reach(user, req.param("p") ?? "", .Editor)?, req.json<MoreBody>()?, user)?
         .Later => { keep_for_later(reach(user, req.param("p") ?? "", .Viewer)?, req.json<LaterBody>()?, user)?; bl.Resp.empty(204) }
         .Settle => { settle(req.param("i") ?? "", req.json<SettleBody>()?.state, user)?; bl.Resp.empty(204) }
         .Projects => bl.Resp.json(200, projects(enter(user, req.param("w") ?? "")?)?)

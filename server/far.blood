@@ -126,7 +126,7 @@ priv fn take(t: TakeIn) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if !is_plain(t.made) || !is_plain(t.parcel) || (t.parcel.split("-"))[0] != j.id || t.pieces < 1 || t.pieces > 9999 { fail .NotFound }
     if j.kind != "ask" && j.kind != "fit" { fail .NotFound }
     let begin = std.json.decode<CommitOnly>(j.input) catch { _ => fail .Internal }
-    let words = if j.kind == "fit" { (std.json.decode<FitWords>(j.input) catch { _ => fail .Internal }).words } else { let a = std.json.decode<AskIn>(j.input) catch { _ => fail .Internal }; "${a.part.name}: ${a.words}" }
+    let words = if j.kind == "fit" { (std.json.decode<FitWords>(j.input) catch { _ => fail .Internal }).words } else { let v = version_of(j.about)?; "${part_of(project_of(j.project)?, v.part)?.name}: ${v.words}" }
     let id = give_job(j.project, "take", j.about, std.json.encode(TakeJob { version: name_there(j), commit: begin.commit.clone(), made: t.made.clone(), parcel: t.parcel.clone(), pieces: t.pieces, words }), 0)?
     bl.Resp.json(200, Id { id })
 }

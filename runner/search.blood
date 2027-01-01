@@ -1,0 +1,101 @@
+/// A helper finds parts in a game that the studio does not know yet: it writes cases for its mechanics, and the game itself stays as it is.
+namespace runner
+
+/// What the helper found until now. `all` has the names of all cases, `new` those that the game does not have, and `wrong` what is not right with them.
+struct Search { page: str = "", all: Vec<str> = [], new: Vec<Part> = [], wrong: Vec<str> = [], seen: str = "", amiss: str = "" }
+
+fn AskIn.is_search(a: AskIn) -> bool { a.search != "" }
+
+/// Where the cases of this game are, or would be.
+fn AskIn.with_place(a: AskIn, repo: Repo) -> AskIn needs { Tools } fails { Trouble } {
+    let f = find_parts(repo, a.commit)?
+    let there = std.text.join(f.parts.filter({ p => is_case(p) }).map({ p => case_of(p) }), ", ")
+    AskIn { words: a.search.clone(), program: if f.program.ends_with(".cases") { f.program.clone() } else { "${f.program}.cases" }, part: Part { about: there, owns: ["${f.home}/cases.blood", "${f.home}/package.blood", LIST.clone()], ..a.part.clone() }, ..a.clone() }
+}
+
+priv fn is_case(p: Part) -> bool { p.kind == "mechanic" && p.address.contains("#") }
+
+priv fn case_of(p: Part) -> str { last_of(p.address, "#").split("?")[0].clone() }
+
+priv fn search_task(a: AskIn) -> str {
+    let (file, package) = (a.part.owns[0].clone(), a.part.owns[1].clone())
+    "You help a person who does not read code to work on a game that is written in Blood with the engine bloodbit. They see and change one part of it at a time, such as a jump, a shot or a door. The studio knows a mechanic only when it is a case in $file. Find the mechanics of this game and write cases for them.
+
+WHAT THEY SAID: ${a.words}
+${if a.part.about == "" { "The game has no cases yet." } else { "These cases are there already, and they have to stay as they are: ${a.part.about}" }}
+${if a.more == "" { "" } else { "\nTHE GAME:\n${a.more}\n" }}
+YOU MAY CHANGE ONLY THIS:
+- $file, which has the cases
+- $package, only for what the cases need, such as `Dep { name: \"sandbox\", allow_ffi: true }`
+- $LIST, which says what each part is called and which code it is
+The game itself stays as it is. Everything else is put back after each step. Write no tests: those of the game run at the end by themselves.
+
+WHAT MAKES A GOOD CASE
+- It is something that a person sees or feels and may want to be different: how one runs, jumps, shoots, how an opponent thinks, how the camera follows, a menu, the weather. Not a helper function, not a test, not a file.
+- It begins at once at the moment that counts, without a menu before it, and goes on or comes again by itself, so that somebody who only looks sees it.
+- It uses the code of the game and never a copy of it. So a change of the game is seen here, too.
+- It has sliders for the numbers that change how it feels: `me.box.number(mut app, \"plain words\", CONSTANT, low, high)`. What a slider moves has to change what one sees.
+- Three to eight good ones are better than many. Begin with what the person asked for, and else with what the game is about.
+
+HOW TO WRITE THEM
+- bloodbit/docs/sandbox.md, under \"Cases: a mechanic alone\", explains it, and bloodbit/recipes/adventure/cases.blood is a whole example. AGENTS.md explains this game.
+- The studio reads the list only in this form: `const CASES: [(str, str); 2] = [(\"shot\", \"The ball flies to the corner\") (\"save\", \"The keeper dives\")]`. The first word is a short name of the letters a to z and -, the second a plain sentence for the person about what they should see.
+- For each case, $LIST has one line in \"parts\": `{\"id\":\"shot\",\"kind\":\"mechanic\",\"name\":\"Shot\",\"about\":\"The ball flies to the corner\",\"address\":\"${a.program}#shot\",\"owns\":[\"src/pitch/ball.blood#Ball.kick\",\"$file\"]}`. \"id\" and the word behind # are the name of the case.
+- \"owns\" is what a helper may change later when the person wants this part to be different: the functions and constants that make it, as `FILE#NAME` or `FILE#Type.function`, and $file. Name all that it needs and nothing else. Lines that are there already stay.
+
+HOW TO WORK
+- `sh .studio/studio look NAME` builds the game, takes the picture of the case NAME, and says which cases the studio finds and what is wrong with them. The picture is then in .studio/look.webp: open it. Look at each case, and repair one that shows a menu, an empty place or nothing of what its sentence says.
+- `sh .studio/studio later \"WORDS\"` keeps an idea for the person. There is no Git here.
+- Your last words go to the person: one or two plain sentences without code about what they can work on now."
+}
+
+/// What the studio will know when this state is in the game.
+fn Making.find(mut m: Making, commit: str) -> Vec<Part> needs { Tools } fails { Trouble } {
+    let f = find_parts(m.repo, commit)?
+    let all = f.parts.filter({ p => is_case(p) })
+    if all.is_empty() { fail Trouble { why: "The studio finds no case in ${m.a.part.owns[0]}. It needs `impl bloodbit.Game for Cases` and `const CASES: [(str, str); N] = [(\"name\", \"sentence\")]`." } }
+    let wrong: Vec<str> = []
+    for p in all { for o in p.owns {
+        let halves = o.split("#")
+        let is_there = if halves.len() == 1 { m.repo.file(commit, o)?.is_some() } else { f.code.any({ c => c.file == halves[0] && c.names.contains(halves[1]) }) }
+        if !is_there { wrong.push("$LIST: ${p.id} owns $o, which is not in the game.") }
+    } }
+    for id in m.a.known { if !all.any({ p => p.id == id }) { wrong.push("The part $id was there before and is gone. Bring it back.") } }
+    let new = all.filter({ p => !m.a.known.contains(p.id) })
+    m.search = Search { all: all.map({ p => case_of(p) }), new: new.clone(), wrong, ..m.search }
+    new
+}
+
+fn Making.look_at_case(mut m: Making, case: str, mut s: Step) needs { Tools } {
+    if !m.search.all.contains(case) { s.trouble = "There is no case \"$case\"."; s.picture = ""; return }
+    match (try take_picture(m.search.page, "${m.a.program}#$case", m.a.seconds)) {
+        .Ok(picture) => s.picture = picture
+        .Err(e) => { s.trouble = "The case $case: ${e.why}"; s.picture = "" }
+    }
+}
+
+fn Search.words(s: Search, a: AskIn) -> Vec<str> {
+    if s.all.is_empty() { return [] }
+    let out = ["The studio finds these cases: ${std.text.join(s.all, ", ")}. New: ${if s.new.is_empty() { "none" } else { std.text.join(s.new.map({ p => "${p.name} (${std.text.join(p.owns.filter({ o => o != a.part.owns[0] }), ", ")})" }), "; ") }}."].to_vec()
+    out.append_cloned(s.wrong)
+    out
+}
+
+/// What the helper has to repair before the person looks: each new case is opened once.
+fn Making.what_is_amiss(mut m: Making) -> Option<str> needs { Tools } {
+    if m.here != m.search.seen {
+        m.search.seen = m.here.clone()
+        let why = m.search.wrong.clone()
+        if m.search.new.is_empty() { why.push("The studio finds no new case. Add one, or say in your last words why there is none.") }
+        for p in m.search.new { if (try take_picture(m.search.page, p.address, m.a.seconds)) is .Err(e) { why.push("The case ${case_of(p)} cannot be seen: ${e.why}") } }
+        m.search.amiss = std.text.join(why, "\n")
+    }
+    if m.search.amiss == "" { .None } else { .Some(std.mem.take(mut m.search.amiss)) }
+}
+
+test "a case keeps its name when its address has more" {
+    let p = Part { id: "shot", kind: "mechanic", name: "Shot", address: "game.cases#shot?pace=2" }
+    assert is_case(p) && case_of(p) == "shot"
+    assert !is_case(Part { id: "bell", kind: "sound", name: "Bell", address: "game.cases#assets/bell.ogg" })
+    assert !is_case(Part { id: "shot", kind: "mechanic", name: "Shot" })
+}

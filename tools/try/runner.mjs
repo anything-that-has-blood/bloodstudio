@@ -95,6 +95,21 @@ await walk({
     assert.equal(see('diff', '--name-only', 'HEAD^', 'HEAD'), 'game/game.blood')
     assert.equal(see('status', '--porcelain', '--ignore-submodules'), '')
   },
+  'a helper there finds more parts, and they go into the game': async () => {
+    await far.stop()
+    far = connect('more-far.mjs', studio.home)
+    await page.goto(studio.at)
+    await page.getByRole('button', { name: 'Find more parts' }).click()
+    await until(async () => page.getByRole('button', { name: 'Look for them' }).isEnabled(), 'the computer is there again', 40_000)
+    await page.getByRole('button', { name: 'Look for them' }).click()
+    await page.getByRole('button', { name: 'Put it in the game' }).waitFor({ timeout: 240_000 })
+    const v = await newest()
+    assert.deepEqual([v.trouble, v.finds.map((f) => f.id)], ['', ['rest']])
+    await page.getByRole('button', { name: 'Put it in the game' }).click()
+    await until(async () => (await newest()).state !== 'going in', 'it is in', 180_000)
+    assert.equal((await newest()).state, 'in', (await newest()).trouble)
+    assert((await studio.whole()).parts.some((p) => p.id === 'rest'))
+  },
   'when the program there ends, what the helper had made is a version': async () => {
     await far.stop()
     await page.goto(`${studio.at}/part/jump`)

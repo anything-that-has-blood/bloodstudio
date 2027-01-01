@@ -8,6 +8,7 @@ import {
   Lightbulb,
   Plus,
   RotateCw,
+  Search,
 } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
@@ -21,6 +22,7 @@ import { Sending } from './github'
 import { History } from './history'
 import { HOME } from './home'
 import { IdeaPage } from './idea'
+import { MoreParts } from './more'
 import { NewPart } from './new'
 import { PartPage } from './part'
 import { Play } from './play'
@@ -377,6 +379,9 @@ function Overview(props: { of: Project }) {
   const looking = useWork()
   const p = () => props.of.now() as Whole
   const [making, setMaking] = createSignal(false)
+  const [finding, setFinding] = createSignal(false)
+  const knowsNone = () => !!p().head && !p().program.endsWith('.cases')
+  const search = () => p().versions.find((v) => v.part === '_more' && ['making', 'new', 'going in'].includes(v.state))
   const [word, setWord] = createSignal('')
   const found = createMemo(() => {
     const low = word().trim().toLowerCase()
@@ -407,10 +412,16 @@ function Overview(props: { of: Project }) {
               class="btn icon"
               do={() => props.of.tell(`/projects/${props.of.id}/again`)}
             />
-            <button type="button" class={p().old_engine ? 'btn' : 'btn main'} onClick={() => setMaking(true)}>
-              <Icon of={Plus} />
-              New part
-            </button>
+            <Show when={!knowsNone()}>
+              <button type="button" class="btn" onClick={() => setFinding(true)}>
+                <Icon of={Search} />
+                Find more parts
+              </button>
+              <button type="button" class={p().old_engine ? 'btn' : 'btn main'} onClick={() => setMaking(true)}>
+                <Icon of={Plus} />
+                New part
+              </button>
+            </Show>
           </Show>
         </Show>
       }
@@ -427,6 +438,38 @@ function Overview(props: { of: Project }) {
         <Doing of={props.of} />
         <Sending of={props.of} />
         <Unkept of={props.of} />
+        <Show when={knowsNone() && p().page && !p().old_engine && !search()}>
+          <div class="note stack">
+            <p>
+              The studio does not know the mechanics of this game yet, such as how one jumps or shoots. So you see only
+              its files here, without pictures. A helper can look through the game and find them. The game itself stays
+              as it is.
+            </p>
+            <Show when={props.of.may()}>
+              <div class="row">
+                <button type="button" class="btn main" onClick={() => setFinding(true)}>
+                  <Icon of={Search} />
+                  Find more parts
+                </button>
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={search()}>
+          {(v) => (
+            <p class="row quiet" role="status">
+              <Show when={v().state === 'making'}>
+                <i class="spin" />
+              </Show>
+              {v().state === 'new'
+                ? 'A helper found more parts.'
+                : v().state === 'making'
+                  ? 'A helper looks for more parts.'
+                  : 'More parts go into the game.'}{' '}
+              <a href={partAt(props.of.id, v().part, v().id)}>{v().state === 'new' ? 'Look at them' : 'Watch it'}</a>
+            </p>
+          )}
+        </Show>
         <For each={KINDS.filter((k) => found().some((one) => one.kind === k.kind))} keyed={(k) => k.kind}>
           {(k) => (
             <section class="stack">
@@ -463,6 +506,9 @@ function Overview(props: { of: Project }) {
       </div>
       <Show when={making()}>
         <NewPart of={props.of} close={() => setMaking(false)} />
+      </Show>
+      <Show when={finding()}>
+        <MoreParts of={props.of} close={() => setFinding(false)} />
       </Show>
     </Frame>
   )
