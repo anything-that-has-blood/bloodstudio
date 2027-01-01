@@ -17,35 +17,33 @@ export function LaterPage(props: { of: Project }) {
   return (
     <Frame of={props.of} title="For later" about="What you want to make some day. Nothing begins by itself">
       <div class="stack wide">
-        <Show when={props.of.may()}>
-          <form
-            class="stack"
-            onSubmit={(e) => {
-              e.preventDefault()
-              adding.run(async () => {
-                await props.of.tell(`/projects/${props.of.id}/ideas`, { words: words(), part: about() })
-                setWords(undefined)
-              })
-            }}
-          >
-            <textarea
-              class="input"
-              rows={3}
-              aria-label="Something for later"
-              placeholder="What would you like to have in the game, or have different?"
-              value={words()}
-              onInput={(e) => setWords(e.currentTarget.value)}
-            />
-            <div class="row">
-              <select class="input fit" aria-label="What it is about" onChange={(e) => setAbout(e.currentTarget.value)}>
-                <option value="">Something new</option>
-                <For each={props.of.now()?.parts ?? []}>{(one) => <option value={one.id}>{one.name}</option>}</For>
-              </select>
-              <Act of={adding} class="btn main push" text="Add" now="Adding" disabled={words().trim() === ''} />
-            </div>
-          </form>
-          <Trouble of={adding} />
-        </Show>
+        <form
+          class="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            adding.run(async () => {
+              await props.of.tell(`/projects/${props.of.id}/ideas`, { words: words(), part: about() })
+              setWords(undefined)
+            })
+          }}
+        >
+          <textarea
+            class="input"
+            rows={3}
+            aria-label="Something for later"
+            placeholder="What would you like to have in the game, or have different?"
+            value={words()}
+            onInput={(e) => setWords(e.currentTarget.value)}
+          />
+          <div class="row">
+            <select class="input fit" aria-label="What it is about" onChange={(e) => setAbout(e.currentTarget.value)}>
+              <option value="">Something new</option>
+              <For each={props.of.now()?.parts ?? []}>{(one) => <option value={one.id}>{one.name}</option>}</For>
+            </select>
+            <Act of={adding} class="btn main push" text="Add" now="Adding" disabled={words().trim() === ''} />
+          </div>
+        </form>
+        <Trouble of={adding} />
         <Show
           when={waiting().length > 0}
           fallback={

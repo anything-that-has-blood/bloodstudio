@@ -139,11 +139,11 @@ await walk({
     await refused(at, 403, 'POST', '/workspaces/home/projects', { from: 'https://github.com/a/b' })
     await refused(at, 403, 'POST', '/workspaces/home/invites', { email: 'x@yard.test', role: 'viewer' })
     await refused(at, 403, 'DELETE', `/projects/${studio.id}`)
-    await page.goto(`${studio.at}/idea`)
+    await page.goto(`${studio.at}/later`)
     await page.getByLabel('Something for later').fill('A second boat')
     await page.getByRole('button', { name: 'Add' }).click()
     await page.getByText('A second boat').waitFor()
-    await ada.goto(`${studio.at}/idea`)
+    await ada.goto(`${studio.at}/later`)
     await ada.locator('.later').filter({ hasText: 'A second boat' }).getByText('Eve').waitFor()
   },
   'somebody else has a workspace of their own, and nothing of the others is there': async () => {
