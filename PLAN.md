@@ -40,6 +40,18 @@ runner (Blood) ── folder of a project (Git) ── a copy for each version
 - **From blooddesign, copy and adapt**: `ui.tsx`, `look.css`, `api.ts`, `route.ts`, `opening.tsx`; the login, `local.blood`, `gate.blood`, `later.blood`, the jobs of
   `internal.blood`; `cli/` with settings, backup and install; `deploy/` and the tests in `tools/try/`. It has solved these once.
 
+### Claude Code is the way in
+
+Row 1.15. "Start in Claude Code" is a link `claude-cli://open` with a folder and words, which a person can still change there. The same is there as a command, for a computer that does not know such links.
+
+- **The folder** is the one in which the runner works. All copies lie below it, and its `.mcp.json` says where the studio is. So nobody has to set up anything.
+- **A session is a helper that the studio did not start.** `start_version` makes the same job as "Ask", with the same copy, fence, clock and film strip: `runner/session.blood`. There is no second way to
+  make a version, and whatever gets better for helpers gets better for sessions.
+- **Nine tools, and no one that decides.** `server/agents.blood` has them with the guide for agents. Only the person puts a version in the game.
+- **Ideas to begin with** stand on the page of a new game: `IDEAS` in `web/src/pages/start.tsx`. Each is a name, a small game and an idea. The film among them plays in the page, and is no file before milestone 6.
+- **Not yet: with a server.** `/mcp` answers only on a computer of one's own. A server needs the login for agents that blooddesign has in `oauth.blood`, and a way to the copy, which then is on another computer.
+  The link for that is `https://claude.ai/code?prompt=...`.
+
 ### Another name
 
 People run this under names of their own, as [designyard.app](https://designyard.app) is a hosted blooddesign. Such a variant is **the same image with other settings**, never a

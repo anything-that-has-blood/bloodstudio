@@ -17,6 +17,7 @@ pub layer App: bl.Web needs { Shop, Presence, bl.Sessions } {
 
 priv fn answer(req: bl.Req) -> bl.Resp needs { Shop, Presence, bl.Sessions } fails { bl.Fail } {
     if req.path.starts_with("/api/") { return api(req)? }
+    if req.path == "/mcp" { return answer_agent(req)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     if req.path.starts_with("/pictures/") { let _ = who(req)?; return picture(req)? }
     site(req)?

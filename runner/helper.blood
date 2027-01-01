@@ -11,6 +11,8 @@ namespace runner
 /// What the server wants of a job that runs.
 @derive(std.Json) priv struct Orders { stop: bool = false, until: i64 = 0, words: Vec<str> = [], owns: Vec<str> = [], patches: Vec<str> = [] }
 
+const NO_STEP: Step = Step { job: "", words: "", commit: "", page: "", picture: "", trouble: "", held: [] }
+
 /// The state of a job.
 struct Making {
     job: Job, a: AskIn, repo: Repo
@@ -27,6 +29,10 @@ struct Making {
     owns: Vec<str>
     /// What it found, for who looks for parts: see `search.blood`.
     search: Search = Search {}
+    /// Words of the person that a session has not heard yet, and whether it said that it is done: see `session.blood`.
+    waiting: Vec<str> = [], is_over: bool = false
+    /// What came of the steps that the studio took by itself, until the helper looks.
+    untold: Step = NO_STEP
     heard: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
@@ -34,10 +40,14 @@ const COMMAND: str = r#"#!/bin/sh
 # studio look           builds the game, takes a picture of your part, and says what was held back
 # studio look NAME      the same with the picture of one case, for who looks for parts
 # studio later "WORDS"  keeps an idea for the person. Do not build it now.
+# studio done "WORDS"   ends the version, for a session that a person started themselves
 here=$(dirname "$0")
 name=$$
 printf '%s\n' "$*" > "$here/new.$name" && mv "$here/new.$name" "$here/ask.$name"
-while [ ! -f "$here/answer.$name" ]; do sleep 0.2; done
+while [ ! -f "$here/answer.$name" ]; do
+  [ -f "$0" ] || { echo "This version is over. Do not change its copy any more."; exit 1; }
+  sleep 0.2
+done
 cat "$here/answer.$name"
 rm -f "$here/answer.$name"
 "#
@@ -106,6 +116,7 @@ priv fn helper_command(t: Tool) -> Vec<str> needs { std.sys.Env } fails { Troubl
             if words.is_empty() { fail Trouble { why: "Choose in the settings which helper does the work." } }
             words
         }
+        "session" => NOBODY.clone()
         _ => fail Trouble { why: "Choose in the settings which helper does the work." }
     }
 }
@@ -121,7 +132,7 @@ priv fn ask_helper(job: Job, a: AskIn) -> str needs { Tools } fails { Trouble } 
     let got = try {
         slot.show(a.commit, engines())?
         share_folder("${slot.path}/.studio", slot.user)?
-        slot.write("${slot.path}/.studio/studio", std.bytes.of_str(COMMAND))
+        slot.write("${slot.path}/.studio/${a.command()}", std.bytes.of_str(COMMAND))
         let base = slot.tree()?
         let m = Making { job: job.clone(), a: a.clone(), repo: repo.clone(), base: base.clone(), seen: base, owns: with_origins(a.part) }
         m.go(slot, words)?
@@ -140,12 +151,13 @@ fn Making.go(mut m: Making, slot: Slot, words: Vec<str>) needs { Tools } fails {
     let ticket = new_ticket(slot.user)
     let _ = refused_places(slot.user)
     let child = start(slot.user, slot.path, AS_IT_IS, words, model_env(ticket), .Pipe, .MergeStdout) catch { _ => fail Trouble { why: "The helper \"${words[0]}\" cannot be started. Is it installed on this computer?" } }
-    std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, task(m.a)))) ?? ()
+    if m.a.is_session() { m.invite(slot) } else { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, task(m.a)))) ?? () }
     if m.a.helper.kind == "codex" { std.sys.IoChild.close_stdin(mut child) }
     let got = try m.watch(slot, mut child)
     let end: Option<std.sys.Exit> = if got is .Ok(by_itself) && by_itself { std.sys.IoChild.wait_within(mut child, 2 * A_SECOND) ?? .None } else { .None }
     finish(move child, slot.user)
     end_ticket(ticket)
+    if m.a.is_session() { std.sys.Fs.remove("${slot.path}/.studio/${m.a.command()}") ?? () }
     if got is .Err(e) { fail e }
     let over = took_too_much(slot.user)
     // What is there now counts, also when the time was over.
@@ -166,6 +178,7 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) -> bool n
         let left = std.sys.IoChild.read_stdout_within(mut child, mut m.heard, 200_000_000) catch { e => if e.kind == .TimedOut || e.kind == .WouldBlock { 1 } else { 0 } }
         if m.hear() { ended = true }
         m.answer(slot)
+        if m.is_over { return false }
         let now = std.sys.Clock.now()
         if left == 0 { return true }
         if now.saturating_sub(asked) < A_SECOND { continue }
@@ -177,10 +190,10 @@ fn Making.watch(mut m: Making, slot: Slot, mut child: std.sys.IoChild) -> bool n
         if status == 200 {
             let orders = std.json.decode<Orders>(body) ?? Orders {}
             if orders.stop { return false }
-            if orders.until > 0 { until = orders.until }
+            if orders.until > 0 { until = orders.until; m.a.until = until }
             for o in orders.owns { if !m.owns.contains(o) { m.owns.push(o.clone()) } }
             if !orders.patches.is_empty() { let _ = try { slot.hold()?; for p in orders.patches { let _ = try slot.patch(p) } }; slot.let_go() }
-            for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false }
+            if m.a.is_session() { m.waiting.append_cloned(orders.words) } else { for w in orders.words { std.sys.IoChild.write_all(mut child, std.bytes.of_str(as_input(m.a.helper.kind, w))) ?? (); ended = false } }
         }
         if ended && !closed && m.sent_back < MOST_SENT_BACK && until - std.sys.Clock.wall().ns / 1_000_000 > LEAST_LEFT {
             if m.what_fails(slot) is .Some(why) {
@@ -277,7 +290,8 @@ fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
         let told = if words.starts_with("later ") {
             let _ = Home.post("/internal/idea", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(words["later ".len()..])}}")
             "The person will read it. Go on with the task."
-        } else if words == "look" { m.look_for_helper(slot, "", mut picture) } else if words.starts_with("look ") && m.a.is_search() { m.look_for_helper(slot, words["look ".len()..].trim(), mut picture) } else { "There is \"look\" and \"later WORDS\"." }
+        } else if words == "look" { m.look_for_helper(slot, "", mut picture) } else if words.starts_with("look ") && m.a.is_search() { m.look_for_helper(slot, words["look ".len()..].trim(), mut picture) } else if m.a.is_session() && (words == "done" || words.starts_with("done ")) { m.say_goodbye(slot, words["done".len()..].trim()) } else { "There is \"look\" and \"later WORDS\"." }
+        if m.a.is_session() && !m.is_over { let news = m.news(); if news != "" { told = "$told\n$news" } }
         let _ = try {
             slot.hold()?
             if !picture.is_empty() { slot.write("$home/look.webp", picture) }
@@ -289,7 +303,8 @@ fn Making.answer(mut m: Making, slot: Slot) needs { Tools } {
 }
 
 fn Making.look_for_helper(mut m: Making, slot: Slot, case: str, mut picture: Vec<u8>) -> str needs { Tools } {
-    let s = m.step(slot)
+    let _ = m.step(slot)
+    let s = std.mem.replace(mut m.untold, NO_STEP.clone())
     if case != "" && s.trouble == "" { m.look_at_case(case, mut s) }
     let told: Vec<str> = []
     for h in s.held { told.push("Held back, because the person did not ask for it: ${h.what} in ${h.file}. It is as it was before.") }
@@ -330,6 +345,9 @@ fn Making.step(mut m: Making, slot: Slot) -> Step needs { Tools } {
     }
     if got is .Err(e) { s.trouble = e.why.clone() }
     let _ = Home.post("/internal/step", std.json.encode(s))
+    let held = m.untold.held.clone()
+    held.append_cloned(s.held)
+    m.untold = Step { held, ..if s.commit == "" && s.trouble == "" { m.untold.clone() } else { s.clone() } }
     s
 }
 

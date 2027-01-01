@@ -3,6 +3,10 @@
 **bloodstudio 1.0 is ready for a server of one's own, under any name, and one person without knowledge of code can make a game and a video with it, from the
 first idea to a link that others can open. Each part of it is tested, and the tests prove it on the finished image, not on a developer's computer.**
 
+**How a person asks for something** (the owner, 2027-01-01): in the Claude Code that they started themselves, which works through MCP, while the studio shows what comes of it and the
+person decides there. This comes first on a computer of one's own, and later with a server. The field "Ask for a change" stays as the second way, for a phone and for
+who has no Claude Code, and gets nothing more.
+
 ## Give this to an agent
 
 ```text

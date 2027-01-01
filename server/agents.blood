@@ -1,0 +1,171 @@
+/// What a coding agent of the person can do here, over the Model Context Protocol. The person talks with their agent, and the studio shows what comes of it.
+/// Only on a computer of one's own: nobody logs in there, and the agent works in copies on the same disk.
+namespace server
+
+const GUIDE: str = r##"STUDIO shows a person their game while you work on it. They do not read code. They see each part of the game alone, such as a jump, a door or a sound, they compare versions of it, and they decide what goes into the game. You change the files, and STUDIO takes a picture after each step. Games here are written in Blood with the engine bloodbit.
+
+How to work:
+1. Call list_projects, and read_project for the one that is meant. For a game that does not exist yet call start_game, with the small finished game that is nearest to the idea. For one that lies on this computer call open_game. Both need a minute or two: call read_project again until it says that the game is ready.
+2. Nobody has said what they want yet? Ask them in one or two short questions. Write what the game shall be and how it looks with write_idea, in plain words. Everybody who works on the game reads it.
+3. One wish is one version of one part. Call start_version with the part, or with a name for something that the game does not have yet. It gives an id. Call read_version after a few seconds: it then has the task, with the folder of your copy and the commands. Follow the task. Work only in that folder.
+4. Look at the result after each small step with the command of the task, and open the picture. The person sees the same pictures at the same time.
+5. End the version with the command `done`. Then give the person the address of the part and ask them to look at it. Only they put a version in the game, with the button "Put it in the game". You cannot do that, and you do not work around it: never commit to the folder of the game, and never change files there.
+6. A next version begins at the game as it is. When it needs the one before, wait until read_version says that this one is "in".
+7. For a whole new game make a short list of parts first, the most important one first, and agree on it with the person. Then make one after the other. Keep what comes later with keep_for_later.
+8. A game whose mechanics the studio does not know yet has no parts of the kind "mechanic". Call find_parts first. That is a version too, which shows the parts.
+
+STUDIO cannot save a video file yet. A film is a part that plays by itself, and people watch it in the page.
+
+Speak with the person in plain words about what they see. Words such as branch, commit or worktree tell them nothing."##
+
+priv struct AgentTool { name: str, about: str, args: str, reads: bool }
+
+const PROJECT_ARG: str = r#""project":{"type":"string","description":"The id of the project"}"#
+const MINUTES_ARG: str = r#""minutes":{"type":"integer","description":"How long you may work on it, 1 to 180. Default 60. What is there then becomes the version"}"#
+
+/// `args` has the properties of the arguments, and behind the last line the names of those that have to be there.
+priv fn tools() -> Vec<AgentTool> {
+    [
+        AgentTool { name: "list_projects", reads: true, args: "\n", about: "Lists the games that the studio has, newest first." }
+        AgentTool { name: "start_game", reads: false, args: "${r#""name":{"type":"string","description":"What the game is called, at most 60 letters"},"recipe":{"type":"string","enum":["adventure","rooms","platformer","shooter","defence","empty"],"description":"What it begins with. adventure: a valley in 3D with somebody who walks, jumps and carries things. rooms: a house seen from above, with guards and keys. platformer: jump and run from the side. shooter: hold a yard against waves. defence: towers beside a path. empty: a floor with a ball that one steers"},"idea":{"type":"string","description":"What it shall become, in the words of the person"}"#}\nname,recipe", about: "Makes a new game in a folder of its own, from a small finished one or an empty floor." }
+        AgentTool { name: "open_game", reads: false, args: "${r#""from":{"type":"string","description":"The whole path of the folder, or an address such as https://github.com/you/game"}"#}\nfrom", about: "Opens a game made with bloodbit that exists already. Nothing changes in its folder." }
+        AgentTool { name: "read_project", reads: true, args: "$PROJECT_ARG\nproject", about: "Says whether a game is ready, what it shall be, and what parts, versions and wishes for later it has." }
+        AgentTool { name: "write_idea", reads: false, args: "$PROJECT_ARG,${r#""idea":{"type":"string","description":"Who one is, what one does, and what the fun of it is"},"look":{"type":"string","description":"How it looks and sounds"}"#}\nproject", about: "Writes down what the game is. It takes the place of what was there, so read the project first. What you leave out stays." }
+        AgentTool { name: "start_version", reads: false, args: "$PROJECT_ARG,${r#""part":{"type":"string","description":"The id of a part that is there"},"new_part":{"type":"string","description":"Or the name of a new one, such as Double jump"},"words":{"type":"string","description":"What the person wants, in their words. They see this"},"from":{"type":"string","description":"The id of a version of this part to begin at. Without it: the game as it is"}"#},$MINUTES_ARG\nproject,words", about: "Begins a version of one part, in which you do the work. Gives its id." }
+        AgentTool { name: "find_parts", reads: false, args: "$PROJECT_ARG,${r#""words":{"type":"string","description":"Which mechanics the person wants to work on. Without it: those that are worth it"}"#},$MINUTES_ARG\nproject", about: "Begins a version in which you write cases for mechanics of the game, so that the studio can show them. Gives its id." }
+        AgentTool { name: "read_version", reads: true, args: "${r#""version":{"type":"string"}"#}\nversion", about: "Says how a version stands. While you work on it: the task, the folder and the commands." }
+        AgentTool { name: "keep_for_later", reads: false, args: "$PROJECT_ARG,${r#""words":{"type":"string"},"part":{"type":"string","description":"The id of the part that it is about, if any"}"#}\nproject,words", about: "Puts a wish on the list for later. Nothing is built." }
+    ]
+}
+
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let all: Vec<mcp.Tool> = []
+    for t in tools() {
+        let halves = t.args.split("\n")
+        let need = if halves[1] == "" { "" } else { "\"${halves[1].replace(",", "\",\"")}\"" }
+        let schema = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{${halves[0]}},\"required\":[$need]}")?
+        all.push(mcp.Tool.new(t.name.clone(), t.about.clone(), schema).with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(t.reads), open_world_hint: .Some(false) }))
+    }
+    mcp.Catalog.new(tools: all)?
+}
+
+priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
+    if !Settings.site().local { fail .NotFound }
+    bl.limit_body(req, MOST_ASKED)?
+    // `is_from_here` has looked at the origin already.
+    let about = bl.mcp.Server { name: Settings.site().name, version: Settings.site().version, instructions: GUIDE.replace("STUDIO", Settings.site().name), origins: ["*"], max_message: MOST_ASKED }
+    bl.mcp.respond(req, about, catalog() catch { _ => fail .Internal }) { event =>
+        match event {
+            .CallTool { call } => .Tool(match (try use_whole(call.name, call.arguments_raw)) {
+                .Ok(text) => mcp.Tool.Result.text(text)
+                .Err(e) => mcp.Tool.Result.error(why_not(e))
+            })
+            _ => .Unknown
+        }
+    }?
+}
+
+/// All of it happens, or nothing.
+priv fn use_whole(name: str, args: str) -> str needs { Shop, Presence } fails { bl.Fail } {
+    let id = begin_whole()?
+    let got = provide { sql.InTx(id) } { try use_tool(name, args) }
+    end_whole(id, got is .Ok(_))?
+    got?
+}
+
+/// Why a tool did nothing, in words that help an agent to do better.
+priv fn why_not(e: bl.Fail) -> str {
+    match e {
+        .NotFound => "There is no such thing. Check the ids with list_projects and read_project."
+        .Conflict => "The studio is busy with this game, or the game is not ready yet. Try again in a few seconds."
+        .Validation(all) => std.text.join(all.map({ f => f.message.clone() }), " ")
+        _ => "That did not work. Try again in a moment."
+    }
+}
+
+@derive(std.Json) priv struct ToolArgs {
+    project: str = "", version: str = "", name: str = "", recipe: str = "", from: str = "", part: str = "", new_part: str = "", words: str = ""
+    idea: Option<str> = .None, look: Option<str> = .None, minutes: i64 = 60
+}
+
+priv fn use_tool(name: str, args: str) -> str needs { Shop, Presence } fails { bl.Fail } {
+    let a = std.json.decode<ToolArgs>(if args.trim() == "" { "{}" } else { args }) catch { e => fail bl.invalid("arguments", "The arguments are not right: ${e.format()}") }
+    match name {
+        "list_projects" => {
+            let all = projects(enter(FIRST, HOME)?)?
+            if all.is_empty() { return "There is no game yet. Call start_game or open_game." }
+            std.text.join(all.map({ p => "${p.id}: ${p.name}, from ${p.from}${if p.trouble == "" { "" } else { ". Trouble: ${p.trouble}" }}" }), "\n")
+        }
+        "start_game" => came(start_game(enter(FIRST, HOME)?, StartBody { name: a.name.clone(), recipe: a.recipe.clone(), idea: a.idea.clone() ?? "" })?)?
+        "open_game" => came(new_project(enter(FIRST, HOME)?, NewProject { from: a.from.clone() })?)?
+        "read_project" => tell_project(reach(FIRST, a.project, .Viewer)?)?
+        "write_idea" => {
+            let p = reach(FIRST, a.project, .Editor)?
+            write_idea(p, IdeaBody { idea: a.idea.clone() ?? p.idea.clone(), look: a.look.clone() ?? p.look.clone() }, FIRST)?
+            "It is written down. The person sees it at ${address_of(p.id)}/idea"
+        }
+        "start_version" => {
+            let p = reach(FIRST, a.project, .Editor)?
+            if (a.part == "") == (a.new_part == "") { fail bl.invalid("part", "Give either part, the id of one that is there, or new_part, a name.") }
+            let (version, part) = if a.part != "" { (begin_helper(p, part_of(p, a.part)?, AskBody { from: a.from.clone(), words: a.words.clone(), minutes: a.minutes, helper: SESSION.clone() }, FIRST)?, a.part.clone()) } else { made(new_part(p, NewPartBody { name: a.new_part.clone(), words: a.words.clone(), minutes: a.minutes, helper: SESSION.clone() }, FIRST)?)? }
+            begun(p.id, version, part)
+        }
+        "find_parts" => {
+            let p = reach(FIRST, a.project, .Editor)?
+            let (version, part) = made(find_more(p, MoreBody { words: a.words.clone(), minutes: a.minutes, helper: SESSION.clone() }, FIRST)?)?
+            begun(p.id, version, part)
+        }
+        "read_version" => tell_version(reach_version(FIRST, a.version)?)?
+        "keep_for_later" => { keep_for_later(reach(FIRST, a.project, .Viewer)?, LaterBody { words: a.words.clone(), part: a.part.clone() }, FIRST)?; "It is on the list for later." }
+        _ => fail .NotFound
+    }
+}
+
+priv fn address_of(project: str) -> str needs { Settings } { "${Settings.site().origin}/p/$project" }
+
+priv fn came(r: bl.Resp) -> str needs { Settings } fails { bl.Fail } {
+    let id = (std.json.decode<Id>(r.body) catch { _ => fail .Internal }).id
+    "The id of the project is $id. The person sees it at ${address_of(id)}. It takes a minute or two until the game is there: call read_project until it says that it is ready."
+}
+
+priv fn made(r: bl.Resp) -> (str, str) fails { bl.Fail } { let a = std.json.decode<NewPartAnswer>(r.body) catch { _ => fail .Internal }; (a.id.clone(), a.part.clone()) }
+
+priv fn begun(project: str, version: str, part: str) -> str needs { Settings } { "The id of the version is $version. The person sees it at ${address_of(project)}/part/$part. Call read_version in a few seconds: it then has your task and the folder of your copy." }
+
+priv fn tell_project(p: ProjectRow) -> str needs { Shop } fails { bl.Fail } {
+    let out = ["${p.name}, project ${p.id}", "The person sees it at ${address_of(p.id)}"].to_vec()
+    if p.trouble != "" { out.push("TROUBLE: ${p.trouble}") }
+    if p.head == "" { if p.trouble == "" { out.push("It is NOT READY yet. Call read_project again in ten seconds.") }; return std.text.join(out, "\n") }
+    out.push("It is ready. Its folder is ${p.folder}, only to read.")
+    out.push("\nWHAT IT SHALL BE\n${if p.idea == "" { "Nobody has written it down yet." } else { p.idea }}")
+    if p.look != "" { out.push("\nHOW IT LOOKS AND SOUNDS\n${p.look}") }
+    out.push("\nPARTS, with the id first")
+    for one in list_of<Part>(p.parts) { out.push("- ${one.id}: ${one.name} (${one.kind})${if one.about == "" { "" } else { ". ${one.about}" }}") }
+    if !p.program.ends_with(".cases") { out.push("The studio does not know the mechanics of this game yet. Call find_parts first.") }
+    let versions = rows<VersionRow>("SELECT $VERSION_COLUMNS FROM versions WHERE project = ? AND state != 'out' ORDER BY begun DESC LIMIT 20", [sql.text(p.id)])?
+    if !versions.is_empty() { out.push("\nVERSIONS, the newest first") }
+    for v in versions { out.push("- ${v.id}: ${v.part}, version ${v.number}, ${state_in_words(v)}. ${v.words}") }
+    let later = rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state = 'new' ORDER BY at DESC LIMIT 30", [sql.text(p.id)])?
+    if !later.is_empty() { out.push("\nFOR LATER") }
+    for i in later { out.push("- ${if i.part == "" { "" } else { "${i.part}: " }}${i.words}") }
+    std.text.join(out, "\n")
+}
+
+priv fn state_in_words(v: VersionRow) -> str { match v.state { "making" => "being made", "new" => "waits for the person", "in" => "in the game", "was in" => "was in the game before", "out" => "thrown away", "broken" => "does not work", _ => v.state.clone() } }
+
+@derive(sql.Row) priv struct Invited { state: str, answer: str }
+
+/// A session gets its task here, because the studio cannot say anything to it that it did not ask for.
+priv fn tell_version(v: VersionRow) -> str needs { Shop } fails { bl.Fail } {
+    let out = ["Version ${v.number} of ${v.part}, ${state_in_words(v)}", "The person sees it at ${address_of(v.project)}/part/${v.part}/${v.id}"].to_vec()
+    if v.trouble != "" { out.push("TROUBLE: ${v.trouble}") }
+    for h in rows<HeldRow>("SELECT id, at, file, what, state FROM held WHERE version = ? ORDER BY at", [sql.text(v.id)])? { out.push("Held back: ${h.what} in ${h.file}${if h.state == "allowed" { ", and then allowed by the person" } else { "" }}") }
+    if v.state == "making" && v.helper == SESSION {
+        let j = maybe<Invited>("SELECT state, answer FROM jobs WHERE about = ? AND kind = 'ask' AND state != 'done'", [sql.text(v.id)])?
+        out.push(match j {
+            .Some(one) => if one.answer != "" { "\n${one.answer}" } else if one.state == "waiting" { "It WAITS, because two others are being made. Call read_version again in ten seconds, or tell the person." } else { "Your copy is NOT READY yet. Call read_version again in three seconds." }
+            .None => "It just ended. Call read_version again."
+        })
+    } else if v.state == "making" { out.push("Another helper works on it. Leave it alone.") }
+    std.text.join(out, "\n")
+}

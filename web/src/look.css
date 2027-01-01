@@ -623,6 +623,39 @@ fieldset {
   font-weight: 600;
 }
 
+.row.wraps {
+  flex-wrap: wrap;
+}
+
+/* Ideas that fill the fields of a new game. */
+.ideas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 50% - 6px), 1fr));
+  gap: 8px;
+}
+
+.ideas button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ideas button:hover {
+  background: var(--raised);
+}
+
+.ideas button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 /* What a new game begins with: one of several, with a picture. */
 .firsts {
   display: grid;

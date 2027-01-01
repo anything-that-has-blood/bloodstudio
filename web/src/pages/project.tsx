@@ -18,6 +18,7 @@ import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureA
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
+import { InClaude } from './claude'
 import { Behind, Now } from './doing'
 import { Sending } from './github'
 import { History } from './history'
@@ -450,6 +451,11 @@ function Overview(props: { of: Project }) {
         <Doing of={props.of} />
         <Sending of={props.of} />
         <Unkept of={props.of} />
+        <Show when={p().head && !p().old_engine && props.of.may()}>
+          <InClaude
+            words={`I want to work on the project ${props.of.id}, “${p().name}”. Read it, and then ask me what should be different or new.`}
+          />
+        </Show>
         <Show when={knowsNone() && p().page && !p().old_engine && !search()}>
           <div class="note stack">
             <p>

@@ -1,0 +1,68 @@
+/// A person works on a part with a coding agent that they started themselves, such as Claude Code in a terminal. It is the same as with a helper of the studio: a copy of
+/// the game, the fence, the clock, and a picture after each step. Only the agent is not ours, so nothing starts or ends it here. It gets its task over MCP, see
+/// `agents.blood` of the server, and talks with the studio through a command in the copy.
+namespace runner
+
+/// The helper that is such a session.
+const SESSION: str = "session"
+/// Stays there until its input is closed. It stands where the program of a helper is.
+const NOBODY: Vec<str> = ["cat"]
+
+fn AskIn.is_session(a: AskIn) -> bool { a.helper.kind == SESSION }
+
+/// How the command in the copy is called. In a session its name is that of the version: when the version is over it is gone, and never that of another one.
+fn AskIn.command(a: AskIn) -> str { if a.is_session() { a.version.clone() } else { "studio" } }
+
+/// The task as a session reads it, which is in another folder and has other work beside it.
+priv fn session_task(a: AskIn, folder: str) -> str {
+    let command = "sh '$folder/.studio/${a.command()}'"
+    "YOUR COPY: $folder
+Read and change files only there. The folder of the game itself and all other copies are not for you: what you change there is not in this version.
+
+${task(a).replace("sh .studio/studio", command).replace(".studio/look.webp", "$folder/.studio/look.webp").replace("Your last words go", "The words that you give to `done` go")}
+
+HOW IT ENDS
+- `$command done \"WORDS\"` ends this version and shows it to the person. Before that it runs the checks of the game, so give it up to 10 minutes. When a check does not pass it says so, and the version goes on: repair it, and call it again.
+- After that the copy belongs to somebody else. Do not touch it any more. For one more change start another version.
+- The person can end it earlier, and its time can be over. Then the command is gone. Read the version again with the tools to see what became of it."
+}
+
+/// Tells the server where the copy is and what the task says.
+fn Making.invite(m: Making, slot: Slot) needs { Home } {
+    let _ = Home.post("/internal/invite", "{\"job\":\"${m.job.id}\",\"words\":${std.json.encode(session_task(m.a, slot.path))}}")
+}
+
+/// What the person said since the last time, and how much time is left. Only an answer of the command can bring it to a session.
+fn Making.news(mut m: Making) -> str needs { std.sys.Clock } {
+    let out = m.waiting.map({ w => "THE PERSON SAYS: $w" })
+    m.waiting = []
+    let left = (m.a.until - std.sys.Clock.wall().ns / 1_000_000) / 60_000
+    if left < 10 { out.push("This version ends in ${std.num.max(left, 0)} minutes, with what is there then.") }
+    std.text.join(out, "\n")
+}
+
+/// The session says that it is done. It hears why not yet, or that the version is with the person now.
+fn Making.say_goodbye(mut m: Making, slot: Slot, words: str) -> str needs { Tools } {
+    if words != "" { m.last = words.clone(); m.said = words.clone() }
+    if m.sent_back < MOST_SENT_BACK && m.what_fails(slot) is .Some(why) { m.sent_back += 1; return "NOT YET: $why" }
+    m.is_over = true
+    if m.good == "" { return "This version is over, and nothing in it builds. Start another one." }
+    "The version is ready. Ask the person to look at it, and to press “Put it in the game” when they like it."
+}
+
+test "a session hears of its own copy and its own command" {
+    let a = AskIn { version: "v7", commit: "c", program: "game.cases", part: Part { id: "jump", kind: "mechanic", name: "Jump", address: "game.cases#jump", owns: ["game/game.blood#JUMP"] }, words: "Higher", until: 0, helper: Tool { kind: SESSION.clone() } }
+    let text = session_task(a, "/work/slot-1")
+    assert text.contains("sh '/work/slot-1/.studio/v7' look") && text.contains("/work/slot-1/.studio/look.webp") && text.contains("- JUMP in game/game.blood")
+    assert !text.contains("sh .studio/studio")
+}
+
+/// The folder in which a person starts Claude Code, when the studio runs on their own computer: all copies lie below it, and a file there says how to reach the studio.
+/// Claude Code asks the person once whether it may use both.
+priv fn desk() -> str needs { Tools } {
+    if std.sys.Env.var("LOCAL") != .Some("1") { return "" }
+    let home = workshop()
+    std.sys.Fs.make_dir_all(home) catch { _ => return "" }
+    std.sys.write_text("$home/.mcp.json", "{\"mcpServers\":{\"studio\":{\"type\":\"http\",\"url\":${std.json.encode("${std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090"}/mcp")}}}}\n") catch { _ => return "" }
+    std.sys.Fs.resolve(home) ?? home
+}

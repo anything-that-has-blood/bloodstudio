@@ -61,6 +61,8 @@ export type State = {
   tight: boolean
   /** Whether the computers of people build the games, and not the server. */
   builds_elsewhere: boolean
+  /** The folder in which the person starts Claude Code. Empty where they cannot. */
+  desk: string
 }
 
 export type Part = { id: string; kind: string; name: string; about: string; address: string; owns: string[] }

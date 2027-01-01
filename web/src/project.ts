@@ -144,7 +144,12 @@ export const wants = (all: Version[]): '' | 'busy' | 'wants' =>
 
 export const nameOf = (p: Whole | undefined, part: string): Part | undefined => p?.parts.find((one) => one.id === part)
 
-export const HELPERS: Record<string, string> = { own: 'Your own helper', claude: 'Claude Code', codex: 'Codex' }
+export const HELPERS: Record<string, string> = {
+  own: 'Your own helper',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  session: 'Claude Code',
+}
 export const helperName = (kind: string, place = '') => `${HELPERS[kind] ?? 'The helper'}${place && ` on ${place}`}`
 /** What somebody asked, and who it was when it was not you. */
 export const askedBy = (v: Version) => (v.mine || !v.by ? 'What you asked' : `What ${v.by} asked`)

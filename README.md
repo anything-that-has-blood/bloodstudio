@@ -19,7 +19,8 @@ Written in [Blood](https://github.com/anomalyco/blood), with [bloodline](https:/
 4. Start it with `bloodstudio local`, and open http://localhost:8090.
 5. Start a new game, or open one that is made with bloodbit and lies in a Git repository. The first time it is built takes a minute or two, later ones a few seconds.
 6. Pick a part, say what should be different, and look at the version that you get. Your game stays as it is until you press "Put it in the game", and "History" takes you back.
-7. Does something of your game not stand on the overview, such as how one shoots? Press "Find more parts". A helper looks for it and makes it visible alone.
+7. Or press "Start in Claude Code": it opens in a terminal with your wish in its field. Talk with it there, and watch here how each part changes. What goes into the game is still your choice.
+8. Does something of your game not stand on the overview, such as how one shoots? Press "Find more parts". A helper looks for it and makes it visible alone.
 
 The studio works as long as the terminal in which you started it is open. Your projects are in the folder that it names there, and `--data FOLDER` chooses another one.
 

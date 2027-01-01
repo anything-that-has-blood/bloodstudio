@@ -20,6 +20,8 @@ has the ticket of a job. A ticket ends with its job. This needs `--cap-add NET_A
 
 On a computer of your own (`bloodstudio local`) there are no such users: a helper there can do what you can, as when you start it yourself. The same is true for a computer that you connect with `bloodstudio connect`. The studio still puts back what it changes outside its part.
 
+There, coding agents reach the studio at `/mcp` without a login, as the page does. They can do what the person can do in the page, except to put a version in the game or to throw one away. Other websites and other computers do not get in. On a server there is no `/mcp`.
+
 With `BUILDS=computer` connected computers also build the games, start them to take pictures, and run their checks. Then nothing of a game runs on the server any more, and the code of a game can do on that computer what its owner can.
 
 ## Threats

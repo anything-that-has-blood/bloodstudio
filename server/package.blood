@@ -13,6 +13,11 @@ Package {
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep {
+            name: "bl.mcp"
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "620e34194360a774ef38716b5f7a647daefcedfc", path: "packages/mcp" }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
             name: "bl.ratelimit"
             source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "620e34194360a774ef38716b5f7a647daefcedfc", path: "packages/ratelimit" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
@@ -23,6 +28,7 @@ Package {
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "mcp", source: .Blood }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]

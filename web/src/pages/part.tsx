@@ -22,6 +22,7 @@ import { go, onward } from '../route'
 import { Shell } from '../Shell'
 import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
 import { Act, Icon, Sheet, Trouble, tell, tellWhy, useWork, type Work } from '../ui'
+import { InClaude } from './claude'
 import { Compare } from './compare'
 import { Behind, Now } from './doing'
 import { Newest } from './github'
@@ -1034,6 +1035,14 @@ function Ask(props: { of: Project; part: Part; now: Shown }) {
             : 'It makes a new version of this part. Nothing else changes.'}
         </HelperNote>
       </p>
+      <Show when={!isSearch(props.part)}>
+        <InClaude
+          words={[
+            `Project ${props.of.id}, “${props.of.now()?.name}”. Make a version of the part “${props.part.name}” (${props.part.id})${props.now.id === 'game' ? '' : `, from the version ${props.now.id}`}.`,
+            words().trim() ? `What I want: ${words().trim()}` : 'Ask me first what should be different.',
+          ].join('\n')}
+        />
+      </Show>
     </section>
   )
 }

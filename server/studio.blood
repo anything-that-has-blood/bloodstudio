@@ -332,7 +332,7 @@ priv fn with_values(address: str, values: Vec<Value>) -> str {
 
 priv fn in_address(text: str) -> str { text.replace("%", "%25").replace(" ", "%20").replace("&", "%26").replace("=", "%3D").replace("#", "%23").replace("?", "%3F").replace("+", "%2B") }
 
-@derive(std.Json) priv struct AskBody { from: str, words: str, minutes: i64 }
+@derive(std.Json) priv struct AskBody { from: str, words: str, minutes: i64, helper: str = "" }
 
 priv fn ask_for(p: ProjectRow, id: str, b: AskBody, user: str) -> bl.Resp needs { Shop, Presence } fails { bl.Fail } {
     bl.Resp.json(201, Id { id: begin_helper(p, part_of(p, id)?, b, user)? })
@@ -346,12 +346,16 @@ priv fn about_game(p: ProjectRow) -> str {
     std.text.join(out, "\n\n")
 }
 
+/// The helper that is no program of the studio: a coding agent that the person started themselves, see agents.blood. It works on the disk of this computer.
+const SESSION: str = "session"
+
 /// Gives the name of the version that a helper makes now.
 priv fn begin_helper(p: ProjectRow, part: Part, b: AskBody, user: str) -> str needs { Shop, Presence } fails { bl.Fail } {
     need_room()?
     let words = need_words("words", b.words)?
     if b.minutes < 1 || b.minutes > MOST_MINUTES { fail bl.invalid("minutes", "A helper gets between 1 and $MOST_MINUTES minutes.") }
-    let tool = chosen_tool(user)
+    if b.helper != "" && (b.helper != SESSION || !Settings.site().local) { fail bl.invalid("helper", "There is no such helper.") }
+    let tool = if b.helper != "" { Tool { kind: b.helper.clone() } } else { chosen_tool(user) }
     if tool.place == "" && Presence.helpers() is .None { fail bl.invalid("words", "The studio has just started. Try again in a moment.") }
     let place = name_of_computer(tool.place)?
     if tool.place != "" && !is_near(tool.place) { fail bl.invalid("words", "The computer “$place” is not connected. Start the program there, or choose another helper in the settings.") }
@@ -451,7 +455,7 @@ priv fn throw_away(v: VersionRow, is_back: bool) needs { Shop } fails { bl.Fail 
 @derive(std.Json) priv struct IdeaIn { idea: str, look: str, was_idea: str, was_look: str }
 @derive(std.Json) priv struct ToBody { commit: str }
 @derive(std.Json) priv struct BackIn { commit: str, words: str, tests: Vec<str>, head: str = "" }
-@derive(std.Json) priv struct NewPartBody { name: str, words: str, minutes: i64 }
+@derive(std.Json) priv struct NewPartBody { name: str, words: str, minutes: i64, helper: str = "" }
 @derive(std.Json) priv struct LaterBody { words: str, part: str = "" }
 @derive(std.Json) priv struct SettleBody { state: str, words: str = "" }
 const LONGEST_IDEA: u64 = 20_000
@@ -512,7 +516,7 @@ priv fn new_part(p: ProjectRow, b: NewPartBody, user: str) -> bl.Resp needs { Sh
     let owns = list_of<Code>(p.code).map({ c => c.file.clone() })
     let part = Part { id: id.clone(), kind: "mechanic", name: b.name.trim().clone(), about: "", address: "${p.program}#$id", owns }
     let _ = run("INSERT INTO drafts (project, id, part) VALUES (?, ?, ?) ON CONFLICT (project, id) DO UPDATE SET part = excluded.part", [sql.text(p.id), sql.text(id), sql.text(std.json.encode(part))])?
-    let version = begin_helper(p, part, AskBody { from: "", words: b.words.clone(), minutes: b.minutes }, user)?
+    let version = begin_helper(p, part, AskBody { from: "", words: b.words.clone(), minutes: b.minutes, helper: b.helper.clone() }, user)?
     bl.Resp.json(201, NewPartAnswer { id: version, part: id })
 }
 @derive(std.Json) priv struct NewPartAnswer { id: str, part: str }
@@ -523,7 +527,7 @@ priv fn new_part(p: ProjectRow, b: NewPartBody, user: str) -> bl.Resp needs { Sh
 const SEARCH: str = "search"
 const SEARCH_ID: str = "_more"
 const SEARCH_WORDS: str = "Find the mechanics of this game that are worth working on."
-@derive(std.Json) priv struct MoreBody { words: str = "", minutes: i64 }
+@derive(std.Json) priv struct MoreBody { words: str = "", minutes: i64, helper: str = "" }
 
 /// Only the cases of a game show a part alone, so a version that brings the first of them is another program.
 priv fn program_for(p: ProjectRow, part: str) -> str { if part == SEARCH_ID && !p.program.ends_with(".cases") { "${p.program}.cases" } else { p.program.clone() } }
@@ -534,7 +538,7 @@ priv fn find_more(p: ProjectRow, b: MoreBody, user: str) -> bl.Resp needs { Shop
     let part = Part { id: SEARCH_ID.clone(), kind: SEARCH.clone(), name: "More parts" }
     let _ = run("INSERT INTO drafts (project, id, part) VALUES (?, ?, ?) ON CONFLICT (project, id) DO NOTHING", [sql.text(p.id), sql.text(part.id), sql.text(std.json.encode(part))])?
     let words = if b.words.trim() == "" { SEARCH_WORDS.clone() } else { b.words.clone() }
-    let version = begin_helper(p, part, AskBody { from: "", words, minutes: b.minutes }, user)?
+    let version = begin_helper(p, part, AskBody { from: "", words, minutes: b.minutes, helper: b.helper.clone() }, user)?
     bl.Resp.json(201, NewPartAnswer { id: version, part: part.id })
 }
 

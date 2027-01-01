@@ -3,8 +3,8 @@ namespace server
 
 /// A game on this computer that nobody opened yet.
 @derive(std.Json) pub struct Lying { pub folder: str, pub name: str }
-/// The games that the runner found, and the folders in which it looked. `start` is where new ones go.
-@derive(std.Json) pub struct Around { pub places: Vec<str>, pub games: Vec<Lying>, pub start: str = "" }
+/// The games that the runner found, and the folders in which it looked. `start` is where new ones go, and `desk` where a person starts Claude Code.
+@derive(std.Json) pub struct Around { pub places: Vec<str>, pub games: Vec<Lying>, pub start: str = "", pub desk: str = "" }
 
 /// When the runner last asked for work, and which helpers and games it has: `.None` until it said so.
 pub service Presence {
@@ -194,6 +194,12 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
             // Each of these is told once.
             if !orders.words.is_empty() || !orders.patches.is_empty() { let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(left)), sql.text(j.id)])? }
             bl.Resp.json(200, orders)
+        }
+        "/internal/invite" => {
+            let b = req.json<SayBody>()?
+            // `finish` clears it.
+            let _ = run("UPDATE jobs SET answer = ? WHERE id = ?", [sql.text(b.words), sql.text(running(b.job)?.id)])?
+            bl.Resp.empty(204)
         }
         "/internal/idea" => {
             let b = req.json<SayBody>()?

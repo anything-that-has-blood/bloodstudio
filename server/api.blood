@@ -24,8 +24,8 @@ const MOST_ASKED: u64 = 1_000_000
 /// `fresh`: nobody has made the first account yet. `google` and `github`: whether these say who somebody is. `open`: whether anybody may make an account.
 /// `runs`: whether this is who runs the studio. `begins`: whether they may have a workspace of their own. `safe`: whether others may change games here.
 @derive(std.Json) priv struct MeAnswer { inside: bool, csrf: str, local: bool, version: str, contact: str, papers: Vec<str>, fresh: bool, google: bool, github: bool, open: bool, user: Option<User>, runs: bool, begins: bool, safe: bool, workspaces: Vec<Workspace> }
-/// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start.
-@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer>, room: i64, tight: bool, builds_elsewhere: bool }
+/// `runner` is how long ago the runner asked for work, in milliseconds. -1: never since the start. `desk` is the folder in which the person starts Claude Code, and empty where they cannot.
+@derive(std.Json) priv struct StateAnswer { runner: i64, known: bool, helpers: Vec<str>, helper: str, model: str, fence: str, computers: Vec<Computer>, room: i64, tight: bool, builds_elsewhere: bool, desk: str }
 @derive(std.Json) priv struct ChoiceBody { helper: str, model: str = "" }
 /// The games on this computer that are no project yet, and where new ones go. `looked`: whether the runner has said it.
 @derive(std.Json) priv struct GamesAnswer { looked: bool, places: Vec<str>, start: str, games: Vec<Lying> }
@@ -90,7 +90,7 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .State => {
             let seen = Presence.seen()
             let tool = chosen_tool(user)
-            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(user), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers(user)?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), room: Presence.room(), tight: Presence.room() >= 0 && Presence.room() < TIGHT, fence: Settings.site().fence.clone(), builds_elsewhere: Settings.site().builds_elsewhere })
+            bl.Resp.json(200, StateAnswer { runner: if seen == 0 { -1 } else { now_ms() - seen }, known: Presence.helpers() is .Some(_), helpers: all_helpers(user), helper: "${tool.kind}${if tool.place == "" { "" } else { "@${tool.place}" }}", model: tool.model.clone(), computers: computers(user)?.map({ c => Computer { id: c.id.clone(), name: c.name.clone(), near: is_near(c.id) } }), room: Presence.room(), tight: Presence.room() >= 0 && Presence.room() < TIGHT, fence: Settings.site().fence.clone(), builds_elsewhere: Settings.site().builds_elsewhere, desk: if user == FIRST { (Presence.around() ?? Around { places: [], games: [] }).desk } else { "" } })
         }
         .Choose => {
             let b = req.json<ChoiceBody>()?
