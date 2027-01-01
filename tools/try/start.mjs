@@ -124,7 +124,7 @@ await walk({
     await page.getByRole('radio', { name: 'Empty floor' }).check()
     await page.getByLabel('What is your game called?').fill(NAME)
     await page.getByLabel('What shall it become?').fill('A ball of ice that nobody can stop.')
-    const button = page.locator('.btn.main')
+    const button = page.getByRole('button', { name: /^Start(ing)? it/ })
     await button.scrollIntoViewIfNeeded()
     const before = await button.boundingBox()
     await button.click()
