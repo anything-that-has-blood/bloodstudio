@@ -22,7 +22,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.6 | See what was held back, and allow it or not | `node tools/try/fence.mjs` | **proven** 2026-12-29 |
 | 1.7 | Compare two versions at the same moment | `node tools/try/compare.mjs` | **proven** 2026-12-29 |
 | 1.8 | Put a version in the game, or throw it away | `node tools/try/put.mjs` | **proven** 2026-12-29 |
-| 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | **built**. On 2027-01-01 the real Claude Code 2.1.358 made the change that was asked for, in 60 s and for $0.37 by its own count, and added a slider as the studio asks for. The walk called that slider a fault and stopped, so putting a real change into the game is not proven yet. The CI tries it with the false one, `--pretend` |
+| 1.9 | Do all this with Claude Code signed in on the same computer | `node tools/try/claude.mjs` (by hand, needs a login) | **proven** 2027-01-01 with Claude Code 2.1.358: the whole walk, in which it makes the change, adds the slider that the studio asks for, and the change goes into the game. It took 56 s and $0.43 by its own count. The CI tries it with the false one, `--pretend` |
 | 1.10 | Open a game that is one folder of a repository with more in it, by its path or by its address on GitHub | `node tools/try/inside.mjs` | **proven** 2026-12-29 |
 | 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
 | 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
