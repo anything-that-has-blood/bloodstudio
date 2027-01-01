@@ -74,11 +74,12 @@ priv fn bring(job: Job, b: BringIn) -> str needs { Tools } fails { Trouble } {
         let way = way_to(url, b.alone, "read")
         let words = ["git"].to_vec()
         words.append_cloned(way.words)
-        words.append_cloned(["clone", "--quiet"])
+        words.append_cloned(["clone", "--progress"])
         if branch != "" { words.append_cloned(["--branch", branch.clone()]) }
         words.append_cloned(["--", url.clone(), to.clone()])
-        let got = run("", words, way.env, 1200)?
-        if !got.good { fail Trouble { why: why_not_loaded(url, got.err, std.sys.Env.var("LOCAL") == .Some("1"), b.alone) } }
+        step("Getting the game from where it lies", 1200)?
+        let got = run_seen("", "", without_rights(words), way.env, 1200)?
+        if !got.good { fail Trouble { why: why_not_loaded(url, got.text(), std.sys.Env.var("LOCAL") == .Some("1"), b.alone) } }
         let there = if inner == "" { to } else { "$to/$inner" }
         if !(std.sys.Fs.exists(there) ?? false) { fail Trouble { why: "There is no folder $inner in $url." } }
         there
@@ -107,6 +108,7 @@ priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str) -
     slot.show(commit, engines())?
     let out = "${slot.path}/dist/$program-web"
     clear_folder(out, slot.user)
+    step("Building the game", 900)?
     let got = run_long(slot.user, slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", program.clone()], 900)?
     slot.rest()?
     if !got.good || !(std.sys.Fs.exists("$out/index.html") ?? false) { fail Trouble { why: "This does not build. ${mistakes(got)}" } }
@@ -135,6 +137,7 @@ priv fn warm(job: Job, l: LookIn) -> str needs { Tools } fails { Trouble } {
         if this_slot(home, repo, n)? is .Some(slot) {
             let got = try {
                 slot.show(l.commit, engines())?
+                step("Building copy $n of $WARM ahead", 900)?
                 run_long(slot.user, slot.path, ["sh", "bloodbit/tools/bit", "web", "--try", l.program.clone()], 900)?
             }
             give_back(move slot)
@@ -171,9 +174,11 @@ priv fn take_pictures(job: str, page: str, shots: Vec<Shot>) -> (Vec<str>, str) 
     let (names, trouble): (Vec<str>, str) = ([], "")
     let next = 0
     while next < shots.len() {
+        if job != "" { step("Taking pictures", 0)? }
         let camera = open_camera(address, simple)?
         let why = ""
-        while next < shots.len() {
+        while next < shots.len() && !Progress.is_stopped() {
+            if job != "" { Progress.said("Picture ${next + 1} of ${shots.len()}") }
             match (try camera.shoot(shots[next].address, shots[next].seconds)) {
                 .Ok(bytes) => {
                     match (try keep_picture(bytes)) {
@@ -189,6 +194,7 @@ priv fn take_pictures(job: str, page: str, shots: Vec<Shot>) -> (Vec<str>, str) 
             }
         }
         close_camera(move camera)
+        need_going()?
         if why == "" { break }
         // The same picture once more, without the card.
         if !simple { simple = true; continue }
@@ -273,7 +279,7 @@ priv fn new_engine(job: Job, e: EngineIn) -> str needs { Tools } fails { Trouble
     let words = "Bring the engine up to date"
     let shown = repo.commit_engine(ENGINE, head, words)?
     let got = try { if builds_elsewhere() { fit_elsewhere(job, repo, shown, head, words, e.program, e.tests)? } else { fit_game(job, repo, shown, head, words, e.program, e.tests)? } }
-    let commit = match got { .Ok(c) => c, .Err(e) => fail Trouble { why: if e.why.starts_with(NO_COMPUTER) { e.why.clone() } else { "A newer engine does not work with this game yet, so nothing changed. ${e.why}" } } }
+    let commit = match got { .Ok(c) => c, .Err(e) => fail Trouble { why: if e.why.starts_with(NO_COMPUTER) || e.why == STOPPED { e.why.clone() } else { "A newer engine does not work with this game yet, so nothing changed. ${e.why}" } } }
     repo.advance(job, commit)?
     // The person may have the engine in the folder too. One that they changed stays as it is.
     let near = "${repo.folder}/bloodbit"
@@ -294,6 +300,7 @@ const CHECKS_FAIL: str = "The game has its own checks,"
 priv fn run_tests(slot: Slot, tests: Vec<str>) needs { Tools } fails { Trouble } {
     let words = ["sh", "-c", ". bloodbit/tools/env.sh && exec blood test --timeout $A_CHECK \"$@\"", "sh"].to_vec()
     for t in tests { words.push(t.clone()) }
+    step("Running the checks of the game", 1500)?
     let got = run_long(slot.user, slot.path, words, 1500)?
     if got.good { return }
     let (failed, slow) = failed_in("${got.text()}\n${got.err}")

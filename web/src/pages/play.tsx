@@ -6,6 +6,7 @@ import { lack } from '../graphics'
 import type { Project } from '../project'
 import { Enter } from '../Stage'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
+import { Behind, Now } from './doing'
 import { Later } from './idea'
 import { Fill } from './part'
 import { Doing, Frame, NoComputer, Wrong } from './project'
@@ -54,10 +55,14 @@ export function Play(props: { of: Project }) {
         <Wrong of={props.of} />
         <Show when={p()?.program} fallback={<Doing of={props.of} />}>
           <NoComputer of={props.of} />
+          <Show when={!p()?.waits && p()?.work.find((w) => w.kind === 'play')}>
+            {(w) => <Now of={props.of} work={w()} />}
+          </Show>
         </Show>
         <Show when={why()}>
           <div class="note stack" role="alert">
             <p>{why()}</p>
+            <Behind of={props.of} trouble={p()?.play_trouble} />
             <div class="row">
               <Act of={building} text="Try again" now="Beginning" do={build} />
             </div>

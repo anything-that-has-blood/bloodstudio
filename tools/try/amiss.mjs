@@ -33,14 +33,14 @@ await walk({
     await page.getByRole('button', { name: 'Take it off the list' }).click()
     await page.getByRole('link', { name: 'Open another game' }).waitFor()
   },
-  'the first build says how long it takes': async () => {
+  'the first build says that later ones are quick': async () => {
     const at = `**/api/projects/${studio.id}`
     await page.route(at, async (route) => {
       const whole = await (await route.fetch()).json()
-      await route.fulfill({ json: { ...whole, page: '', portraits: [], work: [{ kind: 'look', about: '', state: 'running' }] } })
+      await route.fulfill({ json: { ...whole, page: '', portraits: [], work: [{ id: 'one', kind: 'look', about: '', state: 'running', at: whole.now, began: whole.now, step: '', step_at: 0, step_until: 0, computer: '' }] } })
     })
     await page.goto(studio.at)
-    await page.getByText('This takes a minute or two').waitFor()
+    await page.getByText('The game is built for the first time').waitFor()
     await page.unroute(at)
   },
   'without a login it says where to sign in, and the same wish can be sent again from there': async () => {

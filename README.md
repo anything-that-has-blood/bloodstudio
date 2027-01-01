@@ -45,6 +45,8 @@ docker run -d --name studio --restart unless-stopped --cap-add NET_ADMIN -p 127.
 docker logs studio      # has a link that makes the first account, which is yours
 ```
 
+The same log says when each build, check and helper began and ended, where, and why one failed. A connected computer says it in its terminal.
+
 `--cap-add NET_ADMIN` lets the container write rules for its own network, so that helpers reach nothing but their model and GitHub. Without it there are no helpers, and people whom you invite can only look and play. [SECURITY.md](SECURITY.md) says what else keeps them in.
 
 | Setting | What it does |

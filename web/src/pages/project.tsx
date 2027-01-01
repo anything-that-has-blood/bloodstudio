@@ -16,6 +16,7 @@ import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureA
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
+import { Behind, Now } from './doing'
 import { Sending } from './github'
 import { History } from './history'
 import { HOME } from './home'
@@ -281,8 +282,10 @@ const HOW: Record<string, string> = {
   engine: 'Trying the game with a newer engine. This takes a few minutes',
 }
 
-const FIRST =
-  'Building the game for the first time. This takes a minute or two, and then the pictures of its parts come'
+const FIRST = 'The game is built for the first time. Later it takes a few seconds'
+/** A game without moments to look at has no pictures of its parts. */
+const FIRST_OF_PARTS = `${FIRST}. Then the pictures of its parts come`
+const STOPPED = 'This was stopped, and nothing has changed.'
 
 /** How far the pictures of the parts are. */
 const taking = (p: Whole) =>
@@ -311,14 +314,19 @@ export function Doing(props: { of: Project }) {
     <Show when={work()} fallback={<NoComputer of={props.of} />}>
       {(w) => (
         <Show when={!p()?.waits || w().state === 'running'} fallback={<NoComputer of={props.of} />}>
-          <p class="row quiet" role="status">
-            <i class="spin" />
-            {w().about === 'parts'
-              ? taking(p() as Whole)
-              : w().kind === 'look' && !p()?.page
-                ? FIRST
-                : (HOW[w().kind] ?? 'Working')}
-          </p>
+          <div class="stack">
+            <p class="row quiet" role="status">
+              <i class="spin" />
+              {w().about === 'parts'
+                ? taking(p() as Whole)
+                : w().kind === 'look' && !p()?.page
+                  ? p()?.parts.some((part) => part.address)
+                    ? FIRST_OF_PARTS
+                    : FIRST
+                  : (HOW[w().kind] ?? 'Working')}
+            </p>
+            <Now of={props.of} work={w()} />
+          </div>
         </Show>
       )}
     </Show>
@@ -328,10 +336,15 @@ export function Doing(props: { of: Project }) {
 /** Why the game cannot be shown, and what one can do about it. */
 export function Wrong(props: { of: Project }) {
   const mending = useWork()
+  const canTryAgain = () => {
+    const p = props.of.now()
+    return !p?.old_engine && (!p?.page || p.trouble.endsWith(STOPPED))
+  }
   return (
     <Show when={props.of.now()?.trouble}>
       <div class="note stack" role="alert">
         <p>{props.of.now()?.trouble}</p>
+        <Behind of={props.of} trouble={props.of.now()?.trouble} />
         <Show when={props.of.now()?.old_engine && props.of.may()}>
           <div class="row">
             <Act
@@ -344,7 +357,7 @@ export function Wrong(props: { of: Project }) {
             />
           </div>
         </Show>
-        <Show when={!props.of.now()?.program && !props.of.now()?.old_engine && props.of.may()}>
+        <Show when={canTryAgain() && props.of.may()}>
           <div class="row">
             <Act
               of={mending}

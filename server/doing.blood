@@ -1,0 +1,84 @@
+/// What people see of a job while it waits and works, how they stop it, and what the log says about it.
+namespace server
+
+@derive(std.Json) priv struct DoingBody { job: str, step: str, seconds: i64, said: str }
+@derive(std.Json) priv struct GoOn { stop: bool }
+/// A job as people see it. Times are in milliseconds, and 0 for what has not begun or has no limit. `computer` is the connected one that does it, and empty for this one.
+@derive(std.Json, sql.Row) priv struct WorkRow { id: str, kind: str, state: str, about: str, at: i64, began: i64, step: str, step_at: i64, step_until: i64, computer: str }
+/// A job that did not work, and has words of a build to look at.
+@derive(std.Json, sql.Row) priv struct FailedRow { id: str, trouble: str }
+@derive(std.Json, sql.Row) priv struct SaidRow { said: str, state: str }
+@derive(sql.Row) priv struct TimesRow { began: i64, state: str }
+
+const LONGEST_STEP: u64 = 200
+const MOST_SAID: u64 = 8000
+/// The runner says it in the same way.
+const STOPPED: str = "This was stopped, and nothing has changed."
+/// These only build, so their end changes nothing and nobody has to wait for it.
+const ONLY_BUILDS: Vec<str> = ["look", "play", "warm"]
+/// These change the game at their end, so the runner ends them itself, at the next moment at which nothing is half done.
+const STOPS_ITSELF: Vec<str> = ["bring", "put", "back", "engine"]
+
+priv fn work_of(project: str) -> Vec<WorkRow> needs { sql.Db, bl.Log } fails { bl.Fail } {
+    rows<WorkRow>("SELECT id, kind, state, about, at, began, step, step_at, step_until, computer FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit', 'peek', 'read') ORDER BY rank, at", [sql.text(project)])?
+}
+
+priv fn failed_of(project: str) -> Vec<FailedRow> needs { sql.Db, bl.Log } fails { bl.Fail } {
+    rows<FailedRow>("SELECT id, trouble FROM jobs WHERE project = ? AND state = 'done' AND trouble != '' AND said != '' ORDER BY began DESC LIMIT 20", [sql.text(project)])?
+}
+
+/// The runner says what it does. What a computer does for a job of this one is shown with that job.
+priv fn doing(b: DoingBody) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let j = running(b.job)?
+    let now = now_ms()
+    let shown = if j.kind == "check" || j.kind == "fit" { j.about.clone() } else { j.id.clone() }
+    let words = tidy(b.step[0..b.step.floor_char_boundary(std.num.min(b.step.len(), LONGEST_STEP))], "")
+    let said = b.said[b.said.floor_char_boundary(b.said.len().saturating_sub(MOST_SAID))..].clone()
+    let computer = if j.place == "" { "" } else { name_of_computer(j.place)? }
+    let is_new = run("UPDATE jobs SET step = ?1, step_at = ?2, step_until = ?3, computer = ?4, said = '' WHERE id = ?5 AND (step != ?1 OR computer != ?4)", [sql.text(words), sql.int(now), sql.int(if b.seconds > 0 { now + b.seconds * 1000 } else { 0 }), sql.text(computer), sql.text(shown)])? > 0
+    if said != "" { let _ = run("UPDATE jobs SET said = ? WHERE id = ?", [sql.text(said), sql.text(shown)])? }
+    let _ = run("UPDATE jobs SET beat = ? WHERE id = ?", [sql.int(now), sql.text(j.id)])?
+    if is_new { tell(j.project) }
+    // A helper hears of it in another way, and ends with what it has.
+    let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
+    bl.Resp.json(200, GoOn { stop: orders.stop && j.kind != "ask" })
+}
+
+priv fn job_for(user: str, id: str, role: Role) -> JobRow needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    let j = row<JobRow>("$JOB id = ?", [sql.text(id)])?
+    let _ = may(user, j.project, role)?
+    j
+}
+
+/// The last words of a build, also when it is over.
+priv fn said_by(user: str, id: str) -> SaidRow needs { sql.Db, bl.Log, Settings } fails { bl.Fail } { row<SaidRow>("SELECT said, state FROM jobs WHERE id = ?", [sql.text(job_for(user, id, .Viewer)?.id)])? }
+
+priv fn stop_job(user: str, id: str) needs { Shop } fails { bl.Fail } {
+    let j = job_for(user, id, .Editor)?
+    let state = row<TimesRow>("SELECT began, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.state.clone()
+    if state == "done" || !ONLY_BUILDS.contains(j.kind) && !STOPS_ITSELF.contains(j.kind) { fail .Conflict }
+    // The pictures of the parts come in several jobs, and for a person they are one.
+    if j.kind == "look" && j.about == "parts" { let _ = run("UPDATE jobs SET state = 'done' WHERE project = ? AND kind = 'look' AND about = 'parts' AND state = 'waiting' AND id != ?", [sql.text(j.project), sql.text(j.id)])? }
+    // Whoever stops a build does not want the next one either.
+    if j.kind == "look" && j.about == "" { let _ = run("UPDATE jobs SET state = 'done' WHERE project = ? AND kind = 'warm' AND state = 'waiting'", [sql.text(j.project)])? }
+    if state == "waiting" || ONLY_BUILDS.contains(j.kind) { return finish(j, "", STOPPED)? }
+    let orders = std.json.decode<Orders>(row<OrderRow>("SELECT id, orders, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.orders) ?? Orders {}
+    let _ = run("UPDATE jobs SET orders = ? WHERE id = ?", [sql.text(std.json.encode(Orders { stop: true, ..orders })), sql.text(j.id)])?
+    for piece in rows<JobRow>("$JOB about = ? AND kind IN ('check', 'fit') AND state != 'done'", [sql.text(j.id)])? { finish(piece, "", STOPPED)? }
+}
+
+// ── The log ──
+
+/// Looking at folders and files happens all the time, and nobody waits for it.
+priv fn is_worth_a_line(j: JobRow) -> bool { !QUIET.contains(j.kind) && j.kind != "drop" }
+
+priv fn log_begin(j: JobRow, place: str) needs { sql.Db, bl.Log } fails { bl.Fail } {
+    if is_worth_a_line(j) { bl.Log.line("job ${j.id} (${j.kind}) of project ${j.project} began on ${if place == "" { "this computer" } else { "“${name_of_computer(place)?}”" }}") }
+}
+
+priv fn log_end(j: JobRow, trouble: str) needs { sql.Db, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    if !is_worth_a_line(j) { return }
+    let began = row<TimesRow>("SELECT began, state FROM jobs WHERE id = ?", [sql.text(j.id)])?.began
+    let time = if began == 0 { "before it began" } else { "after ${(now_ms() - began) / 1000} s" }
+    bl.Log.line("job ${j.id} (${j.kind}) of project ${j.project} ${if trouble == "" { "ended $time" } else { "failed $time: $trouble" }}")
+}

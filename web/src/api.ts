@@ -96,6 +96,19 @@ export type Version = {
   held: Held[]
 }
 export type Idea = { id: string; part: string; words: string; state: string; at: number; by: string }
+/** Something that the studio does or is about to do. `step_until` is 0 when nobody knows how long it may take, and `computer` is empty for the one of the studio. */
+export type Doing = {
+  id: string
+  kind: string
+  state: string
+  about: string
+  at: number
+  began: number
+  step: string
+  step_at: number
+  step_until: number
+  computer: string
+}
 /** All of a project. `now` is the time of the server. */
 export type Whole = {
   id: string
@@ -117,7 +130,9 @@ export type Whole = {
   code: { file: string; names: string[] }[]
   versions: Version[]
   ideas: Idea[]
-  work: { id: string; kind: string; state: string; about: string }[]
+  work: Doing[]
+  /** What did not work lately and has words of a build, the newest first. */
+  failed: { id: string; trouble: string }[]
   portraits: { part: string; picture: string }[]
   /** What the person wrote down about the game, for all who work on it. */
   idea: string

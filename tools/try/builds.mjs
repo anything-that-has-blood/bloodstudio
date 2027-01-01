@@ -86,6 +86,8 @@ await walk({
     const { code } = await ask(me, 'POST', '/computers')
     far = connect(studio.home, code)
     await page.goto(`${studio.home}/p/${id}`)
+    await page.locator('.now').getByText(/^Building the game on .+, for \d+:\d\d, at most 15 minutes$/).waitFor({ timeout: 200_000 })
+    await shoot(page, 'builds-step')
     await until(async () => (await whole()).page, 'the game is built', 400_000)
     await page.getByText(WAITS).waitFor({ state: 'detached' })
     await quiet('the pictures are there')
@@ -112,6 +114,18 @@ await walk({
     assert.equal((await version(bad)).state, 'new')
     await quiet('all is done')
     assert.deepEqual(builtHere(), [])
+  },
+  'what the computer does is shown with its name, and stops there too': async () => {
+    const head = git(at, 'rev-parse', 'HEAD')
+    const next = await pace('2.9')
+    await put(next)
+    await page.locator('.now').getByText(/^Running the checks of the game on .+, for \d+:\d\d, at most 25 minutes$/).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await until(async () => (await version(next)).state === 'new', 'it is out again', 15_000)
+    assert.equal((await version(next)).trouble, 'This was stopped, and nothing has changed.')
+    assert.equal(git(at, 'rev-parse', 'HEAD'), head)
+    await until(() => /^check \w+ failed after \d+ s: This was stopped/m.test(far.said()), 'the computer stops too', 10_000)
+    await quiet('all is done')
   },
   'while the computer is off all waits, and goes on by itself when it is back': async () => {
     await far.stop()

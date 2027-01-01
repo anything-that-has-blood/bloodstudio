@@ -145,7 +145,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         }
         "/internal/known" => {
             let b = req.json<PageOf>()?
-            let page = maybe<Id>("SELECT id FROM pages WHERE project = ? AND tree = ? AND program = ? AND ready = 1", [sql.text(b.project), sql.text(b.tree), sql.text(b.program)])?
+            let page = maybe<Id>("SELECT id FROM pages WHERE project = ? AND tree = ? AND program = ? AND ready = 1 ORDER BY at DESC LIMIT 1", [sql.text(b.project), sql.text(b.tree), sql.text(b.program)])?
             // Somebody is about to show it, so it is not old any more.
             if page is .Some(p) { let _ = run("UPDATE pages SET at = ? WHERE id = ?", [sql.int(now_ms()), sql.text(p.id)])? }
             bl.Resp.json(200, PageBody { page: if page is .Some(p) { p.id.clone() } else { "" } })
@@ -220,6 +220,7 @@ priv fn hear_runner(req: bl.Req, place: str) -> bl.Resp needs { Shop, Presence }
         "/internal/knock" => next_login()?
         "/internal/who" => { let k = req.json<KnownBody>()?; who_it_is(k)? }
         "/internal/brought" => { brought(req.json<Errand>()?)?; bl.Resp.empty(204) }
+        "/internal/doing" => doing(req.json<DoingBody>()?)?
         "/internal/step" => { step(req.json<StepIn>()?)?; bl.Resp.empty(204) }
         _ => fail .NotFound
     }
@@ -270,7 +271,8 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
     let whose = if place != "" { "(place = ? OR place = '' AND kind != 'ask' AND ${theirs(users.len())})" } else if elsewhere { "place = ? AND (kind NOT IN ($CHECKED) OR ${theirs(users.len())})" } else { "place = ?" }
     // Two of these at the same moment would each begin from a game that the other one changes.
     let .Some(j) = maybe<JobRow>("$JOB state = 'waiting' AND kind IN ($marks) AND $whose AND NOT (kind IN ($WRITERS) AND EXISTS (SELECT 1 FROM jobs other WHERE other.project = jobs.project AND other.state = 'running' AND other.kind IN ($WRITERS))) AND NOT ($WAITS_FOR_ALLOWED) ORDER BY rank, at LIMIT 1", values)? else { return bl.Resp.empty(204) }
-    let _ = run("UPDATE jobs SET state = 'running', beat = ?, runner = ?, place = ?, tries = tries + 1 WHERE id = ?", [sql.int(now), sql.text(who), sql.text(place), sql.text(j.id)])?
+    let _ = run("UPDATE jobs SET state = 'running', beat = ?1, began = ?1, runner = ?2, place = ?3, tries = tries + 1, step = '', step_at = 0, step_until = 0, computer = '', said = '' WHERE id = ?4", [sql.int(now), sql.text(who), sql.text(place), sql.text(j.id)])?
+    log_begin(j, place)?
     let input = match j.kind { "ask" => begin_now(j, now)?, "allow" | "put" => as_it_is_now(j)?, "peek" => std.json.encode(PeekIn { head: project_of(j.project)?.head.clone() }), _ => j.input.clone() }
     if !QUIET.contains(j.kind) { tell(j.project) }
     let p = project_of(j.project)?
@@ -309,7 +311,8 @@ priv fn lose(j: JobRow, most: i64) needs { Shop } fails { bl.Fail } {
 
 priv fn finish(j: JobRow, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
     // Somebody still waits for the words of these.
-    let _ = run("UPDATE jobs SET state = 'done', answer = ?, trouble = ? WHERE id = ?", [sql.text(if ["pack", "take", "check", "fit"].to_vec().contains(j.kind) { answer } else { "" }), sql.text(trouble), sql.text(j.id)])?
+    let _ = run("UPDATE jobs SET state = 'done', answer = ?1, trouble = ?2, said = CASE WHEN ?2 = '' THEN '' ELSE said END WHERE id = ?3", [sql.text(if ["pack", "take", "check", "fit"].to_vec().contains(j.kind) { answer } else { "" }), sql.text(trouble), sql.text(j.id)])?
+    log_end(j, trouble)?
     if j.place != "" { clear_parcels(j)? }
     end_pieces(j.id)?
     finished(j, answer, trouble)?

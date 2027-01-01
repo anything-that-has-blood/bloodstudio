@@ -16,7 +16,6 @@ namespace server
 @derive(std.Json, sql.Row) priv struct HeldRow { id: str, at: i64, file: str, what: str, state: str }
 @derive(std.Json, sql.Row) priv struct IdeaRow { id: str, part: str, words: str, state: str, at: i64, author: str }
 @derive(std.Json) priv struct IdeaAnswer { id: str, part: str, words: str, state: str, at: i64, by: str }
-@derive(std.Json, sql.Row) priv struct WorkRow { id: str, kind: str, state: str, about: str }
 @derive(std.Json, sql.Row) priv struct Portrait { part: str, picture: str }
 
 @derive(std.Json) priv struct VersionAnswer {
@@ -36,7 +35,7 @@ namespace server
     waits: bool
     /// Where it belongs, and what who looks may do there.
     workspace: str, role: str
-    parts: Vec<Part>, code: Vec<Code>, versions: Vec<VersionAnswer>, ideas: Vec<IdeaAnswer>, work: Vec<WorkRow>, portraits: Vec<Portrait>
+    parts: Vec<Part>, code: Vec<Code>, versions: Vec<VersionAnswer>, ideas: Vec<IdeaAnswer>, work: Vec<WorkRow>, failed: Vec<FailedRow>, portraits: Vec<Portrait>
     idea: str, look: str
     /// The page with the whole game, once somebody wanted to play it.
     play: str, play_trouble: str
@@ -228,7 +227,7 @@ priv fn project_answer(id: str, user: str) -> bl.Resp needs { Shop, Presence } f
         at: if is_away(p.source) { place_of(p.source) } else { "" }, unsent: p.unsent, away: p.away.clone(), aside: p.aside.clone(), may_send: is_away(p.source) && is_lent(user, p.workspace)?, outside, may_keep
         past: list_of<Past>(p.past).map({ one => Moment { commit: one.commit.clone(), words: one.words.clone(), at: one.at, version: if moments.find({ m => m.head == one.commit }) is .Some(m) { m.version.clone() } else { "" } } })
         ideas: rows<IdeaRow>("SELECT id, part, words, state, at, author FROM ideas WHERE project = ? AND state != 'gone' ORDER BY at DESC LIMIT 200", [sql.text(id)])?.map({ i => IdeaAnswer { id: i.id.clone(), part: i.part.clone(), words: i.words.clone(), state: i.state.clone(), at: i.at, by: name_in(names, i.author) } })
-        work: rows<WorkRow>("SELECT id, kind, state, about FROM jobs WHERE project = ? AND state != 'done' AND kind NOT IN ('pack', 'take', 'drop', 'check', 'fit', 'peek', 'read') ORDER BY rank, at", [sql.text(id)])?
+        work: work_of(id)?, failed: failed_of(id)?
         portraits: rows<Portrait>("SELECT part, picture FROM portraits WHERE project = ?", [sql.text(id)])?
     }).with_header("cache-control", "no-store")
 }

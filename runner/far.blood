@@ -138,6 +138,7 @@ priv fn fetch_game(job: Job) -> (str, str) needs { Tools } fails { Trouble } {
     defer std.sys.Fs.Lock.release(move lock)
     let top = "$home/game"
     if !(std.sys.Fs.exists("$top/.git") ?? false) { let _ = git_in(top, ["init", "--quiet"])? }
+    step("Getting the files of the game", PARCEL_WAIT / A_SECOND)?
     let have = git_in(top, ["rev-parse", "--verify", "--quiet", "refs/studio/have"])?.text().trim().clone()
     let p = read<PackOut>(wait_for(job, "/internal/want", "{\"job\":\"${job.id}\",\"have\":\"$have\"}")?)?
     if p.inner.starts_with("/") || p.inner.split("/").contains("..") { fail Trouble { why: "The studio names a folder outside the game." } }

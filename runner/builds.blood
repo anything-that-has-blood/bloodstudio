@@ -16,6 +16,7 @@ const PIECE_WAIT: u64 = 7_200_000_000_000
 
 /// Gives a computer a piece of this job, and waits for the answer. Also gives the name of the piece.
 priv fn ask_computer(job: Job, kind: str, input: str) -> (str, str) needs { Tools } fails { Trouble } {
+    step("Waiting for a computer that builds", 0)?
     let (status, body) = Home.post("/internal/piece", std.json.encode(PieceIn { job: job.id.clone(), kind: kind.clone(), input: input.clone() }))
     if status == 409 { fail Trouble { why: "$NO_COMPUTER. Start the program on yours, and try again." } }
     let id = deep(body, ["id"])
@@ -46,6 +47,7 @@ priv fn fit_game(job: Job, repo: Repo, shown: str, parent: str, words: str, prog
         let (had, has) = (quoted_after(text, "toolchain: "), quoted_after(its, "toolchain: "))
         if had != "" && has != "" && had != has { std.sys.write_text(mine, text.replace("toolchain: \"$had\"", "toolchain: \"$has\"")) catch { _ => fail Trouble { why: "The file workspace.blood cannot be written." } } }
         need_blood(slot.user, slot.path)?
+        step("Getting the packages of the newer engine", 600)?
         let locked = run_long(slot.user, slot.path, ["sh", "-c", ". bloodbit/tools/env.sh && exec blood pkg lock"], 600)?
         if !locked.good { fail Trouble { why: "The packages of the newer engine cannot be loaded. ${last_line(locked.err)}" } }
         let commit = repo.commit_game(slot.tree()?, parent, words)?

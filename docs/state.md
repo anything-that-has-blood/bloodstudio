@@ -27,6 +27,7 @@ The commands do not exist yet: the first work in a row is its test, which must f
 | 1.11 | See at once what to do: the first screen asks one question and lists the games of this computer | `node tools/try/entry.mjs` | **proven** 2026-12-29 |
 | 1.12 | Learn why a game cannot be shown, and bring its engine up to date with one button | `node tools/try/engine.mjs` | **proven** 2026-12-29 |
 | 1.13 | See a game without a file `cases.blood`, whose parts cannot be seen alone, at once and without waiting for pictures | `node tools/try/plain.mjs` | **proven** 2026-12-30 |
+| 1.14 | See what the studio does with a game, where, for how long and with what words, stop it, and find each job in the log | `node tools/try/doing.mjs`, and with a connected computer `node tools/try/builds.mjs` | **built** 2027-01-01 |
 | 2.1 | Models, materials, textures, sounds and skies go the same way | `node tools/try/kinds.mjs` | **built** 2026-12-31. No real helper has made a file yet, and `.picture` has no walk |
 | 2.2 | Make a new part from words, a picture or shapes | `node tools/try/new.mjs` | **built** 2026-12-30 for words. A picture and shapes are open |
 | 2.3 | Point at a thing in the game and land at its part | `node tools/try/point.mjs` | open |

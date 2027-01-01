@@ -23,6 +23,7 @@ import { Shell } from '../Shell'
 import { Begins, type Game, type Knob, Stage, useGame } from '../Stage'
 import { Act, Icon, Sheet, Trouble, tell, tellWhy, useWork, type Work } from '../ui'
 import { Compare } from './compare'
+import { Behind, Now } from './doing'
 import { HelperNote, useHelper } from './helper'
 import { Bar, Doing, menuOf, NoComputer, PartList, Wrong } from './project'
 
@@ -222,6 +223,7 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
         <Show when={v()?.trouble}>
           <div class="note stack" role="alert">
             <p>{v()?.trouble}</p>
+            <Behind of={props.of} trouble={v()?.trouble} />
             <Amiss v={v() as Version} may={props.of.may()} />
           </div>
         </Show>
@@ -230,6 +232,9 @@ function Look(props: { of: Project; part: Part; all: Shown[]; now: Shown }) {
             <i class="spin" />
             The game is built with this version, and its own checks run. Then it goes in.
           </p>
+          <Show when={props.of.now()?.work.find((w) => w.kind === 'put' && w.about === v()?.id)}>
+            {(w) => <Now of={props.of} work={w()} />}
+          </Show>
         </Show>
         <Wrong of={props.of} />
         <Show when={!props.of.now()?.page} fallback={<NoComputer of={props.of} />}>

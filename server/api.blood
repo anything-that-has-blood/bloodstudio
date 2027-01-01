@@ -1,7 +1,7 @@
 /// What the page asks.
 namespace server
 
-@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files }
+@derive(Copy) priv enum Route { Me, LogIn, LogOut, SignUp, Leave, Social, Enter, Pass, Welcome, Offer, Accept, Rename, NewWorkspace, Workspace, NameWorkspace, DropWorkspace, Role, Invite, Uninvite, State, Games, Projects, NewProject, Start, Project, Forget, Again, Engine, Live, Part, Keep, Ask, Stop, Time, Say, Put, Out, Back, Held, Play, Idea, To, NewPart, Later, Settle, Choose, NewComputer, ForgetComputer, GitHub, GitHubDo, Send, Look, Gather, Files, Said, StopJob }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/login", .LogIn).post("/api/logout", .LogOut).post("/api/signup", .SignUp).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter)
@@ -16,6 +16,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .post("/api/held/{h}", .Held).post("/api/choices", .Choose).post("/api/computers", .NewComputer).delete("/api/computers/{c}", .ForgetComputer)
     .get("/api/github", .GitHub).post("/api/github/{what}", .GitHubDo).post("/api/projects/{p}/send", .Send)
     .post("/api/projects/{p}/look", .Look).post("/api/projects/{p}/gather", .Gather).get("/api/projects/{p}/files", .Files)
+    .get("/api/jobs/{j}/said", .Said).post("/api/jobs/{j}/stop", .StopJob)
 
 /// The longest thing that the page sends is the idea of a game. Only the runner sends files.
 const MOST_ASKED: u64 = 1_000_000
@@ -128,6 +129,8 @@ priv fn answer_to(route: Route, req: bl.Req, user: str) -> bl.Resp needs { Shop,
         .Keep => keep_numbers(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<KeepBody>()?, user)?
         .Ask => ask_for(reach(user, req.param("p") ?? "", .Editor)?, req.param("part") ?? "", req.json<AskBody>()?, user)?
         .Stop => { if !order(reach_version(user, req.param("v") ?? "")?, Orders { stop: true })? { fail .Conflict }; bl.Resp.empty(204) }
+        .Said => bl.Resp.json(200, said_by(user, req.param("j") ?? "")?).with_header("cache-control", "no-store")
+        .StopJob => { stop_job(user, req.param("j") ?? "")?; bl.Resp.empty(204) }
         .Time => { more_time(reach_helper(user, req.param("v") ?? "")?, req.json<TimeBody>()?.minutes)?; bl.Resp.empty(204) }
         .Say => {
             let words = need_words("words", req.json<WordsBody>()?.words)?

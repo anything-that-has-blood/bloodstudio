@@ -138,6 +138,7 @@ jobs:
           - claude --pretend
           - github
           - everybody
+          - doing
           - history
           - source
           - start

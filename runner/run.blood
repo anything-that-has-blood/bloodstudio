@@ -64,19 +64,33 @@ priv fn start(user: str, cwd: str, how: str, words: Vec<str>, more: Vec<(str, st
 
 const AS_IT_IS: str = r#"exec "$0" "$@""#
 
+/// How often whoever waits hears what a build says, and a build whether it shall stop.
+const TELL_AGAIN: u64 = 2_000_000_000
+
 /// Runs a build or a test. All that it says is in `out`.
-priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools } fails { Trouble } {
-    let child = start(user, cwd, AS_IT_IS, words, [], .Null, .MergeStdout) catch { _ => fail Trouble { why: "The program \"${words[0]}\" cannot be started. Install it first." } }
+priv fn run_long(user: str, cwd: str, words: Vec<str>, seconds: u64) -> Ran needs { Tools } fails { Trouble } { run_seen(user, cwd, words, [], seconds)? }
+
+/// The same with more in its environment. Whoever waits sees the end of what it says, and can stop it.
+priv fn run_seen(user: str, cwd: str, words: Vec<str>, more: Vec<(str, str)>, seconds: u64) -> Ran needs { Tools } fails { Trouble } {
+    let child = start(user, cwd, AS_IT_IS, words, more, .Null, .MergeStdout) catch { _ => fail Trouble { why: "The program \"${words[0]}\" cannot be started. Install it first." } }
     let said = std.bytes.Bytes.new()
     let until = std.sys.Clock.now() + seconds * A_SECOND
     let late = false
+    let told = std.sys.Clock.now()
     while true {
+        if std.sys.Clock.now() - told > TELL_AGAIN {
+            Progress.said(end_of(said.view_of().to_vec()))
+            if Progress.is_stopped() { break }
+            told = std.sys.Clock.now()
+        }
         let got = std.sys.IoChild.read_stdout_within(mut child, mut said, A_SECOND) catch { e => if e.kind == .TimedOut || e.kind == .WouldBlock { 1 } else { 0 } }
         if got == 0 || said.len() > MOST_SAID { break }
         if std.sys.Clock.now() > until { late = true; break }
     }
-    let end: Option<std.sys.Exit> = if late { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
+    let end: Option<std.sys.Exit> = if late || Progress.is_stopped() { .None } else { std.sys.IoChild.wait_within(mut child, 10 * A_SECOND) ?? .None }
     finish(move child, user)
+    need_going()?
+    Progress.said(end_of(said.view_of().to_vec()))
     let over = took_too_much(user)
     if over != "" { fail Trouble { why: "\"${words[0]}\" $over" } }
     if late { fail Trouble { why: "\"${words[0]}\" took longer than $seconds seconds." } }
@@ -370,10 +384,11 @@ priv fn take_seat(user: str) -> (bool, Option<std.sys.Fs.Lock>) needs { Tools } 
 
 priv fn take_slot(home: str, repo: Repo) -> Slot needs { Tools } fails { Trouble } {
     std.sys.Fs.make_dir_all(home) catch { _ => fail Trouble { why: "The folder $home cannot be made." } }
-    for _ in 0..600 {
+    for nth in 0..600 {
         for n in 1..=MOST_SLOTS {
             if this_slot(home, repo, n)? is .Some(slot) { return slot }
         }
+        if nth == 0 { step("Waiting until a copy of the game is free", 300)? } else if nth % 4 == 0 { Progress.said(""); need_going()? }
         wait(500)
     }
     fail Trouble { why: "All copies of this project are in use. Stop one of the helpers, or wait for them." }
@@ -464,7 +479,8 @@ priv fn need_blood(user: str, folder: str) needs { Tools } fails { Trouble } {
         let lock = std.sys.Fs.lock_path("$kept/studio.lock") catch { _ => fail Trouble { why: "The folder $kept cannot be used." } }
         defer std.sys.Fs.Lock.release(move lock)
         if !(std.sys.Fs.exists("$kept/v$version/blood") ?? false) {
-            let got = run("/", ["sh", "-c", r#"exec blood toolchain install "$1""#, "sh", version.clone()], [path, ("HOME", home.clone())], 1200)?
+            step("Getting Blood $version", 1200)?
+            let got = run_seen("", "/", without_rights(["sh", "-c", r#"exec blood toolchain install "$1""#, "sh", version.clone()]), [path, ("HOME", home.clone())], 1200)?
             if !got.good { fail Trouble { why: "This game needs Blood $version, which cannot be loaded: ${last_line("${got.text()}\n${got.err}")}" } }
         }
         if user != "" { let _ = run("", ["chmod", "-R", "a+rX", home.clone()], [], 60)? }
@@ -511,6 +527,7 @@ fn Slot.use_engine(s: Slot, commit: str, engines: str) needs { Tools } fails { T
     if s.user != "" {
         let _ = shell_as("", r#"chgrp -R "$2" "$1" && chmod -R g+rwX "$1" && find "$1" -type d -exec chmod g+s {} +"#, ["${s.path}/bloodbit", s.user.clone()])?
         // Each of these users keeps the packages for itself.
+        step("Getting the packages of the game", 600)?
         let got = run_long(s.user, s.path, ["sh", "-c", ". bloodbit/tools/env.sh && blood pkg fetch && cd bloodbit && exec blood pkg fetch"], 600)?
         if !got.good { fail Trouble { why: "The packages of this game cannot be loaded: ${last_line(got.text())}" } }
     }
@@ -528,6 +545,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
     let ready = "$engines/$engine"
     if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
     std.sys.Fs.make_dir_all(engines) catch { _ => fail Trouble { why: "The folder $engines cannot be made." } }
+    step("Getting the engine of the game", 0)?
     let lock = std.sys.Fs.lock_path("$ready.lock") catch { _ => fail Trouble { why: "The folder $engines cannot be used." } }
     defer std.sys.Fs.Lock.release(move lock)
     if std.sys.Fs.exists("$ready.ready") ?? false { return ready }
@@ -546,6 +564,7 @@ priv fn engine_at(repo: Repo, commit: str, engine: str, engines: str, user: str)
     need_blood(user, making)?
     let steps: Vec<Vec<str>> = [["sh", "tools/setup.sh"], ["sh", "tools/bit", "how", "door"]]
     for words in steps {
+        step("Making the engine ready", 1200)?
         let got = run_long(user, making, words, 1200)?
         if !got.good { fail Trouble { why: "The engine cannot be made ready: ${last_line(got.text())}" } }
     }
@@ -574,8 +593,9 @@ priv fn engine_source(repo: Repo, commit: str, engine: str, new: str) -> str nee
     if !is_address(url) { fail Trouble { why: "Run \"git submodule update --init\" in ${repo.folder}: the engine is missing there." } }
     std.sys.Fs.remove_tree(new) ?? ()
     let _ = run("", ["git", "init", "--quiet", "--bare", new.clone()], NO_PROMPT, 60)?
-    let got = run("", ["git", "-C", new.clone(), "-c", if is_server { "credential.helper=" } else { "core.hooksPath=/dev/null" }, "fetch", "--quiet", "--depth", "1", "--", url.clone(), engine.clone()], if is_server { ALONE } else { NO_PROMPT }, 1200)?
-    if !got.good { fail Trouble { why: "The engine cannot be loaded from $url: ${last_line(got.err)}" } }
+    step("Getting the engine of the game", 1200)?
+    let got = run_seen("", "", without_rights(["git", "-C", new.clone(), "-c", if is_server { "credential.helper=" } else { "core.hooksPath=/dev/null" }, "fetch", "--progress", "--depth", "1", "--", url.clone(), engine.clone()]), if is_server { ALONE } else { NO_PROMPT }, 1200)?
+    if !got.good { fail Trouble { why: "The engine cannot be loaded from $url: ${last_line(got.text())}" } }
     new.clone()
 }
 

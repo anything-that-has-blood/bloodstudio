@@ -20,7 +20,7 @@ pub service Home {
 }
 
 /// What nobody has to say twice: it comes again by itself.
-const SAID_ONCE: Vec<str> = ["/internal/say", "/internal/claim", "/internal/pulse", "/internal/told"]
+const SAID_ONCE: Vec<str> = ["/internal/say", "/internal/doing", "/internal/claim", "/internal/pulse", "/internal/told"]
 
 /// `tries` is how often it tries when nobody answers: a line to another computer can break for a moment.
 pub layer Home.At(move address: str, move key: str, move tries: i64): Home needs { http.Client, std.sys.Clock } {
@@ -61,17 +61,19 @@ pub layer Home.At(move address: str, move key: str, move tries: i64): Home needs
     }
 }
 
-pub bundle Tools = { Home, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
+pub bundle Tools = { Home, Progress, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
 
 /// Works until the process ends.
 pub fn work() needs { std.sys.Host, std.tasks.Tasks } {
     provide { tls.Unaudited, http.DnsLookup } {
         provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
             provide { Home.At(std.sys.Env.var("SERVER") ?? "http://127.0.0.1:8090", std.sys.Env.var("RUNNER_KEY") ?? "", if is_far() { 8 } else { 1 }) } {
-                match std.sys.Env.var("LANE") ?? "" {
-                    "beat" => beat()
-                    "door" => keep_door()
-                    _ => ask_for_work()
+                provide { Progress.AtHome } {
+                    match std.sys.Env.var("LANE") ?? "" {
+                        "beat" => beat()
+                        "door" => keep_door()
+                        _ => ask_for_work()
+                    }
                 }
             }
         }
@@ -110,10 +112,15 @@ priv fn ask_for_work() needs { Tools } {
             continue
         }
         let job = std.json.decode<Job>(body) ?? continue
+        Progress.begin(job.id)
+        // Whoever looks at the terminal of a connected computer wants to know what it does. The server has a log of its own.
+        let begun = std.sys.Clock.now()
+        if is_far() { std.sys.Stdio.eprintln("${job.kind} ${job.id} began") }
         let done = match (try do_job(job)) {
             .Ok(answer) => Done { job: job.id.clone(), answer }
             .Err(e) => Done { job: job.id.clone(), trouble: e.why.clone() }
         }
+        if is_far() { std.sys.Stdio.eprintln("${job.kind} ${job.id} ${if done.trouble == "" { "ended" } else { "failed" }} after ${(std.sys.Clock.now() - begun) / A_SECOND} s${if done.trouble == "" { "" } else { ": ${done.trouble}" }}") }
         for _ in 0..5 {
             let status = Home.post("/internal/done", std.json.encode(done)).0
             if status != 0 && status < 500 { break }

@@ -1,0 +1,67 @@
+/// What whoever waits for a job sees of it while the runner works: the step, its limit, and the last words of a build. The answer says whether to stop.
+namespace runner
+
+pub service Progress {
+    /// From here on all is about this job.
+    fn begin(job: str)
+    /// `seconds` is the most that it may take, and 0 when nobody knows.
+    fn step(words: str, seconds: u64)
+    fn said(words: str)
+    fn is_stopped() -> bool
+}
+
+@derive(std.Json) priv struct Doing { job: str, step: str, seconds: u64, said: str }
+@derive(std.Json) priv struct GoOn { stop: bool }
+priv struct Shown { doing: Doing, is_heard: bool, is_stopped: bool }
+
+/// A studio that is older than this program does not know the question. Only one that answered before can say with 404 that the job is over.
+priv fn stops(status: u16, body: str, is_heard: bool) -> bool {
+    if status == 404 { return is_heard }
+    status == 200 && (std.json.decode<GoOn>(body) ?? GoOn { stop: false }).stop
+}
+
+test "an older studio stops nothing" {
+    assert !stops(404, "", false) && stops(404, "", true)
+    assert stops(200, "{\"stop\":true}", false) && !stops(200, "{\"stop\":false}", true) && !stops(0, "", true) && !stops(502, "", true)
+}
+
+pub layer Progress.AtHome: Progress needs { Home } {
+    let kept: std.sync.Mutex<Shown> = std.sync.Mutex.new(Shown { doing: Doing { job: "", step: "", seconds: 0, said: "" }, is_heard: false, is_stopped: false })
+
+    fn begin(job: str) { kept.with({ mut t => t = Shown { doing: Doing { job: job.clone(), step: "", seconds: 0, said: "" }, is_heard: false, is_stopped: false } }) }
+    fn step(words: str, seconds: u64) {
+        let now = kept.with({ mut t => { t.doing.step = words.clone(); t.doing.seconds = seconds; t.doing.said = ""; t.doing.clone() } })
+        let (status, body) = Home.post("/internal/doing", std.json.encode(now))
+        kept.with({ mut t => { t.is_stopped = t.is_stopped || stops(status, body, t.is_heard); t.is_heard = t.is_heard || status == 200 } })
+    }
+    fn said(words: str) {
+        let now = kept.with({ mut t => { t.doing.said = words.clone(); t.doing.clone() } })
+        let (status, body) = Home.post("/internal/doing", std.json.encode(now))
+        kept.with({ mut t => { t.is_stopped = t.is_stopped || stops(status, body, t.is_heard); t.is_heard = t.is_heard || status == 200 } })
+    }
+    fn is_stopped() -> bool { kept.with({ mut t => t.is_stopped }) }
+}
+
+/// The server says it in the same way.
+const STOPPED: str = "This was stopped, and nothing has changed."
+
+priv fn need_going() needs { Progress } fails { Trouble } { if Progress.is_stopped() { fail Trouble { why: STOPPED } } }
+
+/// Begins the next step of a job, when nobody stopped it.
+priv fn step(words: str, seconds: u64) needs { Progress } fails { Trouble } {
+    need_going()?
+    Progress.step(words, seconds)
+    need_going()?
+}
+
+const MOST_TOLD: u64 = 8000
+
+/// The end of what a program said. Where it wrote over a line again and again, only the last one counts.
+priv fn end_of(said: Vec<u8>) -> str {
+    let text = std.text.from_utf8_lossy(said[said.len().saturating_sub(MOST_TOLD)..].to_vec())
+    std.text.join(text.split("\n").map({ line => { let all = line.split("\r").filter({ one => one != "" }); if all.is_empty() { "" } else { all[all.len() - 1].clone() } } }), "\n")
+}
+
+test "a line that counts up is one line" {
+    assert end_of(std.slice.to_vec(std.bytes.of_str("one\n 1%\r 50%\r100%\ntwo\n"))) == "one\n100%\ntwo\n"
+}
