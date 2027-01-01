@@ -253,6 +253,7 @@ priv fn put_in(job: Job, p: PutIn) -> str needs { Tools } fails { Trouble } {
         if repo.word(["rev-parse", "$head^{tree}"])? == tree { fail Trouble { why: "The game has all of this already." } }
         let commit = repo.commit(tree, head, p.words)?
         check_game(job, repo, commit, p.tests)?
+        step("Putting it in the game", 0)?
         // It says when this version went in, so that it can go in again. The version itself stays as well: others can begin at it.
         let mark = "${went(p.part, p.version)}${job.id}"
         repo.keep(mark, commit)?
@@ -280,6 +281,7 @@ priv fn new_engine(job: Job, e: EngineIn) -> str needs { Tools } fails { Trouble
     let shown = repo.commit_engine(ENGINE, head, words)?
     let got = try { if builds_elsewhere() { fit_elsewhere(job, repo, shown, head, words, e.program, e.tests)? } else { fit_game(job, repo, shown, head, words, e.program, e.tests)? } }
     let commit = match got { .Ok(c) => c, .Err(e) => fail Trouble { why: if e.why.starts_with(NO_COMPUTER) || e.why == STOPPED { e.why.clone() } else { "A newer engine does not work with this game yet, so nothing changed. ${e.why}" } } }
+    step("Putting it in the game", 0)?
     repo.advance(job, commit)?
     // The person may have the engine in the folder too. One that they changed stays as it is.
     let near = "${repo.folder}/bloodbit"
@@ -377,6 +379,7 @@ priv fn go_back(job: Job, b: BackIn) -> str needs { Tools } fails { Trouble } {
     if tree == repo.word(["rev-parse", "--verify", repo.at(head)])? { fail Trouble { why: "The game is like this already." } }
     let commit = repo.commit_game(tree, head, b.words)?
     if (try check_game(job, repo, commit, b.tests)) is .Err(e) { fail Trouble { why: "The game stays as it is. ${e.why}" } }
+    step("Putting it in the game", 0)?
     repo.advance(job, commit)?
     std.json.encode(find_parts(repo, commit)?)
 }

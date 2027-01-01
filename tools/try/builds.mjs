@@ -31,7 +31,11 @@ const connect = (...words) => {
   for (const pipe of [child.stdout, child.stderr]) pipe.on('data', (text) => (said += text))
   const ended = new Promise((done) => child.on('exit', done))
   atEnd(() => child.kill('SIGKILL'))
-  return { said: () => said, stop: async () => (child.kill('SIGTERM'), await ended) }
+  /** A signal for each of its workers. */
+  const all = (signal) => {
+    for (const pid of spawnSync('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)) process.kill(Number(pid), signal)
+  }
+  return { all, said: () => said, stop: async () => (child.kill('SIGTERM'), await ended) }
 }
 const whole = () => ask(me, 'GET', `/projects/${id}`)
 const quiet = (what) => until(async () => (await whole()).work.length === 0, what, 400_000)
@@ -120,8 +124,12 @@ await walk({
     const next = await pace('2.9')
     await put(next)
     await page.locator('.now').getByText(/^Running the checks of the game on .+, for \d+:\d\d, at most 25 minutes$/).waitFor({ timeout: 120_000 })
+    // The checks of this small game can end before the button is pressed, so the computer stands still meanwhile.
+    far.all('SIGSTOP')
     await page.getByRole('button', { name: 'Stop', exact: true }).click()
-    await until(async () => (await version(next)).state === 'new', 'it is out again', 15_000)
+    await until(async () => (await version(next)).state !== 'going in', 'it is out again', 15_000)
+    far.all('SIGCONT')
+    assert.equal((await version(next)).state, 'new')
     assert.equal((await version(next)).trouble, 'This was stopped, and nothing has changed.')
     assert.equal(git(at, 'rev-parse', 'HEAD'), head)
     await until(() => /^check \w+ failed after \d+ s: This was stopped/m.test(far.said()), 'the computer stops too', 10_000)
