@@ -107,7 +107,7 @@ priv fn page_for(job: Job, repo: Repo, commit: str, program: str) -> str needs {
 
 /// How a game is built when somebody waits for it, and how when it is for all who open it later.
 const TO_BE_SOON: Vec<str> = ["sh", "bloodbit/tools/bit", "web", "--try"]
-const TO_BE_FAST: Vec<str> = ["nice", "-n", "15", "sh", "bloodbit/tools/bit", "web"]
+const TO_BE_FAST: Vec<str> = ["nice", "-n", "5", "sh", "bloodbit/tools/bit", "web"]
 
 /// The same game as a smaller program that starts fast. That takes a minute or more, so everything else goes first.
 priv fn fast(job: Job, p: PlayIn) -> str needs { Tools } fails { Trouble } {
@@ -123,10 +123,11 @@ priv fn build_page(job: Job, slot: Slot, commit: str, program: str, tree: str, h
     slot.show(commit, engines())?
     let out = "${slot.path}/dist/$program-web"
     clear_folder(out, slot.user)
-    step(if how == TO_BE_FAST { "Building the game so that it starts fast" } else { "Building the game" }, 900)?
+    let limit: u64 = if how == TO_BE_FAST { 2400 } else { 900 }
+    step(if how == TO_BE_FAST { "Building the game so that it starts fast" } else { "Building the game" }, limit)?
     let words = how.clone()
     words.push(program.clone())
-    let got = run_long(slot.user, slot.path, words, 900)?
+    let got = run_long(slot.user, slot.path, words, limit)?
     slot.rest()?
     if !got.good || !(std.sys.Fs.exists("$out/index.html") ?? false) { fail Trouble { why: "This does not build. ${mistakes(got)}" } }
     let page = deep(Home.post("/internal/page", "{\"project\":${std.json.encode(job.project)},\"tree\":\"$tree\",\"program\":${std.json.encode(program)}}").1, ["page"])
