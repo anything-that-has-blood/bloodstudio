@@ -13,7 +13,7 @@ Written in [Blood](https://github.com/anomalyco/blood), with [bloodline](https:/
 
 ## Try it on your own computer
 
-1. Install Blood 0.0.28, Clang, Git and Chrome. Each game is built and shown with them.
+1. Install Blood 0.0.30, Clang, Git and Chrome. Each game is built and shown with them.
 2. For changes in your own words, install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), start it once in a terminal and sign in. Without it you can still look, play, move sliders and compare.
 3. Install the studio with `curl -fsSL https://github.com/anything-that-has-blood/bloodstudio/releases/latest/download/install.sh | sh`. The same line updates it. It runs on macOS and Linux, on Windows in WSL.
 4. Start it with `bloodstudio local`, and open http://localhost:8090.
@@ -26,7 +26,7 @@ The studio works as long as the terminal in which you started it is open. Your p
 
 ## Work on it
 
-Needs Blood 0.0.28, Clang, Node 22 or newer, and Chromium.
+Needs Blood 0.0.30, Clang, Node 22 or newer, and Chromium.
 
 ```sh
 sh tools/check.sh                # everything that has to hold before a push

@@ -17,9 +17,9 @@ runs:
     - name: Install Blood
       shell: bash
       env:
-        BLOOD_VERSION: 0.0.28
-        INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
-        ARCHIVE_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+        BLOOD_VERSION: 0.0.30
+        INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
+        ARCHIVE_SHA256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
       run: |
         cd "$RUNNER_TEMP"
         curl -fsSLO --retry 6 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"

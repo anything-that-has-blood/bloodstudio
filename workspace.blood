@@ -1,6 +1,6 @@
 Workspace {
     members: ["cli", "runner", "server"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     grants: [
         // The library for logins can keep accounts by itself. The studio does not use that part.
         Grant { source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", path: "packages/db" }, via: ["bl.auth", "bl.db"], caps: [.Clock, .Net, .Scheduler] }
