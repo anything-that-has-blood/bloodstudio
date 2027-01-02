@@ -56,6 +56,7 @@ priv fn start(user: str, cwd: str, how: str, words: Vec<str>, more: Vec<(str, st
     command.args.append_cloned(words)
     command.cwd = cwd.clone()
     let all = env_of(user)
+    all.append_cloned(blood_of(cwd))
     all.append_cloned(more)
     if user != "" { all.push(("DATA_OF_STUDIO", workshop())) }
     command.env = .Some(given_env(all))
@@ -494,6 +495,13 @@ priv fn need_blood(user: str, folder: str) needs { Tools } fails { Trouble } {
     if !got.good { fail Trouble { why: "Blood $version cannot be given to whoever builds this game: ${last_line(got.err)}" } }
 }
 
+/// Blood refuses a folder that asks for a much older version than the installed one, unless it is told that this is meant. So whatever runs in a game
+/// is told the version of the game, which `need_blood` has brought.
+priv fn blood_of(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let version = quoted_after(std.sys.Fs.read_text("$folder/workspace.blood") ?? "", "toolchain: ")
+    if is_version(version) { [("BLOOD_TOOLCHAIN", version)] } else { [] }
+}
+
 /// Three numbers. It becomes a part of an address and of the name of a folder.
 priv fn is_version(text: str) -> bool {
     let all = text.split(".")
@@ -503,6 +511,16 @@ priv fn is_version(text: str) -> bool {
 test "only numbers are a version" {
     assert is_version("0.0.26") && is_version("1.20.3")
     assert !is_version("0.0") && !is_version("0.0.") && !is_version("0.0.x") && !is_version("../0.0.26") && !is_version("0.0.26 --help")
+}
+
+test "what runs in a game is told the Blood of the game" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/game")?
+        std.sys.write_text("/game/workspace.blood", "Workspace {\n    members: [\"game\"]\n    toolchain: \"0.0.26\"\n}\n")?
+        assert blood_of("/game") == [("BLOOD_TOOLCHAIN", "0.0.26")]
+        std.sys.write_text("/game/workspace.blood", "Workspace {\n    toolchain: \"../0.0.26\"\n}\n")?
+        assert blood_of("/game") == [] && blood_of("/nowhere") == []
+    }
 }
 
 // ── The engine of a game ──

@@ -30,9 +30,11 @@ const make = () => {
   git(engine, 'init', '-q')
   git(engine, 'fetch', '-q', '--depth', '1', process.env.BLOODBIT ?? FROM, ENGINE)
   git(engine, 'checkout', '-q', 'FETCH_HEAD')
+  // The installed Blood may be much newer than this engine, and then refuses it unless it is told that this is meant.
+  const blood = /toolchain: "(.*)"/.exec(readFileSync(join(engine, 'workspace.blood'), 'utf8'))?.[1] ?? ''
   execFileSync('sh', ['tools/new.sh', half, 'adventure'], {
     cwd: engine,
-    env: { ...process.env, BLOODBIT_FROM: engine, BLOODBIT_VERSION: '', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'always' },
+    env: { ...process.env, BLOOD_TOOLCHAIN: blood, BLOODBIT_FROM: engine, BLOODBIT_VERSION: '', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'always' },
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   const modules = join(half, '.gitmodules')
