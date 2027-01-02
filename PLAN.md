@@ -49,8 +49,9 @@ Row 1.15. "Start in Claude Code" is a link `claude-cli://open` with a folder and
   make a version, and whatever gets better for helpers gets better for sessions.
 - **Nine tools, and no one that decides.** `server/agents.blood` has them with the guide for agents. Only the person puts a version in the game.
 - **Ideas to begin with** stand on the page of a new game: `IDEAS` in `web/src/pages/start.tsx`. Each is a name, a small game and an idea. The film among them plays in the page, and is no file before milestone 6.
-- **Not yet: with a server.** `/mcp` answers only on a computer of one's own. A server needs the login for agents that blooddesign has in `oauth.blood`, and a way to the copy, which then is on another computer.
-  The link for that is `https://claude.ai/code?prompt=...`.
+- **With a server it runs on a connected computer** (row 3.12). `bloodstudio connect` makes the folder there, and its `.mcp.json` starts `bloodstudio agent`, which passes each message on to `/internal/agent` with the key
+  of that computer. So there is no second login, and the copy is where the agent is. The link opens on the computer with the browser, so the page names the one on which to press it.
+- **Not yet: Claude Code in the cloud.** It needs the login for agents that blooddesign has in `oauth.blood`, and a way to the copy. The link for that is `https://claude.ai/code?prompt=...`.
 
 ### Another name
 

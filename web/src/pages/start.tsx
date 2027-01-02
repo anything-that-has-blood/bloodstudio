@@ -12,7 +12,7 @@ import { workspace } from '../me'
 import { onward } from '../route'
 import { Shell } from '../Shell'
 import { Act, Trouble, tell, useWork } from '../ui'
-import { InClaude } from './claude'
+import { InClaude, NoClaude, useClaude } from './claude'
 import { Here, HOME } from './home'
 
 /** The small games of the engine, as `RECIPES` in server/studio.blood has them. The pictures are of the games themselves: `tools/try/start.mjs --pictures` takes them. */
@@ -104,6 +104,7 @@ const IDEAS = [
 /** The way to a game that nobody has made yet: what it begins with, its name, and the idea of it. */
 export function Start(props: { me: Me }) {
   const starting = useWork()
+  const claude = useClaude()
   const [chosen, setChosen] = draft('start recipe')
   const [typed, setName] = draft('start name')
   const [written, setIdea] = draft('start idea')
@@ -131,7 +132,7 @@ export function Start(props: { me: Me }) {
   }
   const words = () =>
     [
-      `Start a new game with start_game: the recipe “${recipe()}”, the name “${name().trim()}”.`,
+      `Start a new game with start_game: the recipe “${recipe()}”, the name “${name().trim()}”${props.me.local ? '' : `, the workspace ${workspace()?.id}`}.`,
       written()?.trim()
         ? `The idea: ${written()?.trim()}`
         : 'I have no idea written down yet. Ask me what it shall become.',
@@ -220,17 +221,18 @@ export function Start(props: { me: Me }) {
           </p>
         </div>
         <div class="stack" ref={ready}>
-          <InClaude main words={words()} disabled={name().trim() === ''} />
+          <InClaude of={claude} main words={words()} disabled={name().trim() === ''} />
           <div class="row">
             <Act
               of={starting}
-              class={props.me.local ? 'btn' : 'btn main'}
-              text={props.me.local ? 'Start it here' : 'Start it'}
+              class={claude.may() ? 'btn' : 'btn main'}
+              text={claude.may() ? 'Start it here' : 'Start it'}
               now="Starting it"
               disabled={name().trim() === ''}
             />
             <Trouble of={starting} />
           </div>
+          <NoClaude of={claude} />
           <Show when={games.now()?.start}>
             {(place) => (
               <p class="quiet small">

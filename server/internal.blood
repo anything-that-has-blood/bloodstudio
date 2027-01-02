@@ -17,6 +17,9 @@ pub service Presence {
     /// When a computer of the owner was last heard of, and 0 for never.
     fn pulse_of(computer: str) -> i64
     fn pulse(computer: str, at: i64)
+    /// The folder on a computer of somebody in which they start Claude Code.
+    fn desk_of(computer: str) -> str from {}
+    fn sit(computer: str, desk: str)
     /// How much of the disk is free, in bytes, and -1 until the runner measured it.
     fn room() -> i64
     fn measure(free: i64)
@@ -31,6 +34,7 @@ pub layer Presence.Memory: Presence {
     let last: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
     let there: std.sync.Mutex<Option<Vec<str>>> = std.sync.Mutex.new(.None)
     let pulses: std.sync.Mutex<Map<str, i64>> = std.sync.Mutex.new(Map.new())
+    let desks: std.sync.Mutex<Map<str, str>> = std.sync.Mutex.new(Map.new())
     let free: std.sync.Mutex<i64> = std.sync.Mutex.new(-1i64)
     let gone: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     let tidied: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
@@ -43,6 +47,8 @@ pub layer Presence.Memory: Presence {
     fn around() -> Option<Around> { lying.with({ mut all => all.clone() }) }
     fn lie(around: Around) { lying.with({ mut all => all = .Some(around.clone()) }) }
     fn pulse_of(computer: str) -> i64 { pulses.with({ mut all => all.get_cloned(computer) ?? 0 }) }
+    fn desk_of(computer: str) -> str { desks.with({ mut all => all.get_cloned(computer) ?? "" }) }
+    fn sit(computer: str, desk: str) { desks.with({ mut all => { all.insert(computer.clone(), desk.clone()); () } }) }
     fn room() -> i64 { free.with({ mut n => n }) }
     fn measure(now: i64) { free.with({ mut n => n = now }) }
     fn leave(project: str) { gone.with({ mut all => all.push(project.clone()) }) }
@@ -58,7 +64,7 @@ const MOST_TRIES: i64 = 3
 /// When all of the studio ended, it was rarely because of this job.
 const MOST_STARTS: i64 = 10
 
-@derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [] }
+@derive(std.Json) priv struct Claim { kinds: Vec<str>, runner: str, helpers: Vec<str> = [], desk: str = "" }
 @derive(sql.Row) priv struct JobRow { id: str, project: str, kind: str, input: str, about: str, tries: i64, place: str, author: str }
 @derive(std.Json) priv struct JobOut { id: str, project: str, kind: str, folder: str, input: str, workspace: str, name: str, mail: str }
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "" }
@@ -114,6 +120,10 @@ priv fn internal(req: bl.Req) -> bl.Resp needs { Shop, Presence } fails { bl.Fai
         fail .NotFound
     }
     if req.method != "POST" { fail .MethodNotAllowed("POST, PUT") }
+    if req.path == "/internal/agent" {
+        if place == "" { fail .NotFound }
+        return answer_agent(req, Agent { user: row<Owned>("SELECT id, user FROM computers WHERE id = ?", [sql.text(place)])?.user.clone(), place: place.clone() })?
+    }
     if place != "" { need_own(place, req)? }
     let id = begin_whole()?
     let got = provide { sql.InTx(id) } { try hear_runner(req, place) }
@@ -263,6 +273,7 @@ priv fn claim(c: Claim, place: str) -> bl.Resp needs { Shop, Presence } fails { 
         Presence.pulse(place, now)
         let there = std.json.encode(c.helpers.filter({ h => is_plain(h) }))
         let _ = run("UPDATE computers SET helpers = ? WHERE id = ? AND helpers != ?", [sql.text(there), sql.text(place), sql.text(there)])?
+        Presence.sit(place, if c.desk.starts_with("/") { c.desk } else { "" })
         if c.kinds.contains("look") { Presence.pulse(takes_builds(place), now) }
     }
     // A runner that asks again has lost what it did before.

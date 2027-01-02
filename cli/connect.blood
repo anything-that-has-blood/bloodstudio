@@ -22,7 +22,7 @@ priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Hos
     let address = studio_at(place)?
     let data = data_folder(flags)
     let kept = "$data/computers"
-    let name = address.replace("://", "-").replace(":", "-")
+    let name = name_for(address)
     make_private(data) catch { _ => fail Trouble { why: "The folder $data cannot be made." } }
     make_private(kept) catch { _ => fail Trouble { why: "The folder $kept cannot be made." } }
     let file = "$kept/$name.json"
@@ -30,13 +30,13 @@ priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Hos
         let key = runner.join(address, code, own_name()) catch { runner.Trouble { why } => fail Trouble { why } }
         std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(Connected { address: address.clone(), key }))) catch { _ => fail Trouble { why: "The key of this computer cannot be written to $file." } }
     }
-    let c = std.json.decode<Connected>(std.sys.Fs.read_text(file) ?? "") catch { _ => fail Trouble { why: "This computer is not connected to $address yet. The settings of the studio there show the command for it." } }
+    let c = connected(address, data)?
     if runner.is_known(address, c.key) == .Some(false) { fail Trouble { why: "The studio at $address does not know this computer any more. To connect it again, make a new code in its settings." } }
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
     let work = whole_path(env("WORK", "$data/far/$name"))
     // The engines are the same for each studio, and a studio on this computer has them too.
     let engines = whole_path(env("ENGINES", "$data/work/engines"))
-    let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work), ("ENGINES", engines), ("FENCE", "")]
+    let env: Vec<(str, str)> = [("SERVER", address.clone()), ("RUNNER_KEY", c.key), ("WORK", work.clone()), ("ENGINES", engines), ("FENCE", ""), ("DESK", desk(program, address, data, work))]
     let helpers: Vec<Helper> = Vec.new_linear()
     // The first one ends when the studio does not know this computer any more, and with it all of them.
     for (lane, who) in [("beat", "beat"), ("far", "far-1"), ("far", "far-2"), ("far hands", "far-3"), ("far hands and warm", "far-4")] {
@@ -44,8 +44,27 @@ priv fn connect(place: str, code: str, flags: Map<str, str>) needs { std.sys.Hos
         more.append_cloned([("LANE", lane.clone()), ("RUNNER_NAME", who.clone())])
         helpers.push_linear(helper("", program, ["runner"], more))
     }
-    say("This computer works for $address now, whenever you choose its helper there. When that server leaves the building to computers, this one also builds and checks the games of your workspaces there. Ctrl-C stops it.")
+    say("This computer works for $address now, whenever you choose its helper there. When that server leaves the building to computers, this one also builds and checks the games of your workspaces there. Claude Code here can work with it too: press \"Start in Claude Code\" in the studio. Ctrl-C stops it.")
     supervise(move helpers)?
+}
+
+priv fn name_for(address: str) -> str { address.replace("://", "-").replace(":", "-") }
+
+priv fn connected(address: str, data: str) -> Connected needs { std.sys.Fs } fails { Trouble } {
+    std.json.decode<Connected>(std.sys.Fs.read_text("$data/computers/${name_for(address)}.json") ?? "") catch { _ => fail Trouble { why: "This computer is not connected to $address yet. The settings of the studio there show the command for it." } }
+}
+
+/// The folder in which a person starts Claude Code for this studio: all copies lie below it. Its file says which program brings the tools, and no key. Empty when it cannot be made.
+priv fn desk(program: str, address: str, data: str, work: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(work) catch { _ => return "" }
+    std.sys.write_text("$work/.mcp.json", "{\"mcpServers\":{\"studio\":{\"type\":\"stdio\",\"command\":${std.json.encode(program)},\"args\":${std.json.encode(["agent", address.clone(), "--data", data.clone()].to_vec())}}}}\n") catch { _ => return "" }
+    std.sys.Fs.resolve(work) ?? work.clone()
+}
+
+/// Only Claude Code starts this one, as the file of `desk` says.
+priv fn serve_agent(place: str, flags: Map<str, str>) needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let c = connected(studio_at(place)?, data_folder(flags))?
+    runner.relay(c.address, c.key)
 }
 
 priv fn own_name() -> str needs { std.sys.Host } {

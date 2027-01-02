@@ -175,7 +175,7 @@ function Computers() {
       <p class="quiet">
         A helper can work on a computer of yours, with the account that is signed in there. It gets the files of the
         game from here, and what it makes comes back. The computer has to be on while it works. It works only for you,
-        not for others here.
+        not for others here. You can also start Claude Code there from the page of a game, and talk with it yourself.
       </p>
       <Show when={state.now()?.builds_elsewhere}>
         <p class="quiet">

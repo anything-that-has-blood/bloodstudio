@@ -144,6 +144,7 @@ jobs:
           - fast
           - history
           - session
+          - session-far
           - source
           - start
           - builds

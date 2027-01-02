@@ -9,12 +9,12 @@ const NEAR_MS: i64 = 20_000
 const GONE_MS: i64 = 300_000
 const MOST_COMPUTERS: i64 = 20
 /// What a helper has to ask and say. All else is for the runner of this computer.
-const FOR_FAR: Vec<str> = ["claim", "known", "page", "ready", "show", "done", "say", "step", "idea", "refused", "want", "take", "told", "pulse", "seen", "shot", "doing"]
+const FOR_FAR: Vec<str> = ["claim", "known", "page", "ready", "show", "done", "say", "step", "idea", "refused", "want", "take", "told", "pulse", "seen", "shot", "doing", "invite"]
 /// What is about one job, which then has to be theirs.
-const ABOUT_A_JOB: Vec<str> = ["done", "say", "step", "idea", "refused", "want", "take", "told", "seen", "shot", "doing"]
+const ABOUT_A_JOB: Vec<str> = ["done", "say", "step", "idea", "refused", "want", "take", "told", "seen", "shot", "doing", "invite"]
 
 @derive(sql.Row) priv struct ComputerRow { id: str, name: str, helpers: str }
-@derive(std.Json) priv struct Computer { id: str, name: str, near: bool }
+@derive(std.Json) priv struct Computer { id: str, name: str, near: bool, desk: str }
 @derive(std.Json) priv struct NewComputer { id: str, code: str }
 @derive(std.Json) priv struct JoinBody { code: str, name: str }
 @derive(std.Json) priv struct JoinAnswer { key: str }

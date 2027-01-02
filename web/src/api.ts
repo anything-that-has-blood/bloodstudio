@@ -54,14 +54,14 @@ export type State = {
   helper: string
   model: string
   fence: '' | 'on' | 'off'
-  /** Those of this person whose helpers work for this studio. A helper there is called `claude@ID`. */
-  computers: { id: string; name: string; near: boolean }[]
+  /** Those of this person whose helpers work for this studio. A helper there is called `claude@ID`. `desk` is the folder there in which they start Claude Code. */
+  computers: { id: string; name: string; near: boolean; desk: string }[]
   /** How many bytes of its disk are free, or -1. `tight`: so few that somebody should do something. */
   room: number
   tight: boolean
   /** Whether the computers of people build the games, and not the server. */
   builds_elsewhere: boolean
-  /** The folder in which the person starts Claude Code. Empty where they cannot. */
+  /** The same folder on the computer with the studio, when that is their own. */
   desk: string
 }
 

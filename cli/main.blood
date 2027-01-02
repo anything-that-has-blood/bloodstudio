@@ -59,6 +59,7 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fa
             let has_code = code != "" && !code.starts_with("--")
             connect(rest.get_cloned(0) ?? "", if has_code { code } else { "" }, flags_of(after_first(if has_code { after_first(rest) } else { rest }), ["data"])?)?
         }
+        "agent" => serve_agent(rest.get_cloned(0) ?? "", flags_of(after_first(rest), ["data"])?)?
         "server" => return run_server()
         "runner" => runner.work()
         "gate" => match (try runner.keep_gate()) { .Ok(_) => {}, .Err(e) => fail Trouble { why: e.why.clone() } }

@@ -18,7 +18,7 @@ import { helperName, KINDS, kindOf, nameOf, open, type Project, partAt, pictureA
 import { go, path } from '../route'
 import { type Place, Shell, Wait } from '../Shell'
 import { Act, Icon, Trouble, tell, useWork } from '../ui'
-import { InClaude } from './claude'
+import { InClaude, NoClaude, useClaude } from './claude'
 import { Behind, Now } from './doing'
 import { Sending } from './github'
 import { History } from './history'
@@ -393,6 +393,7 @@ function Overview(props: { of: Project }) {
   const p = () => props.of.now() as Whole
   const [making, setMaking] = createSignal(false)
   const [finding, setFinding] = createSignal(false)
+  const claude = useClaude()
   const knowsNone = () => !!p().head && !p().program.endsWith('.cases')
   const search = () => p().versions.find((v) => v.part === '_more' && ['making', 'new', 'going in'].includes(v.state))
   const [word, setWord] = createSignal('')
@@ -453,8 +454,10 @@ function Overview(props: { of: Project }) {
         <Unkept of={props.of} />
         <Show when={p().head && !p().old_engine && props.of.may()}>
           <InClaude
+            of={claude}
             words={`I want to work on the project ${props.of.id}, “${p().name}”. Read it, and then ask me what should be different or new.`}
           />
+          <NoClaude of={claude} />
         </Show>
         <Show when={knowsNone() && p().page && !p().old_engine && !search()}>
           <div class="note stack">

@@ -1,0 +1,52 @@
+/// The way of a coding agent to a studio on a server. The agent starts this program and speaks MCP with it, one message in each line. Each goes to the studio with the key of this computer,
+/// which the agent never sees, and no port is opened for it.
+namespace runner
+
+const AGENT: str = "/internal/agent"
+const A_READ: u64 = 65_536
+
+/// Passes on what comes in until nothing comes any more.
+pub fn relay(address: str, key: str) needs { std.sys.Host, std.tasks.Tasks } {
+    provide { tls.Unaudited, http.DnsLookup } {
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }) } {
+            // A second try could begin the same version twice.
+            provide { Home.At(address.clone(), key.clone(), 1) } {
+                let came = std.bytes.Bytes.new()
+                let rest: Vec<u8> = []
+                loop {
+                    came.clear()
+                    if (std.sys.Stdio.read_in_max(mut came, A_READ) ?? 0) == 0 { return }
+                    rest.push_bytes(came.view_of())
+                    while (try rest.index_of('\n')) is .Ok(end) {
+                        let line = std.text.from_utf8_lossy(rest[0..end]).trim().clone()
+                        rest = std.slice.to_vec(rest[end + 1..])
+                        if line == "" { continue }
+                        let out = said_to(line, Home.post(AGENT, line))
+                        if out != "" { std.sys.Stdio.write_out("$out\n") catch { _ => return } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the agent hears. A message without an id wants no answer.
+priv fn said_to(line: str, answer: (u16, str)) -> str {
+    let (status, body) = answer
+    if status == 200 { return body.replace("\n", " ").trim().clone() }
+    let id = try { std.text.from_utf8_lossy(std.json.Cursor.new(line).field("id")?.raw()?) } catch { _ => return "" }
+    if status == 202 { return "" }
+    let why = match status {
+        0 | 502 | 503 | 504 => "The studio does not answer. Tell the person, and try again in a moment."
+        404 => "The studio does not know this computer any more, or it is older than the program here. The person can connect this computer again in the settings of the studio."
+        _ => "The studio did not take this, and said $status."
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":${std.json.encode(why)}}}"
+}
+
+test "an agent always hears why nothing came" {
+    let call = r#"{"jsonrpc":"2.0","id":"a7","method":"tools/list"}"#
+    assert said_to(call, (200, "{\n}")) == "{ }"
+    assert said_to(call, (0, "")).contains(r#""id":"a7","error""#) && said_to(call, (404, "")).contains("does not know this computer")
+    assert said_to(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, (202, "")) == "" && said_to(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, (0, "")) == ""
+}

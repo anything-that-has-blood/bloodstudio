@@ -115,7 +115,7 @@ The helper of a studio on a server can run on your computer, with the account of
 bloodstudio connect https://studio.example.com CODE
 ```
 
-The code works once. Later `bloodstudio connect https://studio.example.com` is enough. The computer gets the files of a game and not its history, and the studio puts what comes back into the game only when you say so.
+The code works once. Later `bloodstudio connect https://studio.example.com` is enough. While it runs, "Start in Claude Code" is in the pages of that studio as well: press it in a browser on that computer. The computer gets the files of a game and not its history, and the studio puts what comes back into the game only when you say so.
 
 A small server is slow at building games. With `-e BUILDS=computer` it leaves that to the connected computers as well: they build the games, take the pictures, run the checks before a version goes into a game, and try a newer engine. The server keeps the games with their history, talks to GitHub, and builds nothing, also when no computer is there. Then the work waits, the page says so, and it goes on when a computer is back. Helpers run only on connected computers, too.
 

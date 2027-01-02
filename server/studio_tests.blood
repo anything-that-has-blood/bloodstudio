@@ -377,3 +377,40 @@ test "only who runs the studio keeps what is in the folder, and only what the st
         }
     }
 }
+
+test "an agent on a computer of somebody can do what they can, and only it gets the task" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("agent")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { bl.Log.Stderr, sql.sqlite.Open("${t.path()}/studio.db", sql.sqlite.OpenOptions {}), Settings.Of(A_SITE.clone()), bl.Live.Off, Pantry.Memory, bl.ratelimit.Memory, bl.Later.Memory, Presence.Memory } {
+            a_yard()?
+            for (user, role) in [("eve", ""), ("fay", "viewer")] {
+                let _ = run("INSERT INTO users (id, email, name, created) VALUES (?1, ?1 || '@yard.test', ?1, 0)", [sql.text(user)])?
+                if role != "" { let _ = run("INSERT INTO members (workspace, user, role) VALUES ('w', ?, ?)", [sql.text(user), sql.text(role)])? }
+            }
+            for user in ["ada", "bob", "fay"] {
+                let _ = run("INSERT INTO computers (id, user, name, key, code, expires, made) VALUES (?1 || 's', ?1, 'Desk', ?1, '', 0, 0)", [sql.text(user)])?
+                Presence.pulse("${user}s", now_ms())
+            }
+            let (ada, bob) = (Agent { user: "ada", place: "adas" }, Agent { user: "bob", place: "bobs" })
+            let (eve, fay) = (Agent { user: "eve", place: "eves" }, Agent { user: "fay", place: "fays" })
+            let higher = r#"{"project":"p","part":"jump","words":"Higher"}"#
+            assert use_tool(bob, "list_projects", "")?.contains("p: Boat") && !use_tool(eve, "list_projects", "")?.contains("Boat")
+            assert !use_tool(bob, "read_project", r#"{"project":"p"}"#)?.contains("/boat")
+            assert (try use_tool(eve, "read_project", r#"{"project":"p"}"#)) is .Err(.NotFound)
+            for name in ["start_version", "start_game"] { assert (try use_tool(eve, name, higher)) is .Err(_) && (try use_tool(fay, name, higher)) is .Err(_) }
+            // Nobody gives work to the computer of somebody else, nor to one that is none.
+            for helper in ["session", "session@adas", "session@x", "session@"] { assert (try ask_for(project_of("p")?, "jump", AskBody { from: "", words: "Higher", minutes: 10, helper: helper.clone() }, "bob")) is .Err(.Validation(_)) }
+            let _ = use_tool(bob, "start_version", higher)?
+            let v = row<Id>("SELECT id FROM versions WHERE author = 'bob'", [])?.id.clone()
+            let asked = Claim { kinds: ["ask"], runner: "far-1", desk: "/desk" }
+            assert claim(asked, "adas")?.status == 204 && claim(asked, "")?.status == 204
+            let j = std.json.decode<JobOut>(claim(asked, "bobs")?.body)?
+            let _ = run("UPDATE jobs SET answer = 'YOUR COPY' WHERE id = ?", [sql.text(j.id)])?
+            let read = "{\"version\":\"$v\"}"
+            assert use_tool(bob, "read_version", read)?.contains("YOUR COPY")
+            for other in [ada, Agent { place: "other", ..bob.clone() }] { assert !use_tool(other, "read_version", read)?.contains("YOUR COPY") }
+            assert Presence.desk_of("bobs") == "/desk"
+        }
+    }
+}

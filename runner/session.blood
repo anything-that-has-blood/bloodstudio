@@ -57,7 +57,7 @@ test "a session hears of its own copy and its own command" {
     assert !text.contains("sh .studio/studio")
 }
 
-/// The folder in which a person starts Claude Code, when the studio runs on their own computer: all copies lie below it, and a file there says how to reach the studio.
+/// The folder in which a person starts Claude Code, when the studio runs on their own computer. With one on a server `connect` makes it, see `cli/connect.blood`. All copies lie below it, and a file there says how to reach the studio.
 /// Claude Code asks the person once whether it may use both.
 priv fn desk() -> str needs { Tools } {
     if std.sys.Env.var("LOCAL") != .Some("1") { return "" }

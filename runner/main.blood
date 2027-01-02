@@ -87,6 +87,8 @@ priv fn ask_for_work() needs { Tools } {
     let lane = std.json.encode(kinds_of(lane_name, builds_elsewhere()))
     let name = std.sys.Env.var("RUNNER_NAME") ?? "runner"
     let there = helpers_here()
+    // `bloodstudio connect` made it.
+    let far_desk = if is_far() { std.sys.Env.var("DESK") ?? "" } else { "" }
     // Where games of this computer may lie. Only one runner looks.
     let places = (std.sys.Env.var("LOOK_IN") ?? "").split(":").filter({ p => p.starts_with("/") }).map({ p => p.clone() })
     let looked = 0u64
@@ -105,7 +107,7 @@ priv fn ask_for_work() needs { Tools } {
             measured = std.sys.Clock.now()
             let _ = try tidy_up([], OLD_COPY)
         }
-        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)}}")
+        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$lane,\"runner\":${std.json.encode(name)},\"helpers\":${std.json.encode(there)},\"desk\":${std.json.encode(far_desk)}}")
         if status != 200 {
             // The server may just start.
             wait(if status == 204 && !is_far() { 250 } else { 1000 })

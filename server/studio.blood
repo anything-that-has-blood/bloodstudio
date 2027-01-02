@@ -346,16 +346,22 @@ priv fn about_game(p: ProjectRow) -> str {
     std.text.join(out, "\n\n")
 }
 
-/// The helper that is no program of the studio: a coding agent that the person started themselves, see agents.blood. It works on the disk of this computer.
+/// The helper that is no program of the studio: a coding agent that the person started themselves, see agents.blood. With `@` and a computer of that person behind it, it works there, and else on this one.
 const SESSION: str = "session"
+
+/// Whether somebody may say that an agent of theirs does the work.
+priv fn has_session(user: str, helper: str) -> bool needs { sql.Db, bl.Log, Settings } fails { bl.Fail } {
+    if Settings.site().local { return helper == SESSION }
+    helper.starts_with("$SESSION@") && computers(user)?.any({ c => helper == "$SESSION@${c.id}" })
+}
 
 /// Gives the name of the version that a helper makes now.
 priv fn begin_helper(p: ProjectRow, part: Part, b: AskBody, user: str) -> str needs { Shop, Presence } fails { bl.Fail } {
     need_room()?
     let words = need_words("words", b.words)?
     if b.minutes < 1 || b.minutes > MOST_MINUTES { fail bl.invalid("minutes", "A helper gets between 1 and $MOST_MINUTES minutes.") }
-    if b.helper != "" && (b.helper != SESSION || !Settings.site().local) { fail bl.invalid("helper", "There is no such helper.") }
-    let tool = if b.helper != "" { Tool { kind: b.helper.clone() } } else { chosen_tool(user) }
+    if b.helper != "" && !has_session(user, b.helper)? { fail bl.invalid("helper", "There is no such helper.") }
+    let tool = if b.helper != "" { Tool { kind: SESSION.clone(), place: b.helper.split("@").get_cloned(1) ?? "" } } else { chosen_tool(user) }
     if tool.place == "" && Presence.helpers() is .None { fail bl.invalid("words", "The studio has just started. Try again in a moment.") }
     let place = name_of_computer(tool.place)?
     if tool.place != "" && !is_near(tool.place) { fail bl.invalid("words", "The computer “$place” is not connected. Start the program there, or choose another helper in the settings.") }
